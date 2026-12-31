@@ -210,7 +210,7 @@
 .account-settings .as-delete-dialog .as-form-actions {margin-top:20px;}
 .account-settings .as-destructive {background:var(--as-danger);border-color:var(--as-danger);color:#fff;}
 .account-settings .as-destructive:hover {background:#852f2b;border-color:#852f2b;}
-.account-settings .as-destructive:disabled {background:#eee9e6;border-color:#eee9e6;color:#776a63;}
+.account-settings .as-destructive:disabled {background:#eee9e6;border-color:#eee9e6;color:#6b5f58;}
 .account-settings .ad-intro {margin-top:-17px;font-size:calc(13 / 14 * 1rem);color:var(--as-muted);}
 .account-settings .ad-current-label {font-size:calc(11 / 14 * 1rem);}
 .account-settings .ad-device-title strong {color:var(--as-ink);}

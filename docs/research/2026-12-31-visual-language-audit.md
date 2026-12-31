@@ -222,6 +222,11 @@ A second pass covered the secondary flows left open above.
 - **Dialog audit.** Dark-mode settings dialogs for profile, password, credential and delete were scanned for bright surfaces: profile, password and credential were clean (only the intentional account portrait appears), and the delete dialog's disabled button was the only flagged surface before this fix. After the fix, the disabled button resolves to `rgb(42, 53, 44)` / `rgb(166, 179, 166)` and the enabled state to `rgb(239, 176, 168)` / `rgb(16, 36, 26)`.
 - **Verification.** `tests/web/settings-refinement.test.cjs` adds a dark test asserting the disabled and enabled button colors and >4.5:1 contrast after typing DELETE. Local dark captures of both states were reviewed with no page errors. The full `tests/web/settings-refinement.test.cjs` file passes 17/17 and `npm run check` passes.
 
+## Thirtieth pass: Delete account disabled label in light
+
+- **Light disabled action contrast.** The light Delete account dialog drew its disabled submit button text in `#776a63` on `#eee9e6` (4.33:1), just under AA. It now uses `#6b5f58` on the same pale rose surface (about 5.1:1), keeping the pending destructive action readable without making it look enabled. The dark disabled surface and both enabled states remain as set in the previous pass.
+- **Verification.** The settings-refinement test now asserts light disabled and enabled colors plus dark disabled and enabled colors, all above 4.5:1 contrast. Full `tests/web/settings-refinement.test.cjs` passes 17/17 and `npm run check` passes; local light and dark captures were reviewed.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
