@@ -80,7 +80,9 @@ test('PDF attachment text is searchable and scoped like other attachments', t =>
   const keyword = query => store.listRecords(user, { q: query, match: 'keywords' }).records.map(record => record.id);
   assert.deepEqual(keyword('mangrove'), [note.id]);
   const found = tools.execute(user, 'tormie_notes_search', { query: 'mangrove', mode: 'auto' }, { scope: { kind: 'library' } });
-  assert.equal(found.items.find(item => item.ref.record_id === note.id)?.match_kind, 'attachment');
+  const match = found.items.find(item => item.ref.record_id === note.id);
+  assert.equal(match?.match_kind, 'attachment');
+  assert.match(match.attachment_excerpt, /mangrove/);
   const excluded = tools.execute(user, 'tormie_notes_search', { query: 'mangrove', mode: 'auto' }, { scope: { kind: 'library', includeAttachments: false } });
   assert.equal(excluded.items.some(item => item.ref.record_id === note.id), false);
 });

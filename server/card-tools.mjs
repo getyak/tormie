@@ -255,6 +255,20 @@ function assetSearchText(record) {
   return assets.map(asset => typeof asset === 'string' ? null : asset?.filename)
     .filter(name => typeof name === 'string' && name.trim()).join('\n');
 }
+function attachmentExcerpt(assetText, match, limit = 240) {
+  const terms = (match?.matches ?? []).map(hit => String(hit.matched_text ?? hit.query ?? '')).filter(Boolean);
+  if (!assetText || !terms.length) return null;
+  const haystack = assetText.toLowerCase();
+  let index = -1;
+  for (const term of terms) {
+    const at = haystack.indexOf(term.toLowerCase());
+    if (at >= 0 && (index < 0 || at < index)) index = at;
+  }
+  if (index < 0) return null;
+  const chars = points(assetText), start = Math.max(0, points(assetText.slice(0, index)).length - 60);
+  const end = Math.min(chars.length, start + limit);
+  return { text: chars.slice(start, end).join(''), truncated: start > 0 || end < chars.length };
+}
 function seedPersonTerms(text, directory) {
   const folded = fold(text), terms = [];
   for (const entry of directory) {
@@ -913,8 +927,10 @@ export class CardTools {
       const mixedPlaceMatched = mixedPlace ? mixedPlace.ids.has(resolved.record.id) : false;
       const combinedMatched = combined ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], combined.mediaKind) && combined.ids.has(resolved.record.id) : false;
       const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched);
+      const excerpt = match.kind === 'attachment' ? attachmentExcerpt(assetText, match) : null;
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
+        ...(excerpt ? { attachment_excerpt: excerpt.text, attachment_excerpt_truncated: excerpt.truncated } : {}),
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),
         match_details: match.matches.slice(0, 6), matches_truncated: match.matches.length > 6,
         relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };

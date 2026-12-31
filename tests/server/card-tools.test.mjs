@@ -615,6 +615,8 @@ test('note search matches text attachment content but excludes it when attachmen
   const item=found.items.find(entry=>entry.ref.record_id===note.id);
   assert.ok(item);
   assert.equal(item.match_kind,'attachment');
+  assert.match(item.attachment_excerpt,/蓝莓/);
+  assert.equal(item.attachment_excerpt_truncated,false);
   const excluded=tools.execute(user.id,'tormie_notes_search',{query:'蓝莓'},{scope:{kind:'library',includeAttachments:false}});
   assert.equal(excluded.items.some(entry=>entry.ref.record_id===note.id),false);
 });
