@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 
 // Rebuildable, owner-scoped semantic vectors for notes. The index stores only
@@ -46,17 +45,14 @@ export function cosineSimilarity(left, right) {
   return sum;
 }
 
-function embeddingText(record) {
-  const parts = [];
-  if (typeof record?.text === 'string' && record.text.trim()) parts.push(record.text);
-  if (!derivedRecordBody(record) && record?.meta?.transcript?.derived === true && typeof record.meta.transcript.text === 'string' && record.meta.transcript.text.trim()) {
-    parts.push(record.meta.transcript.text);
-  }
-  if (Array.isArray(record?.tags)) {
-    const tags = record.tags.filter(tag => typeof tag === 'string' && tag.trim());
-    if (tags.length) parts.push(tags.join(' '));
-  }
-  return parts.join('\n').slice(0, MAX_TEXT);
+// Keep the primary text and separate transcript independently citable.
+function embeddingLayers(record) {
+  const tags = Array.isArray(record.tags) ? record.tags.filter(tag => typeof tag === 'string').join(' ') : '';
+  const body = [record.text, tags].filter(value => typeof value === 'string' && value.trim()).join('\n').slice(0, MAX_TEXT);
+  const transcript = record.meta?.transcript;
+  const secondary = !derivedRecordBody(record) && transcript?.derived === true && typeof transcript.text === 'string'
+    ? transcript.text.trim().slice(0, MAX_TEXT) : '';
+  return { body, secondary };
 }
 
 export class SemanticIndex {
@@ -69,7 +65,7 @@ export class SemanticIndex {
     store.db.exec(`CREATE TABLE IF NOT EXISTS note_semantic(
       user_id TEXT NOT NULL, record_id TEXT NOT NULL, version INTEGER NOT NULL,
       source_hash TEXT NOT NULL, model TEXT NOT NULL, dimensions INTEGER NOT NULL,
-      vector BLOB NOT NULL, updated_at TEXT NOT NULL,
+      vector BLOB NOT NULL, transcript_vector BLOB, updated_at TEXT NOT NULL,
       PRIMARY KEY(user_id, record_id)
     );
     CREATE INDEX IF NOT EXISTS note_semantic_owner_model ON note_semantic(user_id, model);
@@ -78,6 +74,15 @@ export class SemanticIndex {
       BEGIN DELETE FROM note_semantic WHERE user_id=old.user_id AND record_id=old.id; END;
     CREATE TRIGGER IF NOT EXISTS note_semantic_clear_delete AFTER DELETE ON records
       BEGIN DELETE FROM note_semantic WHERE user_id=old.user_id AND record_id=old.id; END;`);
+    // NULL marks pre-layer vectors, which may have combined both sources.
+    // A zero-length BLOB denotes a layer that does not exist on this revision.
+    if (!store.db.prepare('PRAGMA table_info(note_semantic)').all().some(column => column.name === 'transcript_vector')) {
+      store.db.exec('ALTER TABLE note_semantic ADD COLUMN transcript_vector BLOB');
+    }
+    if (store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_exclusions'").get()) {
+      store.db.exec(`CREATE TRIGGER IF NOT EXISTS note_semantic_clear_exclusion AFTER INSERT ON library_exclusions
+        BEGIN DELETE FROM note_semantic WHERE user_id=new.user_id AND record_id=new.record_id; END;`);
+    }
   }
   get enabled() { return !!this.config; }
   get model() { return this.config?.model ?? null; }
@@ -104,11 +109,12 @@ export class SemanticIndex {
     return rows;
   }
 
-  async embed(texts) {
+  async embed(texts, beforeBatch) {
     if (!Array.isArray(texts) || !texts.length) return [];
     const batchSize = Math.max(1, Math.min(MAX_BATCH, this.config?.batch_size ?? 32));
     const output = [];
     for (let offset = 0; offset < texts.length; offset += batchSize) {
+      beforeBatch?.();
       const batch = texts.slice(offset, offset + batchSize);
       const vectors = await this.requestEmbeddings(batch);
       if (!Array.isArray(vectors) || vectors.length !== batch.length) throw new Error('semantic_unavailable');
@@ -122,36 +128,53 @@ export class SemanticIndex {
     db.prepare(`DELETE FROM note_semantic WHERE user_id=? AND model!=?`).run(user, this.model);
     db.prepare(`DELETE FROM note_semantic WHERE user_id=? AND NOT EXISTS (
       SELECT 1 FROM records r WHERE r.id=note_semantic.record_id AND r.user_id=note_semantic.user_id
-        AND r.deleted_at IS NULL AND r.version=note_semantic.version)`).run(user);
+        AND r.deleted_at IS NULL AND r.version=note_semantic.version AND ${this.store.agentSourcePredicate('r')})`).run(user);
   }
 
-  async sync(user, { limit = this.config?.sync_limit ?? 128 } = {}) {
+  async sync(user, { limit = this.config?.sync_limit ?? 128, validate } = {}) {
     if (!this.enabled) return { processed: 0, pending: 0 };
     this.cleanup(user);
-    const rows = this.store.db.prepare(`SELECT r.id,r.version,v.hash AS source_hash,v.snapshot
-      FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
-      LEFT JOIN note_semantic s ON s.record_id=r.id AND s.user_id=r.user_id
-      WHERE r.user_id=? AND r.deleted_at IS NULL
-        AND (s.record_id IS NULL OR s.version!=r.version OR s.source_hash!=v.hash OR s.model!=?)
+    const db = this.store.db;
+    const eligible = `FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
+      WHERE r.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')}`;
+    const missing = `AND NOT EXISTS (SELECT 1 FROM note_semantic s WHERE s.user_id=r.user_id AND s.record_id=r.id
+      AND s.version=r.version AND s.source_hash=v.hash AND s.model=? AND s.transcript_vector IS NOT NULL)`;
+    const rows = db.prepare(`SELECT r.id,r.version,v.hash AS source_hash ${eligible} ${missing}
       ORDER BY r.updated_at DESC, r.id LIMIT ?`).all(user, this.model, Math.max(1, limit));
-    const pending = rows.map(row => {
-      const record = JSON.parse(row.snapshot);
-      return { id: row.id, version: row.version, source_hash: row.source_hash, text: embeddingText(record) };
-    }).filter(row => row.text);
-    if (!pending.length) return { processed: 0, pending: 0 };
-    const vectors = await this.embed(pending.map(row => row.text));
-    const insert = this.store.db.prepare(`INSERT INTO note_semantic(user_id,record_id,version,source_hash,model,dimensions,vector,updated_at)
-      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,record_id) DO UPDATE SET version=excluded.version,source_hash=excluded.source_hash,
-      model=excluded.model,dimensions=excluded.dimensions,vector=excluded.vector,updated_at=excluded.updated_at`);
-    const stamp = new Date().toISOString();
-    for (let index = 0; index < pending.length; index++) {
-      const row = pending[index], vector = vectors[index];
-      insert.run(user, row.id, row.version, row.source_hash, this.model, vector.length, encodeVector(Array.from(vector)), stamp);
+    const current = db.prepare(`SELECT v.snapshot ${eligible} AND r.id=? AND r.version=? AND v.hash=?`);
+    const insert = db.prepare(`INSERT INTO note_semantic(user_id,record_id,version,source_hash,model,dimensions,vector,transcript_vector,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,record_id) DO UPDATE SET version=excluded.version,source_hash=excluded.source_hash,
+      model=excluded.model,dimensions=excluded.dimensions,vector=excluded.vector,transcript_vector=excluded.transcript_vector,updated_at=excluded.updated_at`);
+    const batchSize = Math.max(1, Math.floor(Math.min(MAX_BATCH, this.config.batch_size ?? 32) / 2));
+    let processed = 0;
+    for (let offset = 0; offset < rows.length; offset += batchSize) {
+      const texts = [], pending = [];
+      for (const row of rows.slice(offset, offset + batchSize)) {
+        const saved = current.get(user, row.id, row.version, row.source_hash);
+        if (!saved) continue;
+        const { body, secondary } = embeddingLayers(JSON.parse(saved.snapshot));
+        pending.push({ row, primary: body ? texts.push(body) - 1 : -1, transcript: secondary ? texts.push(secondary) - 1 : -1 });
+      }
+      const vectors = await this.embed(texts, () => {
+        validate?.();
+        // A single-input provider can split the two layers between requests.
+        if (texts.length > 1 && this.config.batch_size === 1 && pending.some(({row}) =>
+          !current.get(user, row.id, row.version, row.source_hash))) throw new Error('semantic_source_changed');
+      });
+      validate?.();
+      for (const { row, primary, transcript } of pending) {
+        // A model call yields. Never restore a deleted vector or overwrite a newer revision.
+        if (!current.get(user, row.id, row.version, row.source_hash)) continue;
+        const body = vectors[primary], secondary = vectors[transcript];
+        if (body && secondary && body.length !== secondary.length) throw new Error('invalid_embedding');
+        const encode = vector => vector ? encodeVector(vector) : Buffer.alloc(0);
+        insert.run(user, row.id, row.version, row.source_hash, this.model, body?.length ?? secondary?.length ?? 0,
+          encode(body), encode(secondary), new Date().toISOString());
+        processed++;
+      }
     }
-    const remaining = this.store.db.prepare(`SELECT count(*) AS count FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id AND v.version=r.version
-      LEFT JOIN note_semantic s ON s.record_id=r.id AND s.user_id=r.user_id
-      WHERE r.user_id=? AND r.deleted_at IS NULL AND (s.record_id IS NULL OR s.version!=r.version OR s.source_hash!=v.hash OR s.model!=?)`).get(user, this.model).count;
-    return { processed: pending.length, pending: remaining };
+    const remaining = db.prepare(`SELECT count(*) AS count ${eligible} ${missing}`).get(user, this.model).count;
+    return { processed, pending: remaining };
   }
 
   async syncAll(user) {
@@ -169,7 +192,7 @@ export class SemanticIndex {
   async queryVector(user, query) {
     const text = String(query ?? '').trim().slice(0, 2000);
     if (!text) return null;
-    const key = this.model + '\u0000' + text;
+    const key = user + '\u0000' + this.model + '\u0000' + text;
     const cached = this.cache.get(key);
     if (cached && cached.until > Date.now()) return cached.vector;
     const [vector] = await this.embed([text]);
@@ -179,11 +202,12 @@ export class SemanticIndex {
     return vector;
   }
 
-  async prepare(user, query, { limit } = {}) {
+  async prepare(user, query, { limit, continuation = false, validate } = {}) {
     if (!this.enabled || !String(query ?? '').trim()) return null;
     const vector = await this.queryVector(user, query);
     if (!vector) return null;
-    await this.sync(user, limit === undefined ? undefined : { limit });
+    validate?.();
+    if (!continuation) await this.sync(user, { limit, validate });
     return { model: this.model, vector, threshold: this.threshold, contextThreshold: this.contextThreshold };
   }
 }

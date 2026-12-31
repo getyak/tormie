@@ -1,3 +1,4 @@
+import { Library } from '../../server/library.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -155,4 +156,130 @@ test('application wiring prepares semantic recall for card tool routes', async t
   assert.ok(result.items.some(item => item.ref.record_id === english.id && item.match_kind === 'semantic'));
   assert.equal(result.semantic_index.model, 'synthetic-embedding');
   assert.ok(calls.length >= 2 && calls.every(url => url === 'http://127.0.0.1:11434/api/embed'));
+});
+
+function librarySearch(f) {
+  const frozen = f.cards.save(f.user, 'tormie', { expected_generation: 0, enabled: true,
+    tools: ['tormie_notes_search'], scope: { kind: 'library' } }, randomUUID());
+  return (args, options = {}) => f.cards.invokeTool({ user: f.user, agent: 'tormie',
+    name: 'tormie_notes_search', arguments: args, frozen, ...options });
+}
+
+test('only unrestricted searches prepare embeddings and excluded notes stay outside the index', async t => {
+  const f = semanticFixture(t);
+  f.store.library = new Library(f.store);
+  const allowed = f.add('Public synthetic lighthouse');
+  const hidden = f.add('Private synthetic lighthouse');
+  const exclude = id => f.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(f.user, id, new Date().toISOString());
+  exclude(hidden.id);
+  const inputs = [];
+  f.semantics.customEmbed = text => { inputs.push(text); return vectorFor(text); };
+  const search = librarySearch(f);
+  const args = { query: 'lighthouse', mode: 'hybrid' };
+  const restricted = await search(args, { excludedSources: [{ record_id: allowed.id, version: 1 }] });
+  assert.deepEqual(restricted.items, []);
+  assert.equal(restricted.semantic_index, undefined);
+  const research = await search(args, { noteResearchScope: { q: 'synthetic', match: 'literal' } });
+  assert.equal(research.semantic_index, undefined);
+  assert.deepEqual(inputs, []);
+  const found = await search(args);
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [allowed.id]);
+  assert.equal(found.semantic_index.indexed, 1);
+  assert.equal(inputs.some(text => text.includes('Private')), false);
+  exclude(allowed.id);
+  assert.equal((await search(args)).semantic_index.indexed, 0);
+  assert.equal(f.store.db.prepare('SELECT count(*) AS count FROM note_semantic').get().count, 0);
+});
+
+test('a continuation does not advance its own semantic index revision', async t => {
+  const f = semanticFixture(t);
+  f.semantics.config.sync_limit = 1;
+  for (const value of ['one', 'two', 'three']) f.add('Lighthouse ' + value);
+  const search = librarySearch(f);
+  const args = { query: 'Lighthouse', mode: 'hybrid', limit: 1 };
+  const first = await search(args);
+  assert.ok(first.next_cursor);
+  const second = await search({ ...args, cursor: first.next_cursor });
+  assert.notEqual(first.items[0].ref.record_id, second.items[0].ref.record_id);
+  assert.equal(second.semantic_index.indexed, 1);
+  const third = await search({ ...args, cursor: second.next_cursor });
+  assert.equal(third.next_cursor, null);
+  assert.equal(new Set([first,second,third].map(page => page.items[0].ref.record_id)).size, 3);
+});
+
+test('late embeddings cannot restore deleted, excluded or superseded vectors', async t => {
+  const f = semanticFixture(t);
+  f.store.library = new Library(f.store);
+  const deleted = f.add('Delete this one.');
+  const edited = f.add('Revise this one.');
+  const excluded = f.add('Exclude this one.');
+  const request = f.semantics.requestEmbeddings.bind(f.semantics);
+  f.semantics.requestEmbeddings = async texts => {
+    const result = await request(texts);
+    f.store.deleteRecord(f.user, deleted.id, { expected_version: 1 }, randomUUID());
+    f.store.updateRecord(f.user, edited.id, { text: 'Newer version', expected_version: 1 }, randomUUID());
+    f.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(f.user, excluded.id, new Date().toISOString());
+    f.semantics.requestEmbeddings = request;
+    await f.semantics.sync(f.user);
+    return result;
+  };
+  await f.semantics.sync(f.user);
+  const rows = f.store.db.prepare('SELECT record_id, version FROM note_semantic').all();
+  assert.deepEqual(rows.map(row => [row.record_id, row.version]), [[edited.id, 2]]);
+});
+
+test('semantic hits cite only the matching layer and never quote the search phrase as evidence', async t => {
+  const f = semanticFixture(t);
+  const original = f.add('Spirited Away', { kind: 'audio', meta: { transcript: { derived: true, text: 'The Little Prince' } } });
+  const search = librarySearch(f);
+  for (const [query, coordinate, preview] of [
+    ['bathhouse animated film', 'original_text', 'Spirited Away'],
+    ['reading the fox fable', 'derived_transcript', 'The Little Prince']
+  ]) {
+    const result = await search({ query, mode: 'hybrid' });
+    const item = result.items.find(hit => hit.ref.record_id === original.id);
+    assert.equal(item.match_kind, 'semantic');
+    assert.equal(item.ref.coordinate, coordinate);
+    assert.equal(item.preview, preview);
+    assert.deepEqual(item.match_details, []);
+  }
+});
+
+test('explicit semantic media searches keep the requested media type', async t => {
+  const f = semanticFixture(t);
+  f.add('旧相机记录');
+  const photo = f.add('海边照片', { kind: 'image' });
+  const result = await librarySearch(f)({ query: '照片 漏光相机', mode: 'semantic' });
+  assert.deepEqual(result.items.map(item => item.ref.record_id), [photo.id]);
+});
+
+test('the local index refreshes legacy combined vectors without changing original revisions', async t => {
+  const f = semanticFixture(t);
+  const record = f.add('Spirited Away', { kind: 'audio', meta: { transcript: { derived: true, text: 'The Little Prince' } } });
+  await f.semantics.sync(f.user);
+  const revision = () => f.store.db.prepare('SELECT hash,snapshot FROM revisions WHERE record_id=? AND version=1').get(record.id);
+  const original = revision();
+  f.store.db.exec('ALTER TABLE note_semantic DROP COLUMN transcript_vector');
+  const upgraded = new SemanticIndex(f.store, { config: { embeddings: f.semantics.config }, embed: vectorFor });
+  assert.deepEqual(await upgraded.sync(f.user), { processed: 1, pending: 0 });
+  const row = f.store.db.prepare('SELECT vector, transcript_vector FROM note_semantic WHERE record_id=?').get(record.id);
+  assert.ok(row.transcript_vector.byteLength > 0);
+  assert.notDeepEqual(row.vector, row.transcript_vector);
+  assert.deepEqual(revision(), original);
+});
+
+test('a source excluded between single-input batches cannot send the second layer', async t => {
+  const f = semanticFixture(t);
+  f.store.library = new Library(f.store);
+  const record = f.add('Synthetic title', { kind: 'audio', meta: { transcript: { derived: true, text: 'Separate words' } } });
+  f.semantics.config.batch_size = 1;
+  const inputs = [];
+  f.semantics.customEmbed = text => {
+    inputs.push(text);
+    if (inputs.length === 1) f.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(f.user, record.id, new Date().toISOString());
+    return vectorFor(text);
+  };
+  await assert.rejects(f.semantics.sync(f.user), /semantic_source_changed/);
+  assert.deepEqual(inputs, ['Synthetic title']);
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM note_semantic').get().n, 0);
 });

@@ -239,11 +239,23 @@ export class CardToolRoutes {
     const inline=inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name);
     if(inline)this.toolPolicy(user,agent,'tormie_notes_read',frozen);
     let semantic = null;
-    if (this.semantics?.enabled && name === 'tormie_notes_search' && authorizedScope.kind === 'library') {
+    // The local index covers the library. Narrower requests stay on scoped deterministic retrieval.
+    if (this.semantics?.enabled && name === 'tormie_notes_search' && authorizedScope.kind === 'library' &&
+        !noteResearchScope && !proactiveRun && Array.isArray(excludedSources) && !excludedSources.length) {
       const mode = args.mode ?? 'auto';
       const raw = typeof args.query === 'string' ? args.query : typeof args.q === 'string' ? args.q : '';
       if (['auto', 'hybrid', 'semantic'].includes(mode) && raw.trim()) {
-        try { semantic = await this.semantics.prepare(user, raw); } catch { semantic = null; }
+        const validate = () => {
+          signal?.throwIfAborted();
+          this.toolPolicy(user, agent, name, frozen);
+        };
+        try {
+          validate();
+          semantic = await this.semantics.prepare(user, raw, { continuation: args.cursor != null, validate });
+        } catch {
+          validate();
+          semantic = null;
+        }
       }
     }
     const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun, contextTimeZone, semantic });

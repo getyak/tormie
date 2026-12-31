@@ -1,6 +1,6 @@
 // Scenario-derived retrieval benchmark with realistic multi-domain personal
 // notebook usage. All content is synthetic and privacy-safe; no account data,
-// credentials or provider calls are used. It is intentionally larger and more
+// credentials or remote providers are used. It is intentionally larger and more
 // varied than the small holdout fixture so retrieval changes are measured on
 // everyday workflows, not isolated feature probes.
 import assert from 'node:assert/strict';
@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { configuration } from '../../server/config.mjs';
 import { Store } from '../../server/store.mjs';
 import { Library } from '../../server/library.mjs';
 import { CardTools } from '../../server/card-tools.mjs';
@@ -261,9 +262,13 @@ try {
     return { name, ...summarize(results), latency_ms: { p50: percentile(samples, 0.5), p95: percentile(samples, 0.95), samples: samples.length },
       toolCalls: cases.length, modelCalls: 0, results };
   }
+  function noteKey(id) {
+    assert.ok(notes.has(id), 'A search returned a record outside the synthetic owner corpus');
+    return notes.get(id);
+  }
   function noteSearch(query, mode, extra = {}, semantic = null) {
     const result = tools.execute(owner, 'tormie_notes_search', { query, mode, limit: 10, ...extra }, { scope: { kind: 'library' }, inlineSearch: true, budget: 32768, ...(semantic ? { semantic } : {}) });
-    return result.items.map(item => notes.get(item.ref.record_id)).filter(Boolean);
+    return result.items.map(item => noteKey(item.ref.record_id));
   }
 
   const noteCases = [
@@ -324,11 +329,15 @@ try {
   const noteLiteral = lane('notes.literal', noteCases, row => noteSearch(row.query, 'literal'), row => row.expected);
   let semanticInfo = null, noteSemanticAuto = null, noteSemanticHybrid = null;
   if (process.env.TORMIE_EMBEDDING_URL && process.env.TORMIE_EMBEDDING_MODEL) {
-    const threshold = Number(process.env.TORMIE_EMBEDDING_MIN_SIMILARITY ?? 0.55);
-    const contextThreshold = Number(process.env.TORMIE_EMBEDDING_CONTEXT_MIN_SIMILARITY ?? 0.45);
+    const { embeddings } = configuration({
+      TORMIE_EMBEDDING_URL: process.env.TORMIE_EMBEDDING_URL,
+      TORMIE_EMBEDDING_MODEL: process.env.TORMIE_EMBEDDING_MODEL,
+      TORMIE_EMBEDDING_MIN_SIMILARITY: process.env.TORMIE_EMBEDDING_MIN_SIMILARITY,
+      TORMIE_EMBEDDING_CONTEXT_MIN_SIMILARITY: process.env.TORMIE_EMBEDDING_CONTEXT_MIN_SIMILARITY
+    });
+    const { min_similarity: threshold, context_min_similarity: contextThreshold } = embeddings;
     const semanticIndex = new SemanticIndex(store, { config: { embeddings: {
-      url: process.env.TORMIE_EMBEDDING_URL, model: process.env.TORMIE_EMBEDDING_MODEL,
-      timeout_ms: 60000, batch_size: 16, sync_limit: 256, min_similarity: threshold, context_min_similarity: contextThreshold
+      ...embeddings, timeout_ms: 60000, batch_size: 16, sync_limit: 256
     } } });
     const syncStarted = performance.now();
     const sync = await semanticIndex.syncAll(owner);
@@ -355,8 +364,8 @@ try {
     { category: 'keyword', query: '最近7天 海边', expected: ['recentClue'] },
     { category: 'keyword', query: 'budgeting coffee', expected: [] },
   ];
-  const listKeyword = lane('list.keywords', listCases, row => store.listRecords(owner, { q: row.query, match: 'keywords', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
-  const listLiteral = lane('list.literal', listCases, row => store.listRecords(owner, { q: row.query, match: 'literal', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
+  const listKeyword = lane('list.keywords', listCases, row => store.listRecords(owner, { q: row.query, match: 'keywords', limit: 20 }).records.map(record => noteKey(record.id)), row => row.expected);
+  const listLiteral = lane('list.literal', listCases, row => store.listRecords(owner, { q: row.query, match: 'literal', limit: 20 }).records.map(record => noteKey(record.id)), row => row.expected);
 
   const peopleCases = [
     { type: '姓名', query: '林晚秋', expected: ['林晚秋'] },
