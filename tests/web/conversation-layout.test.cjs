@@ -442,8 +442,12 @@ test('Mac keeps an older note and the latest discussion action in the same compa
  const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
  const card=page.locator('#saved-notes [data-record]').first();
  const id=await card.getAttribute('data-record');
- // A different device saved a revision before this window opened its cached card.
- app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revised note'},randomUUID());
+ // Save from the other device only once the window has requested version one.
+ // A background Notes refresh during sign-in could otherwise replace the cached card.
+ await page.route('**/records/'+id+'/versions/1',async route=>{
+  app.store.updateRecord(user.id,id,{expected_version:1,text:'Synthetic revised note'},randomUUID());
+  await route.continue();
+ },{times:1});
  await composeOnCard(page,id);
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const header=pane.locator('.account-conversation-heading');
