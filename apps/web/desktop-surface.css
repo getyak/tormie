@@ -7,7 +7,7 @@
 /* The native select remains the form control and the high-contrast fallback.
    Reserve the same trailing gutter even when a view resets the background
    shorthand. The chat filter is an invisible overlay on an icon button. */
-:root select:not([multiple], [size]:not([size="0"], [size="1"]), .side-chats-controls select) {
+:root select:not([multiple], [size]:not([size="0"], [size="1"]), .side-chats-controls select, .conversation-responder) {
   box-sizing:border-box;
   min-width:0;
   text-overflow:ellipsis;
