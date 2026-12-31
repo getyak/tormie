@@ -796,6 +796,10 @@ test('Web inspector overview preserves an open profile edit across a save confli
 test('dark appearance keeps agent notices and schedule links readable', async t => {
  const {page}=await fixture(t);
  await page.addStyleTag({url:'/agent-workspace.css'});
+ const heading=await page.locator('.agent-workspace h1').evaluate(node=>{const s=getComputedStyle(node);return {font:s.fontFamily,size:s.fontSize,weight:s.fontWeight};});
+ assert.match(heading.font,/ui-serif|Georgia|serif/i);
+ assert.equal(heading.size,'30px');
+ assert.equal(heading.weight,'560');
  await page.emulateMedia({colorScheme:'dark'});
  await page.evaluate(()=>{document.documentElement.style.colorScheme='dark';document.querySelector('#root').innerHTML='<section class="agent-workspace"><section class="proactive-mode"><p class="as-note">Automatic reviews paused</p></section><button type="button" class="aw-schedule-link">Automations<small>View tasks</small></button></section>';});
  const colors=await page.evaluate(()=>{const root=document.querySelector('.agent-workspace');const style=selector=>{const s=getComputedStyle(root.querySelector(selector));return {color:s.color,border:s.borderColor};};return {note:style('.proactive-mode .as-note'),link:style('.aw-schedule-link'),small:style('.aw-schedule-link small')};});
