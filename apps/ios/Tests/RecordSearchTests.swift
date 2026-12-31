@@ -85,6 +85,19 @@ import Foundation
     precondition(RecordSearchHit.local([placeNote], query: "park", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
     precondition(RecordSearchHit.local([placeNote], query: "老码头 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
     precondition(RecordSearchHit(placeNote, query: "老码头").excerpt?.contains("老码头") == true)
+    var photo = placeNote
+    photo.id = "place-photo"
+    photo.kind = "image"
+    photo.text = "随手拍摄。"
+    var audio = placeNote
+    audio.id = "place-audio"
+    audio.kind = "audio"
+    audio.text = "周会记录。"
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 语音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片 咖啡", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "语音 照片", filter: .init(), cutoff: nil, excluding: []).isEmpty)
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 
