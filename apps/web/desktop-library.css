@@ -185,6 +185,8 @@
 @media (pointer: coarse) {
   .desktop-library .library-sections button { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:0 4px; }
   .desktop-library .word-space .word-controls button { min-width:44px; min-height:44px; }
+  .desktop-library .cl .film-bar nav button:not(.cl-card),
+  .desktop-library .cl .film-bar button[data-collection=film-view] { min-width:44px; min-height:44px; }
 }
 /* Keep the title, navigation and action slots fixed when changing sections. */
 .library-heading { min-height:36px; margin-bottom:24px; }

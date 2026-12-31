@@ -480,7 +480,7 @@ test('Chinese Words sort controls keep 44px touch targets on a 390px phone', asy
 test('Chinese Collections localize built-in category labels and keep touch targets', async t => {
   const categories = [
     { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [] },
-    { id: 'film', name: 'Films', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [] },
+    { id: 'film', name: 'Films', layout: 'gallery', builtin: true, revision: 1, count: 0, template: '', fields: [] },
     { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [] }
   ];
   const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: [], conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
@@ -488,6 +488,7 @@ test('Chinese Collections localize built-in category labels and keep touch targe
     await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
     await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
     await context.route('**/api/v1/library/collections/browse', route => route.fulfill({ json: { items: [], total: 0, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } }));
+    await context.route('**/api/v1/library/collections/films', route => route.fulfill({ json: { items: [], next_offset: null, film_counts: { all: 0, 'Want to watch': 0, Watching: 0, Watched: 0 } } }));
     await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
   }, { hasTouch: true, locale: 'zh-CN', capabilities: { library_pages: true, library_collections: true, personal_context_v1: true } });
   const library = page.locator('#sidebar-nav-library');
@@ -506,5 +507,13 @@ test('Chinese Collections localize built-in category labels and keep touch targe
   const small = await librarySmallControls(page);
   assert.deepEqual(small, [], 'Chinese Collections view should have no visible control below 44px');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Collections view should not overflow horizontally');
+  await page.locator('.desktop-library .cl-tabs button').filter({ hasText: /电影/ }).first().click();
+  await page.locator('.desktop-library .film-bar').waitFor();
+  await page.waitForTimeout(300);
+  const filmLabels = await page.locator('.desktop-library .film-bar button').allInnerTexts();
+  assert.ok(filmLabels.some(label => label.includes('在看')) && filmLabels.some(label => label.includes('看过')), 'Chinese film status labels render: ' + filmLabels.join(', '));
+  const filmSmall = await librarySmallControls(page);
+  assert.deepEqual(filmSmall, [], 'Chinese Films view should have no visible control below 44px');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Films view should not overflow horizontally');
 });
 
