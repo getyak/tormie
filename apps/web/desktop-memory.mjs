@@ -39,10 +39,11 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   }
   function learning(){
     const {settings,provider,configured,ai_allowed}=state;
+    const providerName=provider&&!/^(none|off)$/i.test(provider)?provider:'AI';
     const work=(state.history?.queued||0)+(state.history?.processing||0);
     const ready=configured&&ai_allowed&&settings.notes&&!state.paused;
     const pastSection=ready?`<section class="pm-panel"><h2>${t('pastNotes')}</h2>
-      <p>${t('historyHint',{provider:provider||'AI',count:20})}</p>
+      <p>${t('historyHint',{provider:providerName,count:20})}</p>
       ${work?`<p role="status">${t('historyProgress',{count:work})}</p>
         <div class="pm-actions"><button type="button" data-mem="cancel-history">${t('historyStop')}</button></div>`:
         `<div class="pm-actions"><button type="button" data-mem="history-preview">${t('historyReview')}</button></div>`}
@@ -54,7 +55,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         <button type="button" data-mem="allow-topic" data-topic="${esc(row.topic)}">${t('allowTopic')}</button></div>`).join('')}</section>`:'';
     return `<form data-pm="settings" class="pm-panel">
       <h2>${t('controls')}</h2>
-      <p>${t('enable',{provider:provider||'AI'})}</p>
+      <p>${t('enable',{provider:providerName})}</p>
       ${!configured||!ai_allowed?`<p role="alert">${t('needAI')}</p>`:''}
       <fieldset ${configured&&ai_allowed?'':'disabled'}>
       ${checkbox('notes','learnNotes',settings.notes)}

@@ -537,3 +537,27 @@ test('Chinese Collections localize built-in category labels and keep touch targe
   assert.doesNotMatch(formText, /Status|Impression/, 'book fields are localized: ' + formText);
 });
 
+
+test('Chinese Memory learning names AI when provider is none', async t => {
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: [], conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
+  const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
+  }, { hasTouch: true, locale: 'zh-CN', capabilities: { library_pages: true, personal_context_v1: true } });
+  const library = page.locator('#sidebar-nav-library');
+  if (!(await library.isVisible())) await page.locator('#sidebar-toggle').click();
+  await library.click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library .library-sections').waitFor();
+  await page.locator('.desktop-library .library-sections button').filter({ hasText: /^记忆$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('.desktop-library')?.innerText.includes('学习设置'));
+  await page.locator('.desktop-library button').filter({ hasText: /^学习设置$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('.desktop-library')?.innerText.includes('选择允许'));
+  const text = await page.locator('.desktop-library').innerText();
+  assert.match(text, /选择允许 AI 处理的内容/);
+  assert.doesNotMatch(text, /选择允许 none/);
+  const catalog = require('../../packages/i18n/catalog.json');
+  assert.deepEqual(catalog['contact.savedPeople'].slice(1), ['在人物中保存', '在人物中儲存', '人物に保存']);
+});
+
