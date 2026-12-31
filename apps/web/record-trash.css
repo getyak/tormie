@@ -86,3 +86,6 @@
   .record-trash-empty > svg { background: #26382e; color: #9cc9a8; }
   .record-trash-notice { background: #2b372e; color: #eef2ea; }
 }
+@media (prefers-color-scheme: light) {
+  .record-trash-page header p, .record-trash-dialog header p, .record-trash-summary [data-trash-count], .record-trash-empty { color: #5f6d63; }
+}

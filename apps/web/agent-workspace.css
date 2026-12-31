@@ -499,4 +499,7 @@
   .aw-md-roots small { color: var(--mac-secondary, #aab6aa); }
   .agent-workspace .aw-md-roots button[aria-current=true] { background: #26382e; border-color: #4a6252; }
   .agent-workspace .aw-md-disclosure, .agent-workspace .aw-md-editor { border-color: var(--mac-line, #343f37); }
+  .agent-workspace .proactive-mode .as-note { color: var(--mac-secondary, #aab6aa); }
+  .agent-workspace .aw-schedule-link { border-color: var(--mac-line, #343f37); }
+  .agent-workspace .aw-schedule-link small { color: var(--mac-secondary, #aab6aa); }
 }
