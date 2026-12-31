@@ -1609,6 +1609,9 @@
   :root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:102px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .inline-edit-footer :is([data-inline-cancel],[data-inline-save]) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
 }
 @media (max-width:600px) {
   :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading] { display:none; }

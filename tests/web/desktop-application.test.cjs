@@ -441,7 +441,7 @@ test('touch Notes keeps quick actions, search feedback and inline Save reachable
  const save=card.getByRole('button',{name:'Save changes'});
  await save.waitFor();
  const [left,right]=await Promise.all([cancel.boundingBox(),save.boundingBox()]);
- assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x);
+ assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x&&left.height>=44&&right.height>=44);
  await cancel.tap();
  await card.locator('.record-body').waitFor();
 });
@@ -455,6 +455,7 @@ test('touch Notes controls keep a 44px target through search and writing',async 
   .filter(box=>box.w<44||box.h<44),selector);
  const header='.desktop-app-titlebar button,.feed-heading button,.feed-heading input,.feed-heading summary,.feed-heading .notes-ask-actions button,[data-clear-search],.mac-capture-rest button';
  assert.deepEqual(await small(header),[]);
+ assert.deepEqual(await small('#saved-notes [data-record] .record-actions > button'),[]);
  const field=page.locator('.desktop-notes-search .desktop-search-field');
  await field.tap();
  await page.locator('.desktop-notes-search input').fill('note');
