@@ -1619,6 +1619,14 @@
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .note-month .month-meta [data-month-schedule] { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .web-support-trigger,
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .account-row { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-tools > button,
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-tools .space-menu summary { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .library-sections button { display:inline-flex; align-items:center; min-height:44px; padding-block:0; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl button:not(.cl-card) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .cl .cl-tabs button { min-width:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-actions button { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-search input { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-library .personal-memory .pm-search button { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer :is([data-inline-cancel],[data-inline-save]) { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
