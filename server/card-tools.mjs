@@ -708,7 +708,7 @@ export class CardTools {
     const eligible = this.eligible(user, scope, hidden, extra.linked), where = [], parameters = [...eligible.parameters];
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const placeRevision = placeTerm || mixedPlace ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
+    const placeRevision = placeTerm || mixedPlace || (scope.kind === 'library' && extra.any === true) ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
     const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed, ...(requiredMedia ? { requiredMedia } : {}), ...(mixedPlace ? { mixedPlace: { name: mixedPlace.name, text: mixedPlace.text } } : {}), ...(combined ? { combined: { media: combined.mediaKind, text: combined.text } } : {}),
       ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(expansions.length ? { expansions, expansionAliases: expansionStrategies.map(strategy => strategy.alias ? { query: strategy.alias.alternate, literal: strategy.alias.literal, terms: strategy.alias.terms } : null) } : {}),
@@ -1179,9 +1179,11 @@ export class CardTools {
     if (!words.length) {
       const directory = this.contactDirectory(user, scope);
       const personWords = [...new Set(sources.flatMap(({ text }) => seedPersonTerms(text, directory)))];
-      const placeStatement = this.store.db.prepare(`SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=?`);
-      const placeWords = [...new Set(sources.flatMap(({ record }) =>
-        String(placeStatement.get(record.id, user)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
+      // A pinned seed must not expose later place names through the query terms.
+      const placeStatement = scope.kind === 'library' ? this.store.db.prepare(
+        `SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=? AND r.version=?`) : null;
+      const placeWords = [...new Set(sources.flatMap(({ ref }) =>
+        String(placeStatement?.get(ref.record_id, user, ref.version)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
       const bySource = sources.map(({ text, record }) => {
         const topics = relatedNoteTerms(text);
         const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);

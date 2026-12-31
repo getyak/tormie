@@ -333,6 +333,28 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   assert.equal(found('老码头', 'literal').length, 0);
 });
 
+test('related note seeds only use live places for current library revisions', t => {
+  const f = fixture(t);
+  const seed = f.add('Windmills spinning slowly.');
+  const target = f.add('Hiddenharbor promenade.');
+  const selected = { kind: 'selected', refs: [ref(seed), ref(target)] };
+  const related = (record, scope) => f.run('tormie_notes_related', { seeds: [ref(record)] },
+    { scope, budget: 10000 });
+  const library = { kind: 'library' };
+  f.store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)').run(
+    f.user.id, seed.id, 'captured', 'osm:node/9',
+    JSON.stringify({ id: 'osm:node/9', label: 'Hiddenharbor' }), JSON.stringify(['hiddenharbor'])
+  );
+  assert.deepEqual(related(seed, library).items.map(item => item.ref.record_id), [target.id]);
+  const pinned = related(seed, selected);
+  assert.deepEqual(pinned.items, []);
+  assert.doesNotMatch(JSON.stringify(pinned), /hiddenharbor/i);
+  f.store.updateRecord(f.user.id, seed.id, { text: 'Waves crashing.', expected_version: 1 }, 'revised');
+  const historical = related(seed, library);
+  assert.deepEqual(historical.items, []);
+  assert.doesNotMatch(JSON.stringify(historical), /hiddenharbor/i);
+});
+
 test('related notes follow capture place metadata from a seed without widening unrelated places', t => {
   const f = fixture(t);
   const seed = f.add('今天散步很舒服。', { meta: { capture_context: { place_text: '老码头' } } });
