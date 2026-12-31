@@ -70,7 +70,7 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
@@ -968,13 +968,15 @@ async function route(method, path, input, query, context) {
     const searchText=(query.get('q')||'').slice(0,500);
     const terms=query.get('match')==='keywords'?noteFilterTerms(searchText):null;
     const mediaKind=terms?mediaQueryKind(searchText):null;
+    const mixed=terms?mixedMediaQuery(searchText):null;
     const list=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
       if(tag&&!cachedRecordHasTag(record,tag))return false;
       if(!terms)return record.text.toLowerCase().includes(text);
       const fields=[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[])].map(value=>foldCardText(value??''));
-      return terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind));
+      if(terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind)))return true;
+      return Boolean(mixed&&matchesMedia(record.kind,record.assets||[],mixed.mediaKind)&&mixed.terms.every(term=>fields.some(field=>field.includes(term))));
     });
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
     return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,

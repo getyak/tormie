@@ -67,7 +67,9 @@ try {
   const feedFound=store.listRecords(owner,{q:'小秋',match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
   const feedMedia=Object.fromEntries([
     ['语音',['voice']],
-    ['照片',['invoice']]
+    ['照片',['invoice']],
+    ['语音 带合照',['voice']],
+    ['照片 发票',['invoice']]
   ].map(([query,expected])=>{
     const found=store.listRecords(owner,{q:query,match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
     return [query,{query,keys:found,expected,hit:expected.filter(key=>found.includes(key)).length,total:expected.length,

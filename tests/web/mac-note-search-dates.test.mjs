@@ -17,3 +17,15 @@ test('Mac search supports one-sided bounds and intersects its existing relative 
  assert.deepEqual(searchRecords(notes,{before}).map(note=>note.id),['old','start','middle','camel']);
  assert.deepEqual(searchRecords(notes,{from,before,cutoff:Date.parse('2026-10-30T06:00:00Z')}).map(note=>note.id),['middle','camel']);
 });
+test('Mac search combines a media kind with remaining clues and keeps literal matches',()=>{
+ const records=[
+  {id:'audio',text:'随手记',kind:'audio',meta:{text_layer:'original_text',transcript:{text:'早上买咖啡，收据放在桌上。',derived:true,provider:'doubao'}}},
+  {id:'image',text:'收据归档',kind:'image'},
+  {id:'text',text:'咖啡清单'},
+  {id:'literal',text:'语音 咖啡记录'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'语音 咖啡'}).map(record=>record.id).sort(),['audio','literal'].sort());
+ assert.deepEqual(searchRecords(records,{query:'照片 收据'}).map(record=>record.id),['image']);
+ assert.deepEqual(searchRecords(records,{query:'语音 收据'}).map(record=>record.id),['audio']);
+ assert.deepEqual(searchRecords(records,{query:'语音 咖啡',kind:'audio'}).map(record=>record.id),['audio']);
+});

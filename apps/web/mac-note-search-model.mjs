@@ -1,5 +1,5 @@
-export {foldCardText,noteFilterTerms,mediaQueryKind,matchesMedia} from './note-filter-terms.mjs';
-import {mediaQueryKind,matchesMedia} from './note-filter-terms.mjs';
+export {foldCardText,noteFilterTerms,mediaQueryKind,matchesMedia,mixedMediaQuery} from './note-filter-terms.mjs';
+import {mediaQueryKind,matchesMedia,mixedMediaQuery} from './note-filter-terms.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 
@@ -27,6 +27,8 @@ export function dateCutoff(days, now = new Date()) {
 export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before=''},{serverScoped=false}={}) {
   const pattern = query && searchPattern(query);
   const mediaKind = query ? mediaQueryKind(query) : null;
+  const mixed = query ? mixedMediaQuery(query) : null;
+  const mixedPattern = mixed ? searchPattern(mixed.terms.join(' ')) : null;
   return records.filter(record=>{
     if (kind && noteKind(record) !== kind &&
         !record.assets?.some(asset=>mediaTypes[kind] && assetType(asset).startsWith(mediaTypes[kind]))) return false;
@@ -38,8 +40,10 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
       if (![...tags,...extractTags(record.text,tags)].map(normalizeTag).some(path=>path===tag || path?.startsWith(tag+'/'))) return false;
     }
     if (serverScoped || !pattern) return true;
-    return [record.text,attachedTranscript(record),...tagsFor(record)].some(text=>pattern.test(text || '')) ||
-      Boolean(mediaKind && matchesMedia(record.kind, record.assets || [], mediaKind));
+    const searchable=[record.text,attachedTranscript(record),...tagsFor(record)];
+    if (searchable.some(text=>pattern.test(text || ''))) return true;
+    if (mediaKind && matchesMedia(record.kind, record.assets || [], mediaKind)) return true;
+    return Boolean(mixedPattern && matchesMedia(record.kind, record.assets || [], mixed.mediaKind) && searchable.some(text=>mixedPattern.test(text || '')));
   });
 }
 
@@ -48,9 +52,11 @@ export function searchHit(record,query) {
   const fallback = {text:'Note',photo:'Photo',audio:'Voice',video:'Video',file:'Attachment'};
   const title = firstLine?.trim().slice(0,100) || record.assets?.[0]?.filename || fallback[noteKind(record)];
   if (!query) return {title};
-  const pattern = searchPattern(query);
+  const mixed = mixedMediaQuery(query);
+  const patterns=[query,...(mixed?[mixed.terms.join(' ')]:[])].filter((value,index,list)=>value&&list.indexOf(value)===index).map(searchPattern);
   const transcript = attachedTranscript(record);
-  for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true]]) {
+  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true]]) {
+    pattern.lastIndex=0;
     const match = pattern.exec(text || '');
     if (!match) continue;
     if (!isTranscript && pattern.test(title.slice(0,36))) return {title};
@@ -58,11 +64,15 @@ export function searchHit(record,query) {
     const excerpt = (start?'…':'')+text.slice(start,end).replace(/\s+/gu,' ')+(end<text.length?'…':'');
     return {title,excerpt,transcript:isTranscript};
   }
-  return {title,excerpt:tagsFor(record).find(tag=>pattern.test(tag))};
+  return {title,excerpt:tagsFor(record).find(tag=>patterns.some(pattern=>pattern.test(tag)))};
 }
 
 export function highlightedParts(text,query) {
-  const match = query && searchPattern(query).exec(text);
-  if (!match) return {before:text,match:'',after:''};
-  return {before:text.slice(0,match.index),match:match[0],after:text.slice(match.index+match[0].length)};
+  const mixed = query ? mixedMediaQuery(query) : null;
+  const candidates=[query,...(mixed?[mixed.terms.join(' ')]:[])].filter((value,index,list)=>value&&list.indexOf(value)===index);
+  for(const candidate of candidates){
+    const match=searchPattern(candidate).exec(text);
+    if(match) return {before:text.slice(0,match.index),match:match[0],after:text.slice(match.index+match[0].length)};
+  }
+  return {before:text,match:'',after:''};
 }

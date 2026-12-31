@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { supportsSpellingTolerance } from './card-search.mjs';
-import { mediaCondition, mediaQueryKind } from './media-query.mjs';
+import { mediaCondition, mediaQueryKind, mixedMediaQuery } from './media-query.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -611,12 +611,24 @@ export class Store {
     if (match === 'keywords') {
       const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
       const mediaKind = mediaQueryKind(q), mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
+      const mixed = mixedMediaQuery(q);
       const branches = text.where.length ? ['(' + text.where.join(' AND ') + ')'] : [];
       if (place && text.where.length) branches.push('(' + place.sql + ')');
       if (mediaSql && text.where.length) branches.push('(' + mediaSql + ')');
+      const parameters = [...text.parameters, ...(place && text.where.length ? place.parameters : [])];
+      let spelling = text.spelling;
+      if (mixed) {
+        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact });
+        const mixedMedia = mediaCondition(mixed.mediaKind, 'records.assets');
+        if (mixedMedia && mixedText.where.length) {
+          branches.push('((' + mixedText.where.join(' AND ') + ') AND ' + mixedMedia + ')');
+          parameters.push(...mixedText.parameters);
+        }
+        spelling = spelling || mixedText.spelling;
+      }
       if (branches.length) where.push(branches.length === 1 ? branches[0] : '(' + branches.join(' OR ') + ')');
-      args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
-      filter.spelling = text.spelling;
+      args.push(...parameters);
+      filter.spelling = spelling;
     } else {
       const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
       const text = "text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\'";
