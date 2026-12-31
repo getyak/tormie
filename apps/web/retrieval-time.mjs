@@ -82,12 +82,12 @@ const englishDayBeforePattern = /\b(?:the\s+)?day\s+before\s+yesterday(?:\s+(?:m
 // its suffix would turn a range, decimal or malformed count into a different day.
 const chineseDaysAgoPattern = /(?<![0-9零〇一二两兩三四五六七八九十百千万萬亿億])([0-9零〇一二两兩三四五六七八九十百千万萬亿億]+)天前/gu;
 const englishDaysAgoPattern = /\b([0-9]+)\s+days?\s+ago\b/giu;
-const approximateOrSigned = /(?:[+\-−–—~～负負约約几幾]|\b(?:about|around|approximately|minus))\s*$/iu;
-const partialCount = /(?:\.$|[零〇一二两兩三四五六七八九十百千0-9]\s*(?:或|、|和|至|到|点|點|[.,/]|to|or)\s*$)/iu;
+const approximateOrSigned = /(?:[+\-−–—~～负負几幾]|(?<![纽紐])[约約]|大概|大約|大约|\b(?:about|around|roughly|approximately|minus))\s*$/iu;
+const partialCount = /(?:\.$|[零〇一二两兩三四五六七八九十百千0-9](?:\s+|\s*(?:或|、|和|至|到|点|點|[.,/⁄]|to|or|and)\s*)$)/iu;
 
 function dayCount(value) {
   if (/^[1-9]\d{0,3}$/.test(value)) return Number(value);
-  const text = value.replace(/^[两兩](?=[百千]|$)/u, '二').replaceAll('〇', '零');
+  const text = value.replace(/^[两兩]$|[两兩](?=[百千])/gu, '二').replaceAll('〇', '零');
   const digits = '零一二三四五六七八九';
   let total = 0, previous = 0;
   // A skipped place needs a single zero. A bare leading ten is valid (十二).
