@@ -921,7 +921,7 @@ async function route(method, path, input, query, context) {
   const decisionMatch = path.match(/^\/api\/runs\/([^/]+)\/tools\/([^/]+)\/decision$/);
   if (decisionMatch && method === 'POST') { const run=store.require('runs',decisionMatch[1]); if(store.require('agents',run.agentId).kind==='tormie')await sharedTormie.decide(run,store,context.epoch,decisionMatch[2],input.approved,input.confirmation);else capabilityRuntime.decide(store, decisionMatch[1], decisionMatch[2], input.approved, input.confirmation, input.permission); return snapshot(); }
   if (method === 'GET' && path === '/api/records/tags') return readTagCatalog({account,store,epoch:context.epoch});
-  if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor')});if(revision!==store.recordsRevision)publish();return page;}
+  if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor'),match:query.get('match')||'',timeZone:requestTimeZone(query)});if(revision!==store.recordsRevision)publish();return page;}
   if (method === 'GET' && path === '/api/records/search') {
     const timeZone=requestTimeZone(query);
     const id = query.get('id');

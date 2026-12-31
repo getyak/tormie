@@ -46,10 +46,10 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
     meta: { source: 'web', capture_context: { place: { city: '杭州', district: '西湖区' } } } };
   const recentClueAt = new Date(Date.now() - 3600_000).toISOString();
   const oldClueAt = new Date(Date.now() - 12 * 86400000).toISOString();
-  const recentClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', createdAt: recentClueAt, captured_at: recentClueAt, meta: { source: 'web' } };
-  const oldClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', createdAt: oldClueAt, captured_at: oldClueAt, meta: { source: 'web' } };
-  const memoryTrad = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '整理記憶卡備份。', createdAt: '2026-12-20T01:09:00Z', meta: { source: 'web' } };
-  const memorySimp = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '整理记忆卡备份。', createdAt: '2026-12-20T01:10:00Z', meta: { source: 'web' } };
+  const recentClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', tags: ['#trip'], createdAt: recentClueAt, captured_at: recentClueAt, meta: { source: 'web' } };
+  const oldClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', tags: ['#trip'], createdAt: oldClueAt, captured_at: oldClueAt, meta: { source: 'web' } };
+  const memoryTrad = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '整理記憶卡備份。', tags: ['#memory'], createdAt: '2026-12-20T01:09:00Z', meta: { source: 'web' } };
+  const memorySimp = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '整理记忆卡备份。', tags: ['#memory'], createdAt: '2026-12-20T01:10:00Z', meta: { source: 'web' } };
   const archive = new LocalStore(data);
   archive.data.records = [derived, edited, corrected, attached, photo, file, budget, budgetAudio, place, city, recentClue, oldClue, memoryTrad, memorySimp];
   archive.save();
@@ -148,6 +148,16 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual((await ids('记忆卡')).sort(), [memorySimp.id, memoryTrad.id].sort());
   assert.deepEqual((await ids('記憶卡')).sort(), [memorySimp.id, memoryTrad.id].sort());
   assert.deepEqual((await page({ q: '记忆卡' })).records.map(record => record.id), [memorySimp.id]);
+  const tagPage = async (tag, query, match = 'keywords') => {
+    const params = new URLSearchParams({ tag, q: query, timezone: 'UTC' });
+    if (match) params.set('match', match);
+    return (await fetch(ready.url + '/api/records/tag-page?' + params, { headers })).json();
+  };
+  assert.deepEqual((await tagPage('#trip', '最近7天 海边')).records.map(record => record.id), [recentClue.id]);
+  assert.deepEqual((await tagPage('#trip', '最近7天 海边', '')).records, []);
+  assert.deepEqual((await tagPage('#memory', '记忆卡')).records.map(record => record.id).sort(), [memorySimp.id, memoryTrad.id].sort());
+  const badTagTimezone = await fetch(ready.url + '/api/records/tag-page?' + new URLSearchParams({ tag: '#trip', q: '最近7天', match: 'keywords', timezone: 'Mars/Olympus' }), { headers });
+  assert.equal(badTagTimezone.status, 400);
   assert.deepEqual((await page({ q: '云栖公园' })).records.map(record => record.id), []);
   assert.deepEqual((await page({ q: '语音' })).records.map(record => record.id), []);
   const overlay = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: 'budgeting' }), { headers })).json();
