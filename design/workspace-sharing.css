@@ -264,8 +264,8 @@
 .edition-voice input { display:block; width:78px; min-height:40px; padding:6px; border:1px solid var(--line); background:white; color:inherit; border-radius:6px; }
 .edition-voice [data-do=movie] { background:#e6ede6; width:100%; }
 .share-studio [data-risks] .edition-row { font-size:13px; padding-block:6px; }
-.share-studio .share-styles { display:flex; overflow:auto; scroll-snap-type:x proximity; padding:3px; }
-.share-studio .share-style { flex:0 0 calc((100% - 34px)/3); min-width:0; scroll-snap-align:start; }
+.share-studio .share-styles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 10px; overflow:visible; padding:3px; }
+.share-studio .share-style { min-width:0; }
 .share-studio .share-export-menu { max-height:60dvh; overflow:auto; }
 .edition-reader {
   max-width:94vw; width:420px; max-height:90dvh; border:0; border-radius:16px; padding:14px;

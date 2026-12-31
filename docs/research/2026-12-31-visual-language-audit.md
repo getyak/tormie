@@ -60,3 +60,9 @@ A second pass covered the secondary flows left open above.
 - Onboarding captures at 1440 and 390 px in light/dark: dialog 760 × 642 on desktop and 370 × 661 on mobile, no horizontal overflow, serif heading 38/30px.
 - Share studio Compose and Text captures at 1440 dark, plus Chat thread captures at 390 light/dark, were reviewed; no overflow in the Chat thread.
 - A combined parallel run of four browser test files showed one timeout under load; each file passed when rerun on its own.
+
+## Third pass: share themes and Places empty state
+
+- **All eight share themes stay visible.** The desktop/tablet theme strip had been forced into a 3-column horizontal scroller with the fourth card clipped; the 4-column base grid was restored so Paper, Book, Letter, Marker, Night, Field notes, Margin and Typewriter appear together in two calm rows (measured 80×91 px cards at 1440 px). The panel no longer hides themes behind horizontal scroll.
+- **Places empty state.** With no saved places, the panel was a lone left-aligned row in a wide empty canvas. It now centers a muted map-pin mark, a 27px serif "Saved places" title, the note count, one sentence of guidance, Open Notes and the existing "Notes without a place" row. The styling is driven by the existing Places tokens, so light and dark appearance share it; the selector targets the real `.places-panel-content` wrapper.
+- **Merged CI clean-up from pass two.** The compact collapsed search input now covers the full 44×44 hit area, and two legacy colour assertions were updated to the warm paper palette (canvas `#f2f4ef`, capture card `#fffefa`).
