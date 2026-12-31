@@ -534,3 +534,16 @@
   .agent-workspace .proactive-mode input[role="switch"]:checked { background: #7fb894; }
   .agent-workspace .proactive-mode input[role="switch"]:checked::before { background: #10241a; }
 }
+
+@media (pointer: coarse) {
+  .agent-workspace button,
+  .agent-workspace summary,
+  .agent-workspace .aw-roster button,
+  .agent-workspace .aw-header-actions button,
+  .agent-workspace header nav button,
+  .agent-workspace header > details > summary,
+  .agent-workspace .aw-check,
+  .agent-workspace .proactive-mode > label { min-height: 44px; }
+  .agent-workspace .aw-header-actions button,
+  .agent-workspace header nav button { min-width: 44px; }
+}

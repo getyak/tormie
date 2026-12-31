@@ -1802,3 +1802,11 @@
   :is(#app,#application).common-desktop-root .desktop-app-status { background: var(--mac-paper, var(--paper)); color: var(--mac-ink, var(--ink)); }
   :is(#app,#application).common-desktop-root .mac-notes-refresh { background: var(--mac-paper, var(--paper)); color: var(--mac-ink, var(--ink)); }
 }
+
+/* Coarse pointers keep the Notes filter and draft popovers reachable. */
+@media (pointer: coarse) {
+  :is(#app,#application).common-desktop-root .desktop-note-filters :is(button, input, select) { min-height: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-note-filters .desktop-reply-setting { min-height: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-draft-panel button { min-width: 44px; min-height: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width: 44px; min-height: 44px; }
+}

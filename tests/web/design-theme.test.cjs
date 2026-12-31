@@ -599,3 +599,85 @@ test('Places browsing and editor keep 44px touch targets on narrow phones', asyn
     await editor.waitFor({ state: 'detached' });
   }
 });
+
+test('phone overlays keep 44px touch targets for filters, references, drafts, tags, Trash and Agent space', async t => {
+ for (const width of [320, 390]) {
+  const fixture = await desktop(t, { count: 3, viewport: { width, height: 844 }, hasTouch: true, capabilities: { writing_references: true, shared_agent_conversation: true } });
+  const { page, context, records } = fixture;
+  await context.route('**/api/v1/tags', route => route.fulfill({ json: { tags: [{ path: '#Work/Tormie', count: 4 }, { path: '#Reading', count: 2 }] } }));
+  await context.route(/\/api\/v1\/records\/trash(\?.*)?$/, route => route.fulfill({ json: { records: [], total: 0, next_cursor: null } }));
+  await context.route(/\/api\/v1\/agents(\/tormie\/(space|tasks|connections|connection-presets|card-tools))?$/, route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v1/agents') return route.fulfill({ json: { agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }] } });
+    if (path.endsWith('/space')) return route.fulfill({ json: { space: { version: 1, updated_at: '2026-12-31T00:00:00Z', profile: { name: 'Tormie', tagline: '', role: '', pose: 'idle' }, soul: '', prompt: '', memory: [], skills: [], links: [] }, runtime: { configured: true, location: 'cloud', scheduled_tasks: true } } });
+    if (path.endsWith('/tasks')) return route.fulfill({ json: { tasks: [] } });
+    if (path.endsWith('/connections')) return route.fulfill({ json: { connections: [] } });
+    if (path.endsWith('/connection-presets')) return route.fulfill({ json: { presets: [] } });
+    return route.fulfill({ json: { grant: { enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false, generation: 1 }, tools: [] } });
+  });
+  records[0].tags = ['#Work/Tormie'];
+  await page.reload();
+  await page.locator('.note-card').first().waitFor();
+
+  const smallControls = selector => page.evaluate(selector => {
+    const root = document.querySelector(selector);
+    if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
+    return [...root.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' && !node.closest('[hidden]') && !node.closest('[inert]');
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.getAttribute('placeholder') || node.textContent || node.tagName).trim().replace(/\s+/g, ' ').slice(0, 30), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44);
+  }, selector);
+  const openMore = async name => {
+    if (!(await page.locator('#sidebar-more-toggle').isVisible())) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(250); }
+    await page.locator('#sidebar-more-toggle').click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+    await page.waitForTimeout(350);
+  };
+  const closeDrawer = async () => { if (await page.locator('#sidebar-scrim').isVisible().catch(() => false)) { await page.mouse.click(385, 30); await page.waitForTimeout(350); } };
+
+  await page.locator('[data-note-filter-toggle]').click();
+  await page.locator('.desktop-note-filters').waitFor({ state: 'visible' });
+  assert.deepEqual(await smallControls('.desktop-note-filters'), [], 'Notes filter popover controls are 44px');
+  assert.equal(await page.locator('.desktop-note-filters').evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'Notes filter popover does not overflow');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+
+  await openMore('Find references');
+  await page.locator('.writing-references-root:not([hidden])').waitFor();
+  assert.deepEqual(await smallControls('.writing-references-root'), [], 'Find references row controls are 44px');
+  await page.locator('.writing-references-entry .icon-button').click();
+  await page.waitForTimeout(300);
+  await closeDrawer();
+
+  await openMore('Other drafts');
+  await page.locator('.desktop-draft-panel').waitFor({ state: 'visible' });
+  assert.deepEqual(await smallControls('.desktop-draft-panel'), [], 'Other drafts popover controls are 44px');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await closeDrawer();
+
+  if (!(await page.locator('#sidebar-more-toggle').isVisible())) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(250); }
+  await page.locator('#sidebar-nav-tags').scrollIntoViewIfNeeded();
+  await page.locator('#sidebar-nav-tags').click();
+  await page.locator('.tag-directory .tag-path').first().waitFor();
+  assert.deepEqual(await smallControls('.tag-directory'), [], 'Tag directory controls are 44px');
+  assert.equal(await page.locator('.tag-directory').evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'Tag directory does not overflow');
+  await closeDrawer();
+
+  await openMore('Trash');
+  await page.locator('.record-trash-page').waitFor();
+  await page.getByText('Trash is empty.', { exact: true }).waitFor();
+  assert.deepEqual(await smallControls('.record-trash-page'), [], 'Trash controls are 44px');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Trash has no horizontal overflow');
+
+  await openMore('Agents');
+  await page.locator('.agent-workspace').waitFor();
+  assert.deepEqual(await smallControls('.agent-workspace'), [], 'Agent space controls are 44px');
+  const close = await page.locator('.desktop-workspace-dialog[open] [data-workspace-close]').first().boundingBox();
+  assert.ok(close && close.width >= 44 && close.height >= 44, 'Agent space close is 44px: ' + JSON.stringify(close));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Agent space has no horizontal overflow');
+ }
+});
