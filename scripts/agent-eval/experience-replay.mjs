@@ -105,7 +105,10 @@ try {
     });
   }
   const timings={exact:0,auto:0,hybrid:0,expanded:0,assisted:0,verified:0};
-  const timed=(lane,fn)=>{const start=performance.now();const value=fn();timings[lane]+=performance.now()-start;return value;};
+  const latencySamples=Object.fromEntries(Object.keys(timings).map(lane=>[lane,[]]));
+  const round=(value,digits=4)=>Math.round(value*10**digits)/10**digits;
+  const percentile=(values,p)=>{if(!values.length)return null;const sorted=[...values].sort((a,b)=>a-b),index=(sorted.length-1)*p,low=Math.floor(index),high=Math.ceil(index);return Math.round((sorted[low]+(sorted[high]-sorted[low])*(index-low))*100)/100;};
+  const timed=(lane,fn)=>{const start=performance.now();const value=fn();const elapsed=performance.now()-start;timings[lane]+=elapsed;latencySamples[lane].push(elapsed);return value;};
   const results=cases.map(([type,query,expected,clue,expansions])=>{
     const search=(mode,q=query,extra={})=>run('search',{query:q,mode,limit:3,...extra});
     const auto=timed('auto',()=>run('search',{query,limit:3}));
@@ -169,13 +172,25 @@ try {
     const lookups=lane==='verified'?cases.length:0;
     const searches=cases.length+(lane==='assisted'?cases.filter(c=>c[3]).length:
       lane==='verified'?results.filter(r=>r.alternate).length:0);
-    metrics[lane]={hit,total,returned,extra,positive,complete,emptyWithHits,negatives:cases.length-positive,
+    const negativeCases=cases.length-positive;
+    const samples=latencySamples[lane];
+    metrics[lane]={hit,total,returned,extra,positive,complete,emptyWithHits,negatives:negativeCases,
+      recall:round(total?hit/total:1),precision:round(returned?hit/returned:(hit===total?1:0)),
+      complete_rate:round(positive?complete/positive:1),negative_clean_rate:round(negativeCases?1-emptyWithHits/negativeCases:1),
       personLookups:lookups,searches,toolCalls:searches+lookups,modelCalls:0,
-      latency_ms:{total:Math.round(timings[lane]*10)/10,mean:Math.round(timings[lane]/cases.length*100)/100},
+      latency_ms:{total:Math.round(timings[lane]*10)/10,mean:Math.round(timings[lane]/cases.length*100)/100,
+        p50:percentile(samples,0.5),p95:percentile(samples,0.95),samples:samples.length},
       credibility:{all_versioned:allVersioned,hit_layers:hitLayers,hit_kinds:hitKinds,
         returned_layers:returnedLayers,returned_kinds:returnedKinds,
         expansion_hits:lane==='expanded'?results.flatMap(row=>row.expanded).filter(item=>item.expansion).length:0}};
   }
+  const scorecard=Object.fromEntries(Object.entries(metrics).map(([lane,value])=>[lane,{
+    recall:value.recall,precision:value.precision,complete_rate:value.complete_rate,
+    negative_clean_rate:value.negative_clean_rate,extra:value.extra,
+    tool_calls:value.toolCalls,model_calls:value.modelCalls,
+    latency_p50_ms:value.latency_ms.p50,latency_p95_ms:value.latency_ms.p95,
+    all_versioned:value.credibility.all_versioned
+  }]));
   const peopleCases=[
     ['原词','小秋',['林知秋']],
     ['原词','林知秋',['林知秋']],
@@ -485,7 +500,7 @@ try {
     if(row.expected.length){relationshipPositive++;if(row.expected.every(key=>found.has(key)))relationshipComplete++;}
   }
   const relationships={hit:relationshipHit,total:relationshipTotal,returned:relationshipReturned,extra:relationshipExtra,positive:relationshipPositive,complete:relationshipComplete};
-  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,collectionsSearch,collectionResults,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,scorecard,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,collectionsSearch,collectionResults,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});
