@@ -681,3 +681,50 @@ test('phone overlays keep 44px touch targets for filters, references, drafts, ta
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Agent space has no horizontal overflow');
  }
 });
+test('phone tag suggestions keep 44px touch targets in the Notes writer', async t => {
+  for (const width of [320, 390]) {
+    const fixture = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true });
+    const { page, context } = fixture;
+    await context.route('**/api/v1/tags', route => route.fulfill({ json: { tags: [{ path: '#journal', count: 3 }] } }));
+    await page.reload();
+    await page.locator('.note-card').first().waitFor();
+    if (await page.locator('[data-capture-rest]').isVisible().catch(() => false)) { await page.locator('[data-capture-rest]').click(); await page.waitForTimeout(300); }
+    const editor = page.getByRole('textbox', { name: 'New record', exact: true });
+    await editor.waitFor();
+    await editor.click();
+    await page.keyboard.type('#j');
+    const group = page.getByRole('group', { name: 'Suggested tags', exact: true });
+    await group.waitFor();
+    assert.ok((await group.locator('button').count()) >= 2, 'existing tag and Use #j are offered at ' + width);
+    const small = await group.locator('button').evaluateAll(nodes => nodes.filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'tag suggestion buttons are 44px at ' + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'writer has no horizontal overflow at ' + width);
+  }
+});
+test('phone Notes search Ask options keep 44px touch targets', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true, capabilities: { ai: true, agent_note_search: true } });
+    await page.locator('.desktop-search-field input').fill('synthetic');
+    const options = page.locator('[data-ask-options]');
+    await options.waitFor({ state: 'visible' });
+    await options.click();
+    const menu = page.locator('#notes-ask-options');
+    await menu.waitFor({ state: 'visible' });
+    const small = await menu.locator('button').evaluateAll(nodes => nodes.filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 30), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.ok((await menu.locator('button').count()) >= 2, 'Ask options are present at ' + width);
+    assert.deepEqual(small, [], 'Ask option buttons are 44px at ' + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Search header has no horizontal overflow at ' + width);
+  }
+});
