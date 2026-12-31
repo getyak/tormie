@@ -132,7 +132,7 @@ A note with no place name in its text (`今天散步很舒服。`) is associated
 
 ### Media type queries
 
-Four queries check pure media-type wording (`语音`, `照片`, `附件`) and a mixed query (`语音 咖啡`) against notes whose text has no media labels. The audio note, image note and attachment note previously returned no results (0/3); auto and hybrid search now return each with `match_kind: "media"` (3/3, 0 extra) based on record kind and attachment MIME type. The mixed query stays strict and returns nothing, literal search only matches text, and another account's audio note is excluded. Only pure media-word queries broaden this way; any other clue keeps normal all-term semantics.
+Four queries check pure media-type wording (`语音`, `照片`, `附件`) and a mixed query (`语音 咖啡`) against notes whose text has no media labels. The audio note, image note and attachment note previously returned no results (0/3); auto and hybrid search now return each with `match_kind: "media"` (3/3, 0 extra) based on record kind and attachment MIME type. The mixed query stays strict and returns nothing, literal search only matches text, and another account's audio note is excluded. Only pure media-word queries broaden this way; any other clue keeps normal all-term semantics. The Web/Mac list keyword search uses the same media matcher: in the same fixture, `语音` returns the audio note and `照片` returns the image note (2/2 expected, 0 extra) where before both returned nothing.
 
 ### Attachment filenames
 

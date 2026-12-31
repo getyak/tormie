@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { supportsSpellingTolerance } from './card-search.mjs';
+import { mediaCondition, mediaQueryKind } from './media-query.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -609,8 +610,11 @@ export class Store {
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     if (match === 'keywords') {
       const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
-      if (place && text.where.length) where.push(`((${text.where.join(' AND ')}) OR (${place.sql}))`);
-      else where.push(...text.where);
+      const mediaKind = mediaQueryKind(q), mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
+      const branches = text.where.length ? ['(' + text.where.join(' AND ') + ')'] : [];
+      if (place && text.where.length) branches.push('(' + place.sql + ')');
+      if (mediaSql && text.where.length) branches.push('(' + mediaSql + ')');
+      if (branches.length) where.push(branches.length === 1 ? branches[0] : '(' + branches.join(' OR ') + ')');
       args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
       filter.spelling = text.spelling;
     } else {

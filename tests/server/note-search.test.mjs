@@ -94,6 +94,27 @@ test('existing indexed rows are rebuilt once for displayed speech search', t => 
   assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM note_fulltext_pending WHERE record_id=?').get(derived.id).n, 1);
 });
 
+test('list keyword search matches pure media type queries by kind and attachment MIME', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'note-search-media-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('note-search-media@example.invalid', 'synthetic-password').id;
+  const other = store.createUser('note-search-media-peer@example.invalid', 'synthetic-password').id;
+  const audio = store.createRecord(user, { text: '周六录音', kind: 'audio' }, 'media-audio');
+  const image = store.createRecord(user, { text: '周末散步', kind: 'image' }, 'media-image');
+  const pdf = store.createAsset(user, { filename: '归档.bin', mimeType: 'application/pdf', bytes: Buffer.from('pdf') });
+  const file = store.createRecord(user, { text: '材料', kind: 'file', assets: [pdf] }, 'media-file');
+  const text = store.createRecord(user, { text: '关于语音的笔记。' }, 'media-text');
+  const peer = store.createRecord(other, { text: '周末录音', kind: 'audio' }, 'media-peer');
+  const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id).sort();
+  assert.deepEqual(keyword('语音'), [audio.id, text.id].sort());
+  assert.deepEqual(keyword('我的照片'), [image.id]);
+  assert.deepEqual(keyword('附件'), [file.id]);
+  assert.deepEqual(keyword('语音 咖啡'), []);
+  assert.deepEqual(store.listRecords(user, { q: '语音', match: 'literal' }).records.map(record => record.id), [text.id]);
+  assert.equal(keyword('语音').includes(peer.id), false);
+});
+
 test('list keyword search resolves saved People aliases in both directions when collections are readable', t => {
   const directory = mkdtempSync(join(tmpdir(), 'note-search-alias-'));
   const store = new Store(directory), library = new Library(store);
