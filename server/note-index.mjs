@@ -212,18 +212,18 @@ function noteFeedTextCore(store, user, query, { spelling = true, indexed = true,
   const values = (term, tolerance) => Array(check(term, tolerance).count).fill(term);
   if (match) {
     flushNoteIndex(store, user);
-    // FTS5 phrase matching on normalized trigrams and Han pairs already proves
-    // the indexed terms for current rows. Only records still waiting for the
-    // flush, and spelling-tolerant terms omitted from the query, need the
-    // slower JavaScript check. This keeps large-library searches bounded.
+    // The shared Han-pair column includes place metadata. When places are
+    // excluded, use it only to narrow candidates and verify each pair in
+    // the allowed fields before counting or paginating the results.
     const pending = terms.map(term => check(term, spelling && supportsSpellingTolerance(term)).sql);
     where.push(`(id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)
       OR (id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?)${pending.length ? ` AND ${pending.join(' AND ')}` : ''}))`);
     parameters.push(match, user, user, ...terms.flatMap(term => values(term, spelling && supportsSpellingTolerance(term))));
     for (const term of terms) {
-      if (!(spelling && supportsSpellingTolerance(term))) continue;
-      where.push(check(term, true).sql);
-      parameters.push(...values(term, true));
+      const tolerance = spelling && supportsSpellingTolerance(term);
+      if (!tolerance && (includePlaces || !hanPair.test(term))) continue;
+      where.push(check(term, tolerance).sql);
+      parameters.push(...values(term, tolerance));
     }
   } else {
     for (const term of terms) {

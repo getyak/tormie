@@ -130,6 +130,24 @@ test('Notes keyword search indexes capture place metadata and mentioned place na
   assert.equal((await ids('京都車站 合成记录')).includes(linked.id), false);
 });
 
+test('scoped keyword results count Han pairs only in searchable note fields', async t => {
+  const { note, owner, machine, request } = await fixture(t);
+  const located = note(owner, '出差行程', { place: { city: '杭州' } });
+  const written = note(owner, '杭州出差计划');
+  const list = async (query, token) => {
+    const response = await request('/records?match=keywords&q=' + encodeURIComponent(query), { token });
+    assert.equal(response.status, 200);
+    return response.body;
+  };
+  for (const query of ['杭州', '杭州 出差']) {
+    const interactive = await list(query);
+    assert.deepEqual(new Set(interactive.records.map(row => row.id)), new Set([located.id, written.id]));
+    const scoped = await list(query, machine);
+    assert.deepEqual(scoped.records.map(row => row.id), [written.id]);
+    assert.equal(scoped.total, 1);
+  }
+});
+
 test('automatic suggestions are first-party; explicit public discovery sends only the typed query', async t => {
   const upstream = [];
   const fetchImpl = async (url, options) => {
