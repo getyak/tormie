@@ -386,6 +386,11 @@ test('Contact cards require a People search, a signed-in owner and explicit, ver
   assert.equal((await search('since school')).items.length,1);
   assert.equal(people.search(peer.id,{query:'school'}).items.length,0);
   const target=found.items[0].target;
+  people.decide(owner.id,'save',{profile:{name:'Other Person',alias:'',relationship:'',company:'',email:'',phone:'',notes:'',tags:[]}},randomUUID());
+  app.store.createRecord(owner.id,{text:'Test Person and Other Person went hiking.',kind:'text',meta:{source:'web'}},randomUUID());
+  const related=await call('tormie_contacts_related',{search_id:found.search_id,target_id:target.id});
+  assert.equal(related.related[0].title,'Other Person');
+  assert.equal(related.related[0].count,1);
   assert.ok((await propose({search_id,target_id:target.id,changes:{company:'Office'}})).error);
   assert.equal((await propose({search_id:found.search_id,target_id:target.id,changes:{company:'Office',memory:'We volunteer together.'}})).operation,'update');
   await propose({search_id:found.search_id,target_id:target.id,changes:{memory:'We volunteer together.'}});
