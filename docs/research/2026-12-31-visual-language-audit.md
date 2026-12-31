@@ -187,6 +187,11 @@ A second pass covered the secondary flows left open above.
 - **MCP review dialog surface.** `.chat-mcp-review` was appended to `document.body` but used `color: inherit; background: Canvas`, inheriting outside the desktop root and risking a system-colored sheet in dark appearance. It now resolves `--tormie-text`, `--tormie-surface-raised` and `--tormie-line` tokens, with tokenized input/select fields, a stronger dark shadow/backdrop, label line-height 1.5 and 4px spacing before inputs so labels no longer touch the field border.
 - **Verification.** `tests/web/design-theme.test.cjs` adds a dark MCP dialog test asserting paper `rgb(32, 40, 33)`, ink `rgb(238, 242, 234)` and field surface `rgb(27, 34, 28)`; local 1440px light/dark captures of the injected dialog were reviewed with 0 contrast offenders.
 
+## Twenty-fourth pass: Answer view arrival
+
+- **Generated UI arrival feedback.** Structured answer view cards appeared with no entrance transition, leaving generated UI feeling abrupt next to the other quiet motion in the product. `.answer-view` now runs a 180ms fade-and-rise (`translateY(4px)` to rest) using the shared ease-out curve, and `prefers-reduced-motion: reduce` disables it.
+- **Verification.** The json-render conversation test asserts the computed `animationName` is `answer-view-arrive`; existing interaction checks still pass unchanged.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:

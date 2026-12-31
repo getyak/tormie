@@ -15,6 +15,7 @@
   overflow-wrap:anywhere;
   font-variant-numeric:tabular-nums;
   container-type:inline-size;
+  animation:answer-view-arrive 180ms var(--tormie-ease-out,cubic-bezier(.2,0,0,1)) both;
 }
 .answer-view *{box-sizing:border-box;min-width:0}
 .answer-view [hidden]{display:none!important}
@@ -87,6 +88,8 @@
 .answer-view .av-bar progress::-webkit-progress-value{background:var(--av-green);border-radius:8px}
 .answer-view .av-toggle input{width:20px;height:20px;accent-color:var(--av-green)}
 .answer-view :focus-visible{outline:2px solid var(--av-green);outline-offset:2px}
+@keyframes answer-view-arrive{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.answer-view{animation:none}}
 @media(hover:hover){.answer-view button.av-note:hover,.answer-view .av-timeline button.av-note:hover{background:color-mix(in srgb,var(--av-green) 9%,var(--paper,#fff));border-color:color-mix(in srgb,var(--av-green) 12%,transparent)}.answer-view button.av-reply:not(:disabled):hover{border-color:color-mix(in srgb,var(--av-green) 62%,transparent);background:color-mix(in srgb,var(--av-green) 7%,var(--paper,#fff))}.answer-view .av-replies[data-style=prominent] button.av-reply:not(:disabled):hover{border-color:color-mix(in srgb,var(--av-green) 88%,#000);background:color-mix(in srgb,var(--av-green) 88%,#000)}.answer-view button:not(.av-note):not(.av-reply):not(:disabled):hover{filter:brightness(.9);text-decoration:underline;text-underline-offset:3px}}
 @media(pointer:coarse){.answer-view button:is(.av-option,.av-reply,.av-ask,.av-correct,.av-reset){min-height:44px}}
 @media(prefers-reduced-motion:reduce){.answer-view button.av-reply{transition:none}.answer-view button.av-reply:active{transform:none}}
