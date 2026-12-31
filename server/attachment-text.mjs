@@ -1,4 +1,4 @@
-// Bounded, derived text for text-like attachments and text-based PDFs.
+// Bounded, derived text for text-like files, PDF, OOXML, ODF, EPUB and RTF attachments.
 // Originals stay untouched; callers may remove or rebuild these rows.
 import { inflateSync, inflateRawSync } from 'node:zlib';
 
@@ -11,7 +11,6 @@ const textTypes = new Set([
   'text/yaml', 'application/yaml'
 ]);
 const textExtension = /\.(?:txt|text|md|markdown|csv|tsv|json|log|ya?ml|html?|xhtml|xml)$/iu;
-const htmlEntities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
 
 function decodeUtf16Hex(hex) {
   const clean = String(hex ?? '').replace(/[^0-9a-f]/gi, '');
@@ -180,6 +179,10 @@ function decodeXmlEntities(value) {
   });
 }
 
+function htmlToText(value) {
+  return decodeXmlEntities(String(value ?? '').replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/giu, ' ').replace(/<[^>]+>/gu, ' '));
+}
+
 function xmlToText(xml) {
   return decodeXmlEntities(xml.replace(/<\?xml[\s\S]*?\?>/gu, ' ').replace(/<!--[\s\S]*?-->/gu, ' ').replace(/<[^>]+>/gu, ' '));
 }
@@ -233,6 +236,96 @@ function extractOfficeText(bytes) {
   return parts.join(' ').replace(/\s+/gu, ' ').trim();
 }
 
+const odfTypes = new Set([
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/vnd.oasis.opendocument.graphics'
+]);
+const odfExtension = /\.(?:odt|ods|odp|odg)$/iu;
+const epubTypes = new Set(['application/epub+zip']);
+const epubExtension = /\.epub$/iu;
+const rtfTypes = new Set(['application/rtf', 'text/rtf', 'application/x-rtf']);
+const rtfExtension = /\.rtf$/iu;
+const rtfDestinations = new Set(['fonttbl','colortbl','datastore','stylesheet','info','pict','object','header','footer','headerl','headerr','headerf','footerl','footerr','footerf','listtable','listoverridetable','revtbl','rsidtbl','generator','xmlnstbl','themedata','colorschememapping','latentstyles','pgdsctbl','filetbl','shpinst','shprslt','fldinst']);
+
+function extractOdfText(bytes) {
+  const entries = unzipTextEntries(bytes, /^content\.xml$/iu);
+  if (!entries.length) return '';
+  return entries.map(entry => xmlToText(entry.data.toString('utf8')).replace(/\s+/gu, ' ').trim()).filter(Boolean).join(' ');
+}
+
+function extractEpubText(bytes) {
+  const entries = unzipTextEntries(bytes, /\.(?:xhtml|html?)$/iu);
+  if (!entries.length) return '';
+  return entries.map(entry => htmlToText(entry.data.toString('utf8')).replace(/\s+/gu, ' ').trim()).filter(Boolean).join(' ');
+}
+
+function extractRtfText(bytes) {
+  if (bytes.length > MAX_PDF_BYTES) return '';
+  const source = bytes.toString('latin1');
+  let out = '', index = 0, state = { skip: false, fresh: true };
+  const stack = [];
+  const append = value => { if (!state.skip) out += value; };
+  while (index < source.length) {
+    const char = source[index++];
+    if (char === '{') { stack.push(state); state = { skip: state.skip, fresh: true }; continue; }
+    if (char === '}') { state = stack.pop() || { skip: false, fresh: true }; continue; }
+    if (char === '\\') {
+      if (index >= source.length) break;
+      const next = source[index];
+      if (next === '*') { state.skip = true; state.fresh = false; index++; continue; }
+      if (next === '\'') {
+        const hex = source.slice(index + 1, index + 3);
+        if (/^[0-9a-f]{2}$/iu.test(hex)) { append(String.fromCharCode(parseInt(hex, 16))); index += 3; }
+        else index++;
+        state.fresh = false;
+        continue;
+      }
+      if (!/[a-zA-Z]/u.test(next)) {
+        index++;
+        if (next === '\\' || next === '{' || next === '}') append(next);
+        else if (next === '~') append(' ');
+        else if (next === '_') append('-');
+        state.fresh = false;
+        continue;
+      }
+      let word = '';
+      while (index < source.length && /[a-zA-Z]/u.test(source[index])) word += source[index++];
+      let digits = '';
+      if (source[index] === '-' || /[0-9]/u.test(source[index] ?? '')) {
+        digits += source[index++];
+        while (index < source.length && /[0-9]/u.test(source[index])) digits += source[index++];
+      }
+      if (source[index] === ' ') index++;
+      if (state.fresh && rtfDestinations.has(word.toLowerCase())) state.skip = true;
+      state.fresh = false;
+      if (word === 'par' || word === 'line' || word === 'sect' || word === 'page') append('\n');
+      else if (word === 'tab' || word === 'cell') append(' ');
+      else if (word === 'emdash') append('—');
+      else if (word === 'endash') append('–');
+      else if (word === 'lquote') append('‘');
+      else if (word === 'rquote') append('’');
+      else if (word === 'ldblquote') append('“');
+      else if (word === 'rdblquote') append('”');
+      else if (word === 'bullet') append('•');
+      else if (word === 'u') {
+        let point = Number(digits || '0');
+        if (Number.isFinite(point)) { if (point < 0) point += 65536; if (point > 0 && point <= 0xffff) append(String.fromCharCode(point)); }
+        if (source[index] === '?') index++;
+      } else if (word === 'bin') {
+        const count = Math.max(0, Number(digits) || 0);
+        index = Math.min(source.length, index + count);
+      }
+      continue;
+    }
+    if (char === '\r' || char === '\n') { state.fresh = false; continue; }
+    append(char);
+    state.fresh = false;
+  }
+  return out.replace(/\s+/gu, ' ').trim();
+}
+
 export function extractAttachmentText({ filename, mimeType, bytes } = {}) {
   if (!Buffer.isBuffer(bytes) || !bytes.length) return null;
   const mime = String(mimeType ?? '').split(';')[0].trim().toLowerCase();
@@ -250,16 +343,32 @@ export function extractAttachmentText({ filename, mimeType, bytes } = {}) {
       return text ? { provider: 'office-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
     } catch { return null; }
   }
+  if (odfTypes.has(mime) || odfExtension.test(name)) {
+    if (bytes.length > MAX_PDF_BYTES) return null;
+    try {
+      const text = extractOdfText(bytes);
+      return text ? { provider: 'odf-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    } catch { return null; }
+  }
+  if (epubTypes.has(mime) || epubExtension.test(name)) {
+    if (bytes.length > MAX_PDF_BYTES) return null;
+    try {
+      const text = extractEpubText(bytes);
+      return text ? { provider: 'epub-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    } catch { return null; }
+  }
+  if (rtfTypes.has(mime) || rtfExtension.test(name)) {
+    try {
+      const text = extractRtfText(bytes);
+      return text ? { provider: 'rtf-text', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    } catch { return null; }
+  }
   if (!textTypes.has(mime) && !textExtension.test(name)) return null;
   let text;
   try { text = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, MAX_TEXT_BYTES)); }
   catch { return null; }
   text = text.replace(/^\ufeff/u, '').replace(/\0/gu, ' ');
-  if (mime.includes('html') || /\.(?:html?|xhtml)$/iu.test(name)) {
-    text = text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/giu, ' ')
-      .replace(/<[^>]+>/gu, ' ')
-      .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/giu, value => htmlEntities[value.toLowerCase()] ?? ' ');
-  }
+  if (mime.includes('html') || /\.(?:html?|xhtml)$/iu.test(name)) text = htmlToText(text);
   text = text.replace(/\s+/gu, ' ').trim();
   if (!text) return null;
   return { provider: 'plain-text', text: [...text].slice(0, MAX_CHARS).join('') };

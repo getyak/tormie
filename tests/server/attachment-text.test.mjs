@@ -92,3 +92,39 @@ test('PDF attachment text is searchable and scoped like other attachments', t =>
   const excluded = tools.execute(user, 'tormie_notes_search', { query: 'mangrove', mode: 'auto' }, { scope: { kind: 'library', includeAttachments: false } });
   assert.equal(excluded.items.some(item => item.ref.record_id === note.id), false);
 });
+
+test('extractAttachmentText reads ODF, EPUB and RTF documents', () => {
+  const odt = makeZip({ 'content.xml': '<office:document-content><office:body><office:text><text:p>青柠罗勒</text:p><text:p>预算 &amp; 酸奶</text:p></office:text></office:body></office:document-content>' });
+  assert.deepEqual(extractAttachmentText({ filename: 'notes.odt', mimeType: 'application/vnd.oasis.opendocument.text', bytes: odt }), { provider: 'odf-xml', text: '青柠罗勒 预算 & 酸奶' });
+  const epub = makeZip({ 'OEBPS/text/chapter1.xhtml': '<html><body><h1>蓝莓笔记</h1><script>ignore()</script><p>海风 &amp; 日落</p></body></html>' });
+  assert.deepEqual(extractAttachmentText({ filename: 'book.epub', mimeType: 'application/epub+zip', bytes: epub }), { provider: 'epub-xml', text: '蓝莓笔记 海风 & 日落' });
+  const rtf = Buffer.from(String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator Synthetic;}\f0 \par \u38738?\u26592? \u33756?\u21333? \'26 \u34013?\u33683?}`);
+  assert.deepEqual(extractAttachmentText({ filename: 'memo.rtf', mimeType: 'application/rtf', bytes: rtf }), { provider: 'rtf-text', text: '青柠 菜单 & 蓝莓' });
+  const brokenZip = Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(48, 0xff)]);
+  assert.equal(extractAttachmentText({ filename: 'broken.odt', mimeType: 'application/vnd.oasis.opendocument.text', bytes: brokenZip }), null);
+});
+
+test('ODF, EPUB and RTF attachments enter the searchable derived text layer', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-more-attachments-'));
+  const store = new Store(directory), tools = new CardTools(store);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('more-attachments@example.invalid', 'synthetic-password').id;
+  const odt = makeZip({ 'content.xml': '<office:document-content><office:body><office:text><text:p>青柠罗勒预算</text:p></office:text></office:body></office:document-content>' });
+  const epub = makeZip({ 'OEBPS/text/chapter1.xhtml': '<html><body><h1>海风蓝莓</h1><script>ignore()</script><p>日落</p></body></html>' });
+  const rtf = Buffer.from(String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\generator Synthetic;}\f0 \par \u38738?\u26592? \u33756?\u21333? \'26 \u34013?\u33683?}`);
+  const odtAsset = store.createAsset(user, { filename: '计划.odt', mimeType: 'application/vnd.oasis.opendocument.text', bytes: odt });
+  const epubAsset = store.createAsset(user, { filename: 'book.epub', mimeType: 'application/epub+zip', bytes: epub });
+  const rtfAsset = store.createAsset(user, { filename: 'memo.rtf', mimeType: 'application/rtf', bytes: rtf });
+  const odtNote = store.createRecord(user, { text: '计划附件', kind: 'file', assets: [odtAsset] }, 'more-odt');
+  const epubNote = store.createRecord(user, { text: '电子书附件', kind: 'file', assets: [epubAsset] }, 'more-epub');
+  const rtfNote = store.createRecord(user, { text: '备忘录附件', kind: 'file', assets: [rtfAsset] }, 'more-rtf');
+  assert.equal(store.db.prepare('SELECT provider FROM asset_texts WHERE asset_id=?').get(odtAsset.id).provider, 'odf-xml');
+  assert.equal(store.db.prepare('SELECT provider FROM asset_texts WHERE asset_id=?').get(epubAsset.id).provider, 'epub-xml');
+  assert.equal(store.db.prepare('SELECT provider FROM asset_texts WHERE asset_id=?').get(rtfAsset.id).provider, 'rtf-text');
+  const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id);
+  assert.deepEqual(keyword('预算'), [odtNote.id]);
+  assert.deepEqual(keyword('海风蓝莓'), [epubNote.id]);
+  assert.deepEqual(keyword('菜单'), [rtfNote.id]);
+  const found = tools.execute(user, 'tormie_notes_search', { query: '菜单', mode: 'auto' }, { scope: { kind: 'library' } });
+  assert.equal(found.items.find(item => item.ref.record_id === rtfNote.id)?.match_kind, 'attachment');
+});
