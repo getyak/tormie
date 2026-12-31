@@ -42,12 +42,14 @@ Automated checks run for this pass:
 - iOS fixture decoder: `xcrun swiftc … Tests/ChatTimelineTests.swift && build/chat-timeline-tests` — 24 checks, 0 failures.
 - `AnswerView.swift` typecheck against the iOS 26 simulator SDK with service/interface sources and SwiftUI color stubs — passed. The full simulator app build did not complete inside a 15-minute window, so no simulator or device rendering is claimed.
 
-## Remaining
+## Remaining (31 December snapshot — see later passes)
 
-- No independent reader rating yet; the 50 → 80 target is not proven by layout metrics alone. Next comparison should use unscripted real prompts and blind scoring against prose-only replies.
-- `ui_present` warnings are advisory and have not been measured against real model repairs. Streaming previews, richer document components (metrics, tables) and saved reading-page templates are untouched.
-- iPhone layout was changed in SwiftUI source but not rendered in a simulator or device for this pass. Dynamic Type, VoiceOver and RTL checks remain.
-- Editable cards (contacts, collection entries, schedules, reminders) still use per-feature card code; schedules and collection entries are the next two such cards, and a shared action card contract remains the next iteration.
+**Status update (1 January 2027):** these bullets describe the state after the first pass. Independent blind ratings now exist (Thirtieth and Thirty-first passes, composed view 84–89 vs prose 62–83 with reviewers preferring the composed view); full iOS typecheck and simulator app build pass (Twenty-eighth pass); and the shared action-card contract exists (Twenty-seventh pass). Real-model repair behaviour, simulator/device runs and larger end-user research remain unverified; see the status line above.
+
+- ~~No independent reader rating yet; the 50 → 80 target is not proven by layout metrics alone.~~ Resolved in the Thirtieth/Thirty-first passes with blind reviewer comparisons against a prose-only reply.
+- `ui_present` warnings are advisory and have not been measured against real model repairs; a synthetic two-step repair replacement is covered in `tests/server/answer-view.test.mjs`. Streaming previews, richer document components (metrics, tables) and saved reading-page templates are untouched.
+- iPhone layout was changed in SwiftUI source but not rendered in a simulator or device for this pass. Dynamic Type, VoiceOver and RTL checks remain unverified (full system typecheck and app build now pass; no simulator runtime is installed on this machine).
+- ~~Editable cards (contacts, collection entries, schedules, reminders) still use per-feature card code; ... a shared action card contract remains the next iteration.~~ Resolved in the Twenty-seventh pass (`server/card-contract.mjs`, `apps/web/card-contract.mjs`, `apps/web/chat-card-mount.mjs`).
 
 
 ## Second pass — editable schedule cards (same day)
@@ -350,7 +352,7 @@ Checks run for this pass:
 - Existing server card tests (`conversation-card-policy`, `personal-memory`, `contact-notes`, `agent-collections`) — 52 passed after the server refactor.
 - Existing browser card and answer-view tests (`chat-tools-integration` and the targeted `account-conversation` set) — 15 passed after the Web refactor.
 
-Still open: iPhone cards do not yet share a SwiftUI chrome helper; simulator/device verification remains unavailable (see next pass).
+Still open at this pass: iPhone cards did not yet share a SwiftUI chrome helper (resolved in the thirty-second pass); simulator/device verification remains unavailable (see next pass).
 
 
 ## Twenty-eighth pass — Full iOS type check completes; simulator runtime is absent
@@ -435,4 +437,16 @@ Both reviewers preferred the composed view and both composed scores reached the 
 
 Evidence: [card desktop](../design/2027-01-01-reading-v3/card-desktop.png), [card phone](../design/2027-01-01-reading-v3/card-phone.png), [prose desktop](../design/2027-01-01-reading-v3/prose-desktop.png), [prose phone](../design/2027-01-01-reading-v3/prose-phone.png).
 
+
 Checks run for this pass: `tests/server/answer-view.test.mjs` 13 passed; answer-view browser tests 4 passed; `ChatTimelineTests` 44 checks, 0 failures; `npm run check` passed.
+
+
+## Thirty-second pass — Shared SwiftUI chrome for iPhone cards
+
+The Web and server cards shared one action contract after the twenty-seventh pass, but the five native iPhone card views still repeated their paper surface, busy/tint state and 409 message mapping. `apps/ios/LibraryViews.swift` now defines one private `ChatCardChrome` view modifier (disabled state, `liveGreen` tint, 14px padding, 6% paper surface, optional accessibility identifier) and `chatCardFailure(_:_:)` for the shared version-conflict message. `ChatPersonCard`, `ChatMemoryCard`, `ChatReminderCard` (scheduled and editor states), `ChatCollectionCard` and `ChatPlaceCard` use them; labels, controls and accessibility identifiers are unchanged.
+
+Checks run for this pass:
+
+- `xcrun --sdk iphonesimulator swiftc -parse apps/ios/LibraryViews.swift` — passed.
+- `bash apps/ios/check-system-types.sh` — completed in 4m21.185s, `System app layer, widgets/Live Activity and Share extension types passed.`
+- `bash apps/ios/build.sh` — completed in 2m24.672s and rebuilt `apps/ios/build/Tormie.app`.
