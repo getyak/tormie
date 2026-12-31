@@ -176,7 +176,7 @@ test('image detail previews cross the native account bridge as bounded owned bin
 
 test('pinned Mac account bridge forwards keyword and date filters only to records GET', async () => {
  const f=fixture();
- const params = new URLSearchParams({q:'北京旅行',match:'keywords',search_order:'exact_first',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
+ const params = new URLSearchParams({q:'北京旅行',match:'keywords',search_order:'exact_first',timezone:'Asia/Shanghai',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
  await handleAccountAPI({...f,path:'/records?'+params});
  assert.deepEqual([...new URLSearchParams(f.calls[0].path.split('?')[1])],[...params]);
  await assert.rejects(handleAccountAPI({...f,path:'/messages?'+params}),{status:400});
