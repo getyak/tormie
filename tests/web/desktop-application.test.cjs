@@ -2997,6 +2997,19 @@ test('Write a note opened from Library returns to Library after closing', async 
  assert.equal(await page.locator('.records-pane').isVisible(),false);
 });
 
+test('Settings remembers the last section after closing and reopening', async t => {
+ const {page}=await current(t,{count:1});
+ await page.locator('#accountButton').click();
+ await page.locator('#as-nav-general').waitFor();
+ await page.locator('#as-nav-general').click();
+ assert.equal(await page.locator('[data-settings-section="general"]').getAttribute('aria-current'),'page');
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+ await page.locator('#accountButton').click();
+ await page.locator('#as-nav-general').waitFor();
+ assert.equal(await page.locator('[data-settings-section="general"]').getAttribute('aria-current'),'page');
+});
+
 test('Agent space reopens on the last selected tab', async t => {
  const {page}=await current(t,{count:1});
  if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
