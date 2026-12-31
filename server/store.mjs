@@ -156,8 +156,8 @@ export class Store {
         this.indexTags(record);
       }
     });
-    installNoteIndex(this);
     installPlaces(this);
+    installNoteIndex(this);
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
@@ -612,7 +612,7 @@ export class Store {
     if (!q) return filter;
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     if (match === 'keywords') {
-      const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
+      const text = noteFeedTextFilter(this, user, q, { spelling: !exact, includePlaces: filter.includePlaces });
       const mediaKind = mediaQueryKind(q), mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
       const mixed = mixedMediaQuery(q);
       const branches = text.where.length ? ['(' + text.where.join(' AND ') + ')'] : [];
@@ -621,7 +621,7 @@ export class Store {
       const parameters = [...text.parameters, ...(place && text.where.length ? place.parameters : [])];
       let spelling = text.spelling;
       if (mixed) {
-        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact });
+        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact, includePlaces: filter.includePlaces });
         const mixedMedia = mediaCondition(mixed.mediaKind, 'records.assets');
         if (mixedMedia && mixedText.where.length) {
           branches.push('((' + mixedText.where.join(' AND ') + ') AND ' + mixedMedia + ')');
@@ -655,13 +655,21 @@ export class Store {
     }
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
-  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, timezone, ...scope } = {}, { agent = false, revisionEpoch, canContinue, now: nowMs = Date.now() } = {}) {
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, timezone, ...scope } = {}, { agent = false, revisionEpoch, canContinue, now: nowMs = Date.now(), skipTimeClue = false } = {}) {
     if (timezone !== undefined && !validTimeZone(timezone)) fail(400, 'invalid_record_timezone', 'Use an IANA timezone.');
-    const clue = match === 'keywords' && typeof scope.q === 'string' && scope.q.trim() &&
+    const rawQuery = typeof scope.q === 'string' ? scope.q : '';
+    const baseScope = { ...scope };
+    const clue = !skipTimeClue && match === 'keywords' && rawQuery.trim() &&
       scope.captured_from === undefined && scope.captured_before === undefined
-      ? parseRelativeTimeQuery(scope.q, { acceptedAt: nowMs, timeZone: timezone ?? localTimeZone() })
+      ? parseRelativeTimeQuery(rawQuery, { acceptedAt: nowMs, timeZone: timezone ?? localTimeZone() })
       : null;
     if (clue) scope = { ...scope, q: clue.query, captured_from: clue.gte, captured_before: clue.lt };
+    const fallbackToContent = result => {
+      if (skipTimeClue || cursor || !clue?.explicit || result?.unchanged || result?.records?.length) return result;
+      const fallback = this.listRecords(user, { limit, cursor: null, match, sort, search_order, timezone, ...baseScope, q: rawQuery },
+        { agent, revisionEpoch, canContinue, now: nowMs, skipTimeClue: true });
+      return fallback.records?.length ? { ...fallback, time_clue_fallback: 'content_date' } : result;
+    };
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
@@ -738,23 +746,23 @@ export class Store {
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
     if (concept && total === 0 && (!progressive || (!cursor && !hasSpelling))) {
       const conceptFilter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
-      return this.conceptRecordPage(user, conceptFilter, {
+      return fallbackToContent(this.conceptRecordPage(user, conceptFilter, {
         concept, mediaKind: conceptMedia, position: progressive ? null : cursorPosition, comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive, sort,
-      });
+      }));
     }
     const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
     const nextCursor = progressive
       ? nextStage && phasedCursor(nextStage, has ? last : null)
       : has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
-    return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+    return fallbackToContent({ records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
       ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
-      ...(notesRevision ? { notes_revision: notesRevision } : {}) };
+      ...(notesRevision ? { notes_revision: notesRevision } : {}) });
   }
   async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null, mediaKind = null }) {
     const { q, where, args, responseScope } = filter;
     const initialPosition = position;
-    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
-    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
+    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false, includePlaces:filter.includePlaces });
+    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false, includePlaces:filter.includePlaces });
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     const spellingOnly = `(${fuzzy.where.join(' AND ')}) AND NOT ((${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''})`;
     const order = `ORDER BY captured_at ${direction},id ${direction} LIMIT 192`;
@@ -794,7 +802,7 @@ export class Store {
   conceptRecordPage(user, filter, { concept, mediaKind = null, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
     if (!concept) return null;
     const { where, args, responseScope } = filter;
-    const condition = noteFeedConceptFilter(concept);
+    const condition = noteFeedConceptFilter(concept, { includePlaces: filter.includePlaces });
     const mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
     const matchWhere = [...where, condition.where, ...(mediaSql ? [mediaSql] : [])];
     const values = [...args, ...condition.parameters];

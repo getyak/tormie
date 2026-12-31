@@ -537,3 +537,90 @@ test('schedule dialog keeps 44px touch controls on a narrow phone', async t => {
  const close=await dialog.locator('[data-close]').boundingBox();
  assert.ok(close.width>=44&&close.height>=44,'close target is 44px: '+JSON.stringify(close));
 });
+
+test('first-run guide and product feedback keep 44px touch controls and dark surfaces on a narrow phone', async t => {
+ const {page,requests}=await fixture(t,{firstVisit:true,hasTouch:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ await page.setViewportSize({width:390,height:844});
+ const guide=page.locator('.feed-column>.account-guide');
+ const smallControls=selector=>page.locator(selector).first().evaluate(node=>[...node.querySelectorAll('button, summary, select, input:not([type=checkbox]):not([type=radio]), textarea')].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!e.disabled&&(r.width<44||r.height<44);}).map(e=>({label:(e.getAttribute('aria-label')||e.textContent||'').trim().slice(0,24),width:Math.round(e.getBoundingClientRect().width),height:Math.round(e.getBoundingClientRect().height)})));
+ const lightIslands=selector=>page.locator(selector).first().evaluate(root=>{
+  const islands=[];
+  for(const node of [root,...root.querySelectorAll('*')]){
+   const cs=getComputedStyle(node);
+   if(cs.display==='none'||cs.visibility==='hidden')continue;
+   const rect=node.getBoundingClientRect();
+   if(rect.width<30||rect.height<18)continue;
+   const match=cs.backgroundColor.match(/rgba?\(([^)]+)\)/);
+   if(!match)continue;
+   const parts=match[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+   const alpha=parts.length>3?parts[3]:1;
+   if(alpha>=.5&&.2126*parts[0]+.7152*parts[1]+.0722*parts[2]>195)islands.push(String(node.className||node.tagName));
+  }
+  return islands;
+ });
+ const noOverflow=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+ await guide.waitFor();
+ assert.deepEqual(await smallControls('.feed-column>.account-guide'),[],'welcome guide controls stay 44px');
+ await guide.locator('[data-guide=import]').click();
+ await guide.locator('[data-import=back]').waitFor();
+ assert.deepEqual(await smallControls('.feed-column>.account-guide'),[],'import guide choices stay 44px');
+ await page.setViewportSize({width:320,height:700});
+ await page.waitForTimeout(250);
+ assert.equal(await noOverflow(),true,'import guide fits 320px');
+ assert.deepEqual(await smallControls('.feed-column>.account-guide'),[],'import guide choices stay 44px at 320px');
+ await guide.locator('[data-import=back]').click();
+ await guide.locator('[data-guide=import]').waitFor();
+ assert.equal(await noOverflow(),true,'welcome guide fits 320px');
+ await page.setViewportSize({width:390,height:844});
+ await page.waitForTimeout(250);
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForTimeout(250);
+ assert.deepEqual(await lightIslands('.feed-column>.account-guide'),[],'dark welcome guide has no light islands');
+ if(!(await page.locator('#workspace-sidebar [data-web-support]').isVisible())){await page.locator('#sidebar-toggle').click();await page.waitForTimeout(250);}
+ await page.locator('#accountButton').click();
+ await page.locator('.desktop-workspace-dialog[open] .account-settings').waitFor();
+ await page.locator('.desktop-workspace-dialog[open] details.as-guide > summary').click();
+ assert.deepEqual(await smallControls('.desktop-workspace-dialog[open] .as-group:has([data-guide-continue])'),[],'Settings guide options stay 44px');
+ await page.locator('.desktop-workspace-dialog[open] [data-guide-continue]').click();
+ await page.locator('.desktop-workspace-dialog[open] .account-guide').waitFor();
+ assert.deepEqual(await smallControls('.desktop-workspace-dialog[open] .account-guide'),[],'Settings getting-started guide stays 44px');
+ assert.deepEqual(await lightIslands('.desktop-workspace-dialog[open] .account-guide'),[],'dark Settings guide has no light islands');
+ await page.locator('.desktop-workspace-dialog[open] [data-workspace-close]').click();
+ await page.waitForTimeout(250);
+ if(!(await page.locator('#workspace-sidebar [data-web-support]').isVisible())){await page.locator('#sidebar-toggle').click();await page.waitForTimeout(250);}
+ await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-more-route=recovery]').click();
+ await page.locator('#accountDialog[open] #productFeedbackButton').waitFor();
+ await page.locator('#accountDialog[open]').evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished)));
+ assert.deepEqual(await smallControls('#accountDialog[open]'),[],'Device data dialog actions stay 44px');
+ assert.deepEqual(await lightIslands('#accountDialog[open]'),[],'dark Device data dialog has no light islands');
+ await page.locator('#productFeedbackButton').click();
+ await page.locator('#accountDialog[open] #productFeedback').waitFor();
+ await page.locator('#accountDialog[open]').evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished)));
+ assert.deepEqual(await smallControls('#accountDialog[open]'),[],'feedback form controls stay 44px');
+ assert.deepEqual(await lightIslands('#accountDialog[open]'),[],'dark feedback dialog has no light islands');
+ const dark=await page.evaluate(()=>{
+  const dialog=document.querySelector('#accountDialog[open]'),style=s=>getComputedStyle(dialog.querySelector(s)),field=style('#feedbackSubject');
+  return{dialogBg:getComputedStyle(dialog).backgroundColor,noteBg:style('.dialog-note').backgroundColor,noteInk:style('.dialog-note').color,fieldBg:field.backgroundColor,fieldInk:field.color,sendBg:style('#sendProductFeedback').backgroundColor,sendInk:style('#sendProductFeedback').color};
+ });
+ assert.equal(dark.dialogBg,'rgb(32, 40, 33)','dark feedback dialog uses dark paper');
+ assert.equal(dark.noteBg,'rgb(27, 34, 28)','dark feedback note surface');
+ assert.ok(guideContrast(dark.noteInk,dark.noteBg)>4.5,'dark feedback note contrast');
+ assert.equal(dark.fieldBg,'rgb(27, 34, 28)','dark feedback fields');
+ assert.ok(guideContrast(dark.fieldInk,dark.fieldBg)>10,'dark feedback field contrast');
+ assert.ok(guideContrast(dark.sendInk,dark.sendBg)>7,'dark feedback send contrast');
+ assert.equal(await noOverflow(),true,'feedback dialog fits 390px');
+ await page.setViewportSize({width:320,height:700});
+ await page.waitForTimeout(250);
+ assert.equal(await noOverflow(),true,'feedback dialog fits 320px');
+ assert.deepEqual(await smallControls('#accountDialog[open]'),[],'feedback controls stay 44px at 320px');
+ const clipped=await page.locator('#accountDialog[open]').evaluate(dialog=>{
+  const box=dialog.getBoundingClientRect();
+  return [...dialog.querySelectorAll('button, summary, select, input, textarea')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&(r.left<box.left-1||r.right>box.right+1);}).length;
+ });
+ assert.equal(clipped,0,'feedback dialog controls stay inside the dialog at 320px');
+ await page.locator('#closeDialog').click();
+ assert.equal(requests.filter(r=>r.path==='/api/v1/feedback').length,0,'feedback is never sent');
+});
+
