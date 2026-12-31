@@ -761,7 +761,7 @@ export class CardTools {
     };
     const matchPlaceClues = (text, tags, placeText, mixedMatched = false, assetText = '') => {
       const relatedLookup = Array.isArray(extra.words) && extra.words.length > 0 && extra.any === true;
-      if ((!['auto', 'hybrid'].includes(mode) && !relatedLookup) || !placeText || (extra.seedRefs && !extra.words) || mediaKind || mixedPlace || combined) return null;
+      if ((!['auto', 'hybrid'].includes(mode) && !relatedLookup) || !placeText || (extra.seedRefs && !extra.words) || mediaKind) return null;
       if (mixedMedia && !mixedMatched) return null;
       const place = fold(placeText);
       if (!place) return null;
@@ -829,7 +829,8 @@ export class CardTools {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
-      const partial = !lexical && !alias && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
+      const mediaEligible = (!mixedMedia || mixedMatched) && (!mediaKind || mediaMatched);
+      const partial = !lexical && !alias && !expanded && relaxed && mediaEligible ? matchCardLayer(text, tags, partialPlan, true) : null;
       const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       if(extra.automaticSeed && lexical){
         // Filter before comparing text layers so an incidental overlap in a
