@@ -787,6 +787,7 @@ async function route(method, path, input, query, context) {
     const asset = record?.assets?.find(item => item?.id === localDerivedText[1]);
     if (!asset) throw error('Original unavailable.', 404);
     asset.derived_text = text;
+    asset.derived_provider = provider;
     store.save();
     publish();
     return { asset_id: asset.id, provider, characters: [...text].length };

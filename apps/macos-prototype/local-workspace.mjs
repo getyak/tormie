@@ -49,7 +49,7 @@ export function prepareLocal(data,directory){
 }
 
 function fail(message,status=400){throw Object.assign(Error(message),{status});}
-export function localFiles(input){
+export function localFiles(input,{preserveDerived=false}={}){
   if(!Array.isArray(input)||input.length>12)fail('Choose up to 12 files.');
   return input.map(file=>{
     if(!file||typeof file.filename!=='string'||!file.filename||file.filename.length>255||
@@ -57,7 +57,10 @@ export function localFiles(input){
     const bytes=Buffer.from(file.base64,'base64');
     if(!bytes.length||bytes.length>12*1024*1024||bytes.toString('base64')!==file.base64)fail('Choose a non-empty file up to 12 MB.');
     const mime_type=typeof file.mime_type==='string'&&/^[\w.+-]+\/[\w.+-]+$/.test(file.mime_type)&&file.mime_type.length<=120?file.mime_type:'application/octet-stream';
-    return {id:randomUUID(),filename:file.filename,mime_type,sha256:digest(bytes),size_bytes:bytes.length,base64:file.base64};
+    const derived_text=preserveDerived&&typeof file.derived_text==='string'&&file.derived_text.trim()&&[...file.derived_text].length<=120000?file.derived_text.trim():'';
+    const derived_provider=preserveDerived&&typeof file.derived_provider==='string'&&/^[a-z0-9-]{1,40}$/u.test(file.derived_provider)?file.derived_provider:'';
+    return {id:randomUUID(),filename:file.filename,mime_type,sha256:digest(bytes),size_bytes:bytes.length,base64:file.base64,
+      ...(derived_text?{derived_text}:{}),...(derived_text&&derived_provider?{derived_provider}:{})};
   });
 }
 export function attachLocal(data,record,files){
@@ -90,7 +93,7 @@ export function importNotes(store,input){
   for(const row of input.notes){
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(row?.id)||typeof row.text!=='string'||row.text.length>200000||
       !Number.isFinite(Date.parse(row.createdAt))||!Array.isArray(row.tags)||!row.tags.every(tag=>typeof tag==='string'&&tag.length<=200))fail('Invalid saved note.');
-    const files=localFiles(row.files);
+    const files=localFiles(row.files,{preserveDerived:true});
     if(files.some((file,i)=>file.sha256!==row.files[i].sha256))fail('An original failed verification.');
     if(seen.has(row.id)||next.cardState?.deleted?.[row.id])continue;
     seen.add(row.id);
@@ -140,6 +143,8 @@ export async function localTransfer(account,input,epoch){
           const upload=await account.signedInRequest('assets',{method:'POST',body:original(data,asset),
             receipt:'mac-local-'+asset.id,filename:encodeURIComponent(asset.filename),sha256:asset.sha256,contentType:asset.mime_type},epoch);
           if(upload.asset?.sha256!==asset.sha256||(upload.asset.user_id&&upload.asset.user_id!==destination.data.owner.id))fail('Original upload could not be verified.',409);
+          const derivedText=typeof asset.derived_text==='string'?asset.derived_text.trim().slice(0,120000):'';
+          if(upload.asset?.id&&derivedText)await account.signedInRequest('assets/'+upload.asset.id+'/derived-text',{method:'PUT',body:{provider:typeof asset.derived_provider==='string'&&/^[a-z0-9-]{1,40}$/u.test(asset.derived_provider)?asset.derived_provider:'macos-vision',text:derivedText}},epoch);
         }
         result=await submit();
       }
