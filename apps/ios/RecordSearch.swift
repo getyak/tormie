@@ -89,17 +89,17 @@ struct RecordSearchHit: Identifiable, Sendable {
     var matchContext: String?
     var both = false
     if !query.isEmpty {
-      if let match = Self.match(query, in: record.text) {
+      if let match = Self.previewMatch(query, in: record.text) {
         if Self.match(query, in: String(title.prefix(36))) == nil { snippet = Self.snippet(record.text, around: match) }
         if record.bodyIsDerivedTranscript { matchContext = "Transcript" }
-        if let transcript = record.attachedTranscriptText, let other = Self.match(query, in: transcript) {
+        if let transcript = record.attachedTranscriptText, let other = Self.previewMatch(query, in: transcript) {
           both = true
           if snippet == nil { snippet = Self.snippet(transcript, around: other) }
         }
-      } else if let transcript = record.attachedTranscriptText, let match = Self.match(query, in: transcript) {
+      } else if let transcript = record.attachedTranscriptText, let match = Self.previewMatch(query, in: transcript) {
         snippet = Self.snippet(transcript, around: match)
         matchContext = "Transcript"
-      } else if let tag = record.tags?.first(where: { Self.match(query, in: $0) != nil }) {
+      } else if let tag = record.tags?.first(where: { Self.previewMatch(query, in: $0) != nil }) {
         snippet = tag
       }
     }
@@ -123,6 +123,29 @@ struct RecordSearchHit: Identifiable, Sendable {
     return text.range(of: query, options: .caseInsensitive)
   }
 
+  static func previewMatch(_ query: String, in text: String) -> Range<String.Index>? {
+    if let literal = match(query, in: text) { return literal }
+    let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
+    guard tokens.count > 1 else { return nil }
+    var earliest: Range<String.Index>?
+    for token in tokens {
+      guard let range = match(token, in: text) else { continue }
+      if earliest == nil || range.lowerBound < earliest!.lowerBound { earliest = range }
+    }
+    return earliest
+  }
+
+  static func matches(_ query: String, in record: ServiceRecord) -> Bool {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return true }
+    let filenames = (record.assets ?? []).compactMap(\.filename).joined(separator: " ")
+    let fields = [record.text, record.attachedTranscriptText ?? "", record.tags?.joined(separator: " ") ?? "", filenames]
+    if fields.contains(where: { $0.range(of: trimmed, options: .caseInsensitive) != nil }) { return true }
+    let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
+    guard tokens.count > 1 else { return false }
+    return tokens.allSatisfy { token in fields.contains { $0.range(of: token, options: .caseInsensitive) != nil } }
+  }
+
   static func snippet(_ text: String, around match: Range<String.Index>) -> String {
     let start = text.index(match.lowerBound, offsetBy: -25, limitedBy: text.startIndex) ?? text.startIndex
     let end = text.index(match.upperBound, offsetBy: 62, limitedBy: text.endIndex) ?? text.endIndex
@@ -135,9 +158,7 @@ struct RecordSearchHit: Identifiable, Sendable {
     cutoff: Date?, excluding deleted: Set<String>) -> [ServiceRecord] {
     records.filter { record in
       guard !Task.isCancelled, !deleted.contains(record.id), filter.contains(record, cutoff: cutoff) else { return false }
-      return query.isEmpty || match(query, in: record.text) != nil
-        || record.attachedTranscriptText.map { match(query, in: $0) != nil } == true
-        || record.tags?.contains(where: { match(query, in: $0) != nil }) == true
+      return matches(query, in: record)
     }
   }
 }
