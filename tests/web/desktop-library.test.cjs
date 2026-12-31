@@ -479,9 +479,9 @@ test('Chinese Words sort controls keep 44px touch targets on a 390px phone', asy
 
 test('Chinese Collections localize built-in category labels and keep touch targets', async t => {
   const categories = [
-    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [] },
-    { id: 'film', name: 'Films', layout: 'gallery', builtin: true, revision: 1, count: 0, template: '', fields: [] },
-    { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [] }
+    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'observation', label: 'Observation', type: 'text' }, { key: 'event', label: 'Together', type: 'text' }] },
+    { id: 'film', name: 'Films', layout: 'gallery', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }, { key: 'impression', label: 'Impression', type: 'text' }, { key: 'stars', label: 'Your rating (1–5)', type: 'number' }, { key: 'artwork', label: 'Cover illustration', type: 'text' }] },
+    { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }, { key: 'impression', label: 'Impression', type: 'text' }] }
   ];
   const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: [], conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
   const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context }) => {
@@ -489,6 +489,10 @@ test('Chinese Collections localize built-in category labels and keep touch targe
     await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
     await context.route('**/api/v1/library/collections/browse', route => route.fulfill({ json: { items: [], total: 0, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } }));
     await context.route('**/api/v1/library/collections/films', route => route.fulfill({ json: { items: [], next_offset: null, film_counts: { all: 0, 'Want to watch': 0, Watching: 0, Watched: 0 } } }));
+    await context.route('**/api/v1/library/collections/schema', route => {
+      const category = categories.find(item => item.id === route.request().postDataJSON()?.category) || categories[0];
+      return route.fulfill({ json: { ...category, organize: true, instructions: '' } });
+    });
     await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
   }, { hasTouch: true, locale: 'zh-CN', capabilities: { library_pages: true, library_collections: true, personal_context_v1: true } });
   const library = page.locator('#sidebar-nav-library');
@@ -515,5 +519,21 @@ test('Chinese Collections localize built-in category labels and keep touch targe
   const filmSmall = await librarySmallControls(page);
   assert.deepEqual(filmSmall, [], 'Chinese Films view should have no visible control below 44px');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Films view should not overflow horizontally');
+  await page.locator('.desktop-library .cl-tabs button').filter({ hasText: /人物/ }).first().click();
+  await page.waitForTimeout(300);
+  await page.locator('.desktop-library .library-create[data-collection="new-entry"]').click();
+  await page.locator('.desktop-library .cl-form').waitFor();
+  await page.locator('.desktop-library .cl-form select[name="category"]').selectOption('person');
+  await page.waitForFunction(() => /一起/.test(document.querySelector('.desktop-library .cl-form')?.innerText || ''));
+  let formText = await page.locator('.desktop-library .cl-form').innerText();
+  assert.match(formText, /观察/);
+  assert.match(formText, /一起/);
+  assert.doesNotMatch(formText, /Observation|Together/, 'person fields are localized: ' + formText);
+  await page.locator('.desktop-library .cl-form select[name="category"]').selectOption('book');
+  await page.waitForFunction(() => /读后感/.test(document.querySelector('.desktop-library .cl-form')?.innerText || ''));
+  formText = await page.locator('.desktop-library .cl-form').innerText();
+  assert.match(formText, /状态/);
+  assert.match(formText, /读后感/);
+  assert.doesNotMatch(formText, /Status|Impression/, 'book fields are localized: ' + formText);
 });
 

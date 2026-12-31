@@ -17,6 +17,12 @@ const kinds=()=>[['text',tr('library.formatText')],['number',tr('collections.num
 const hintKeys={person:'collections.hintPerson',film:'collections.hintFilm',book:'collections.hintBook'};
 const hint=category=>hintKeys[category]?tr(hintKeys[category]):'';
 const categoryName=type=>!type?'':type.id==='person'?tr('library.personPlural'):type.id==='film'?tr('library.filmPlural'):type.id==='book'?tr('library.bookPlural'):type.name;
+const fieldLabelKeys={
+  person:{observation:'library.observation',event:'collections.fieldTogether'},
+  film:{status:'ios.taskStatus',impression:'collections.impression',stars:'collections.fieldRating',artwork:'film.coverIllustration'},
+  book:{status:'ios.taskStatus',impression:'collections.fieldBookImpression'}
+};
+const fieldLabel=(type,field)=>{const key=field?fieldLabelKeys[type?.id]?.[field.key]:null;return key?tr(key):(field?.label||field?.key||'');};
 
 // Copy formatting from inert markup. No source node, resource or script is mounted.
 const tags=new Set('article header section div p br hr small time h2 h3 h4 span strong b i em u code pre mark blockquote ul ol li dl dt dd'.split(' '));
@@ -95,7 +101,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       ${film?`<div class="film-note">${esc(item.fields.status||'')}${stars(item.fields.stars)}</div>`:''}
       ${item.image_id?art(item):''}
       ${custom?`<div class="cl-code">${renderEntryTemplate(custom,item)||esc(item.summary)}</div>`:
-        `${film&&item.fields.status===summary?'':`<p>${esc(display(summary))}</p>`}${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(selected()?.fields?.find(f=>f.key===k)?.label||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
+        `${film&&item.fields.status===summary?'':`<p>${esc(display(summary))}</p>`}${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(fieldLabel(selected(),selected()?.fields?.find(f=>f.key===k))||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
       <div class="cl-actions">${item.source?button(esc(tr('collections.openNote'))+' '+icon('right',13),'source',`data-i="${i}"`):''}
         ${item.legacy_id?button(esc(tr('collections.reviewInLibrary')),'legacy',`data-i="${i}"`):button(esc(tr('library.edit')),'edit-entry',`data-i="${i}"`)}
       </div></article>`;
@@ -328,7 +334,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   function fieldInputs(type,fields){
     return type.fields.map(f=>{
       const name='field-'+f.key,value=fields[f.key],required=f.required?'required':'';
-      const label=f.label+(f.required?' *':'');
+      const label=fieldLabel(type,f)+(f.required?' *':'');
       if(type.id==='film'){
         if(f.key==='status'&&(!value||statuses.includes(value)))return select(label,name,['',...statuses].map(v=>[v,v?statusLabel(v):'—']),value);
         if(f.key==='artwork'&&f.type==='text'&&(!value||covers.includes(value)))return artworkPicker(name,value);
@@ -392,9 +398,10 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const fields=Object.create(null);
     for(const f of formType.fields){
       const value=data.get('field-'+f.key);
-      if(!value){if(f.required)throw Error(tr('collections.enterValue',{label:f.label}));continue;}
+      const label=fieldLabel(formType,f);
+      if(!value){if(f.required)throw Error(tr('collections.enterValue',{label}));continue;}
       try{fields[f.key]=['boolean','number','json'].includes(f.type)?JSON.parse(value):value;}
-      catch{throw Error(tr('collections.checkValue',{label:f.label}));}
+      catch{throw Error(tr('collections.checkValue',{label}));}
     }
     return {title:data.get('title'),category:editCategory,summary:data.get('summary'),fields_json:JSON.stringify(fields),template:data.get('template'),
       ...(entry?{id:entry.id,expected_revision:entry.revision}:{})};
