@@ -151,3 +151,14 @@
  .cal-month button[aria-current] { background: color-mix(in srgb, #8fc2a2 12%, var(--paper)); }
  .cal-month button[aria-current]>span:first-child { box-shadow: none; }
 }
+
+@media (pointer: coarse) {
+  .desktop-calendar .cal-year { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+}
+
+@media (pointer: coarse) and (max-width: 340px) {
+  .desktop-calendar .cal-page,
+  .desktop-calendar[data-view=year] .cal-page { padding-inline: 4px; }
+  .desktop-calendar .cal-year { column-gap: 0; }
+  .desktop-calendar .cal-heat { gap: 0; }
+}

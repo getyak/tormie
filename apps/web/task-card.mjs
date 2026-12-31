@@ -2,8 +2,7 @@ import {activeTranslator} from './interface-language.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
 import {ruleParts,scheduleDate,readRule} from './task-schedule.mjs';
-
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import {bindCardKeys,bindCardSubmit,cardStatusMarkup,createCardRoot,createCardUpdater,isCardId,setCardStatus} from './card-contract.mjs';
 const choices=[
   ['RRULE:FREQ=DAILY;COUNT=1','agent.once'],
   ['RRULE:FREQ=HOURLY','agent.hourly'],
@@ -25,11 +24,9 @@ function fieldsFrom(task){
 // A single schedule card that reads, prefills and edits the owner's task.
 // Everything destructive stays in Tasks; this card only saves, enables and pauses.
 export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
-  if(!UUID.test(card?.id||'')||!card.rrule)return null;
+  if(!isCardId(card?.id)||!card.rrule)return null;
   const t=(key,args={})=>activeTranslator()(key,args);
-  const root=document.createElement('section');
-  root.className='task-card';
-  root.tabIndex=-1;
+  const root=createCardRoot('task-card');
   let current={...card};
   let detail=null;
   let mode='summary';
@@ -39,9 +36,18 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
   let note='';
   let noteError=false;
   let unavailable=false;
-  let queued=null;
   let focusRequest='';
 
+  const updater=createCardUpdater({
+    current:()=>current,
+    busy:()=>busy,
+    locked:()=>mode==='edit'||Boolean(conflict),
+    versionOf:next=>Number(next.version||0),
+    monotonic:true,
+    same:(a,b)=>a.version===b.version&&a.state===b.state&&a.title===b.title&&a.rrule===b.rrule&&
+      a.scheduled_at===b.scheduled_at&&a.timezone===b.timezone,
+    apply:next=>{current={...current,...next};detail=null;note='';noteError=false;draw();}
+  });
   const publicCard=()=>({id:current.id,title:current.title,timezone:current.timezone,rrule:current.rrule,
     version:current.version,state:current.state,scheduled_at:current.scheduled_at});
   function sync(task,{announce=true}={}){
@@ -123,7 +129,7 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
     root.classList.toggle('is-busy',busy);
     root.setAttribute('aria-label',t(stateLabel(current.state)));
     root.innerHTML=`<div class="task-card-body">${mode==='edit'?editorMarkup():summaryMarkup()}
-      <p class="task-card-status" role="status" aria-live="polite"${note?' data-error="'+(noteError?'true':'false')+'"':''}>${esc(note)}</p>
+      ${cardStatusMarkup('task-card-status',note,noteError)}
     </div>`;
     const details=root.querySelector('details.task-card-instructions');
     details?.addEventListener('toggle',()=>{
@@ -138,7 +144,7 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
         details.removeAttribute('data-loaded');
         details.open=false;
         note=errorMessage(error);noteError=true;
-        const status=root.querySelector('.task-card-status');if(status){status.textContent=note;status.dataset.error='true';}
+        setCardStatus(root,'.task-card-status',note,true);
       });
     });
     const focus=focusRequest?root.querySelector(focusRequest):null;
@@ -187,7 +193,7 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
     finally{busy=false;draw();}
   }
   function cancelEdit(){
-    if(queued){current={...current,...queued};detail=null;queued=null;}
+    const pending=updater.takeQueued();if(pending){current={...current,...pending};detail=null;}
     mode='summary';draft=null;conflict=null;note='';noteError=false;focusRequest='[data-task-action="edit"]';draw();
   }
   root.addEventListener('click',event=>{
@@ -208,7 +214,7 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
         const task=await ensureDetail();
         if(task.version!==expected)throw Object.assign(new Error(t('agent.taskChangedElsewhere')),{status:409});
         const saved=await saveRemote(task,{enabled:action==='enable'});
-        detail=saved;queued=null;sync(saved);note=t('agent.taskSaved');focusRequest='[data-task-action="edit"]';
+        detail=saved;updater.clearQueued();sync(saved);note=t('agent.taskSaved');focusRequest='[data-task-action="edit"]';
       });return;
     }
     if(action==='save'){
@@ -221,55 +227,29 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
         let rrule;
         try{rrule=ruleFrom(draft);}catch{throw new Error(t('agent.actionFailed'));}
         const saved=await saveRemote(task,{title:draft.title,prompt:draft.prompt,rrule,enabled:task.enabled===true});
-        detail=saved;queued=null;mode='summary';draft=null;conflict=null;sync(saved);note=t('agent.taskSaved');focusRequest='[data-task-action="edit"]';
+        detail=saved;updater.clearQueued();mode='summary';draft=null;conflict=null;sync(saved);note=t('agent.taskSaved');focusRequest='[data-task-action="edit"]';
       });return;
     }
     if(action==='use-latest'&&conflict){
-      detail=conflict;queued=null;sync(conflict);conflict=null;
+      detail=conflict;updater.clearQueued();sync(conflict);conflict=null;
       if(mode==='edit')draft=fieldsFrom(detail);
       note='';noteError=false;focusRequest=mode==='edit'?'input[name="title"]':'[data-task-action="edit"]';draw();return;
     }
     if(action==='keep-draft'&&conflict){
-      detail=conflict;queued=null;sync(conflict);conflict=null;note='';noteError=false;focusRequest='[data-task-action="save"]';draw();return;
+      detail=conflict;updater.clearQueued();sync(conflict);conflict=null;note='';noteError=false;focusRequest='[data-task-action="save"]';draw();return;
     }
   });
   // The conversation reuses this element when a background read rebuilds a row.
   // Keep an open editor and its conflict choice; apply newer card data on exit.
-  root.updateCard=next=>{
-    if(!next||next.id!==current.id||!next.rrule)return;
-    if(busy||mode==='edit'||conflict){
-      if(!queued||Number(next.version)>=Number(queued.version))queued={...next};
-      return;
-    }
-    if(Number(next.version)<Number(current.version))return;
-    const same=current.version===next.version&&current.state===next.state&&current.title===next.title&&
-      current.rrule===next.rrule&&current.scheduled_at===next.scheduled_at&&current.timezone===next.timezone;
-    if(same)return;
-    current={...current,...next};
-    detail=null;note='';noteError=false;
-    draw();
-  };
-  root.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if(event.key==='Escape'){
-      if(mode!=='edit')return;
-      event.preventDefault();event.stopPropagation();
-      if(busy)return;
-      cancelEdit();
-      return;
-    }
-    if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey)||busy||mode!=='edit')return;
-    const save=root.querySelector('[data-task-action="save"]');
-    if(!save)return;
-    event.preventDefault();event.stopPropagation();
-    save.click();
+  root.updateCard=next=>{if(next?.rrule)updater.update(next);};
+  bindCardKeys(root,{
+    busy:()=>busy,
+    canEscape:()=>mode==='edit',
+    escape:cancelEdit,
+    canSave:()=>mode==='edit'&&Boolean(root.querySelector('[data-task-action="save"]')),
+    save:()=>root.querySelector('[data-task-action="save"]')?.click()
   });
-  root.addEventListener('submit',event=>{
-    if(event.target.matches?.('.task-card-editor')){
-      event.preventDefault();
-      root.querySelector('[data-task-action="save"]')?.click();
-    }
-  });
+  bindCardSubmit(root,'.task-card-editor','[data-task-action="save"]');
   draw();
   return root;
 }

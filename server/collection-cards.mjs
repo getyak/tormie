@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './store.mjs';
+import {attachCardRows, cardReceipt, defineCardTable, deleteCardRow, readCardRow, readCardRows, readRecentCardRows, writeCardRow} from './card-contract.mjs';
 import {filmStatus,artwork,collectionTools} from '../packages/knowledge/collection-tools.mjs';
 const id=z.string().uuid();
 const profile=z.strictObject({
@@ -41,13 +42,7 @@ export class CollectionCards {
   constructor(collections){
     this.collections=collections;
     this.db=collections.db;
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS collection_cards(
-        id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-        data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS collection_card_message ON collection_cards(user_id,message_id);
-    `);
+    defineCardTable(this.db,'collection_cards','collection_card_message');
   }
   schemaFor(user,typeID){
     const type=this.collections.types(user).find(item=>item.id===typeID);
@@ -84,10 +79,7 @@ export class CollectionCards {
     else{cards.push(next);if(cards.length>8)cards.shift();}
     return next;
   }
-  attach(user,message,drafts){
-    for(const card of drafts||[])
-      this.db.prepare('INSERT INTO collection_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));
-  }
+  attach(user,message,drafts){attachCardRows(this.db,'collection_cards',user,message,drafts);}
   refresh(user,card){
     if(card.state!=='saved'||!card.target?.id)return card;
     if(card.source?.record_id&&this.collections.library.isExcluded(user,card.source.record_id))return null;
@@ -98,28 +90,21 @@ export class CollectionCards {
     return snapshot?{...card,...snapshot,previous:null}:null;
   }
   cards(user,message){
-    return this.db.prepare('SELECT data FROM collection_cards WHERE user_id=? AND message_id=? ORDER BY rowid')
-      .all(user,message).map(row=>this.refresh(user,JSON.parse(row.data))).filter(Boolean);
+    return readCardRows(this.db,'collection_cards',user,message).map(card=>this.refresh(user,card)).filter(Boolean);
   }
   recent(user,conversationId,limit=3){
-    return this.db.prepare(`SELECT cc.data FROM collection_cards cc
-      JOIN messages m ON m.id=cc.message_id AND m.user_id=cc.user_id
-      WHERE cc.user_id=? AND m.conversation_id=? AND m.role='assistant'
-      ORDER BY cc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(row=>this.refresh(user,JSON.parse(row.data))).filter(Boolean);
+    return readRecentCardRows(this.db,'collection_cards',user,conversationId,limit).map(card=>this.refresh(user,card)).filter(Boolean);
   }
-  update(user,cardID,card){
-    this.db.prepare('UPDATE collection_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(card),user,cardID);
-    return card;
-  }
+  update(user,cardID,card){return writeCardRow(this.db,'collection_cards',user,cardID,card);}
   decide(user,action,value,key){
     if(!['save','dismiss','undo','refresh'].includes(action))fail(400,'invalid_collection_card','Choose a card action.');
     const parsed=(action==='save'?save:cardID).safeParse(value);
     if(!parsed.success)invalid();
     const input=parsed.data;
-    return this.collections.library.store.receipt(user,'collection-card:'+action,key,input,()=>{
-      const row=this.db.prepare('SELECT * FROM collection_cards WHERE user_id=? AND id=?').get(user,input.card_id);
-      if(!row)missing();
-      const card=this.refresh(user,JSON.parse(row.data));
+    return cardReceipt(this.collections.library.store,user,'collection-card',action,key,input,()=>{
+      const stored=readCardRow(this.db,'collection_cards',user,input.card_id);
+      if(!stored)missing();
+      const card=this.refresh(user,stored.card);
       if(!card)missing();
       if(!['refresh','dismiss'].includes(action)&&input.expected_revision!==card.target?.revision)changed();
       if(card.state==='dismissed'&&action==='dismiss')return card;
@@ -130,7 +115,7 @@ export class CollectionCards {
       }
       if(card.state==='dismissed')fail(409,'collection_card_changed','This card was dismissed.');
       const entry=this.collections.entry(user,card.target.id);
-      if(!entry){this.db.prepare('DELETE FROM collection_cards WHERE user_id=? AND id=?').run(user,card.id);missing();}
+      if(!entry){deleteCardRow(this.db,'collection_cards',user,card.id);missing();}
       if(action==='refresh'){
         const snapshot=this.snapshotEntry(user,entry);
         if(!snapshot)missing();

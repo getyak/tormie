@@ -56,6 +56,9 @@ try {
   const libraryRecent = add('libraryRecent', '圖書館借閱清單。', { captured_at: new Date(Date.now() - 3600_000).toISOString(), tags: ['#library'] });
   const libraryOld = add('libraryOld', '图书馆借阅清单。', { captured_at: new Date(Date.now() - 15 * 86400000).toISOString(), tags: ['#library'] });
   const dated = add('dated', '合成日期笔记。', { captured_at: '2026-11-15T08:00:00Z' });
+  const planned = add('planned', '计划在 2026-11-11 露营。', { captured_at: '2027-01-18T01:00:00Z' });
+  const placeMeta = add('placeMeta', '傍晚在堤边散步。', { captured_at: '2027-01-18T02:00:00Z', meta: { capture_context: { place_text: '青石湾' } } });
+  const aliasPlacePhoto = add('aliasPlacePhoto', '林晚秋拍的海边照片。', { kind: 'image', captured_at: '2027-01-18T03:00:00Z', meta: { capture_context: { place_text: '青石湾' } } });
 
   const contacts = store.library.contacts;
   store.library.collections.settings(owner, { mode: 'read' });
@@ -127,7 +130,10 @@ try {
     { type: '时间线索英文', query: 'last few days 海边', expected: ['recentClue'] },
     { type: '繁简', query: '记忆卡', expected: ['traditionalCard', 'simplifiedCard'] },
     { type: '时间线索繁简', query: '最近7天 图书馆', expected: ['libraryRecent'] },
-    { type: '显式日期', query: '2026-11-15 合成日期', expected: ['dated'] }
+    { type: '显式日期', query: '2026-11-15 合成日期', expected: ['dated'] },
+    { type: '显式日期正文回退', query: '2026-11-11 露营', expected: ['planned'] },
+    { type: '采集地点元数据', query: '青石湾 散步', expected: ['placeMeta'] },
+    { type: '别名地点媒体', query: '阿晚 青石湾 照片', expected: ['aliasPlacePhoto'] }
   ];
   const noteLiteral = lane('notes.literal', noteCases, row => labelSearch(row.query, 'literal', row.filters ? { filters: row.filters } : {}), row => row.expected);
   const noteAuto = lane('notes.auto', noteCases, row => labelSearch(row.query, 'auto', row.filters ? { filters: row.filters } : {}), row => row.expected);

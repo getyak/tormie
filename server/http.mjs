@@ -8,6 +8,7 @@ import {seedReflectionGuide} from './proactive-guide.mjs';
 import {searchBinding} from './notes-research.mjs';
 import {RunEvents} from './run-events.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { SemanticIndex } from './semantic-index.mjs';
 import {CapabilityLibrary} from './capability-library.mjs';
 import {capabilityRoute} from './capability-routes.mjs';
 import {createLinkImport} from './link-import.mjs';
@@ -156,7 +157,8 @@ function assembleApplication({
   const nativeLinks = new NativeLinkTickets({ store, oauth });
   const cliDevices = new CliDeviceLogin(store);
   const onboarding = new OnboardingStore(store);
-  const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
+  const semantics = new SemanticIndex(store, { config, fetchImpl });
+  const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false, semantics });
   library.words = cardTools.executor;
   const conversationTools=new ConversationTools(store,agents,library);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});

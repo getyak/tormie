@@ -1,5 +1,25 @@
 # Decisions
 
+## 2027-01-01 — Shared SwiftUI card chrome on iPhone
+
+The five native chat card views now share one private `ChatCardChrome` modifier for paper surface, padding, tint and disabled state, plus one conflict-message helper, while keeping their labels, controls and accessibility identifiers. Web and server cards already share the action contract from the twenty-seventh pass. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2027-01-01 — Reading labels, inline estimate caveat and final blind check
+
+Passage/group labels are 13px green (dates and captions weight 500), the reading fixture uses one labelled themes line and states the capture-date caveat in the open estimate section, and the optional disclosure is named Estimate assumptions. A fair two-reviewer blind comparison after these changes rated the composed view 89 and 87 vs prose 62 and 83; both preferred the composed view. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2027-01-01 — Optional local embedding recall for Agent note search
+
+Agent card search can optionally append a local-only semantic recall branch when `TORMIE_EMBEDDING_URL` (loopback HTTP(S), e.g. Ollama `/api/embed`) and `TORMIE_EMBEDDING_MODEL` are configured. Vectors live in a rebuildable `note_semantic` derived table keyed by owner, record version, revision hash and model; they are computed lazily from original text, derived transcript and tags, never from attachments or place metadata, and never replace originals or revisions. The route prepares a query vector and degrades silently to deterministic search on provider failure. Semantic candidates must satisfy explicit media constraints, account/scope exclusions and literal-mode rules; standalone candidates require a high similarity threshold and are capped, while existing literal/attachment hits may add at most one same-tag cross-language candidate. The deterministic lexical, concept, People, place, media and time paths remain unchanged by default. Evidence: `server/semantic-index.mjs`, `tests/server/semantic-index.test.mjs` 4/4, and `scripts/agent-eval/retrieval-scenarios.mjs` with local `qwen3-embedding:0.6b` raising note recall from 55/67 to 65/67 without extra records or negative leaks. Full `npm test`, browser and device acceptance were not run.
+
+## 2027-01-01 — Visible source labels and duplicate-passage review
+
+`Passage` accepts an optional short source label and `PassageList`/`Timeline` keep their group labels visible on Web/Mac and iPhone. `ui_present` layout review warns when a cited passage repeats across quote components while leaving Chart counts exempt, and guidance asks for labelled short lists, one display per cited passage and predictable closed Disclosure labels. The shared reading fixture was recomposed without duplicated notes; a second two-reviewer blind comparison rated the composed view 84 vs prose 73 (both preferred the composed view; internal and synthetic, not end-user research). See the [quality record](generative-ui-quality-2026-12-31.md).
+
+
+## 2027-01-01 — Shared action-card contract and one mount registry
+
+Editable conversation cards now share one contract instead of per-card glue. `server/card-contract.mjs` owns the standard card table, owner/message scoped persistence helpers and idempotent action receipt; `apps/web/card-contract.mjs` owns the root element, UUID guard, Escape and Cmd/Ctrl+Enter convention, form submit forwarding, status line, conflict text and queued background updater; `apps/web/chat-card-mount.mjs` lists all six card kinds in one registry used by `account-conversation.mjs`. Existing payloads, receipt scopes and behavior remain unchanged; a new card kind adds one registry entry and follows the contract instead of copying keyboard/status/refresh branches. Full iOS system typecheck now passes; simulator rendering remains open because no iOS simulator runtime is installed on this machine. See the [quality record](generative-ui-quality-2026-12-31.md) and the [generative UI spec](superpowers/specs/2026-12-21-generative-ui.md#action-card-contract-update--1-january-2027).
 ## 2026-12-31 — Local reminder states join the next-turn context
 
 Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone sends the same bounded states using its local reminder store and per-account dismissed flags. See the [quality record](generative-ui-quality-2026-12-31.md).

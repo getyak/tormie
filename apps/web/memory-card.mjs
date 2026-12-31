@@ -1,30 +1,31 @@
 import {activeTranslator} from './interface-language.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const copy=value=>JSON.parse(JSON.stringify(value));
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+import {bindCardKeys,bindCardSubmit,cardErrorMessage,cardStatusMarkup,copyCard,createCardRoot,createCardUpdater,isCardId,setCardStatus} from './card-contract.mjs';
 const t=(key,args={})=>activeTranslator()(key,args);
 const localInput=iso=>{const date=iso?new Date(iso):null;if(!date||!Number.isFinite(date.getTime()))return '';
   const pad=n=>String(n).padStart(2,'0');
   return date.getFullYear()+'-'+pad(date.getMonth()+1)+'-'+pad(date.getDate())+'T'+pad(date.getHours())+':'+pad(date.getMinutes());};
 export function renderMemoryCard(card,{request,onUpdate}={}){
-  if(!UUID.test(card?.id||'')||!card.profile)return null;
-  const root=document.createElement('section');
-  root.className='memory-card';
-  root.tabIndex=-1;
-  let current=copy(card);
+  if(!isCardId(card?.id)||!card.profile)return null;
+  const root=createCardRoot('memory-card');
+  let current=copyCard(card);
   let editing=current.state==='pending';
-  let busy=false,note='',noteError=false,queued=null,focusRequest='';
+  let busy=false,note='',noteError=false,focusRequest='';
   const active=()=>current.state!=='dismissed';
   const profileOf=target=>({value:target.value||'',section:target.section==='now'?'now':'ongoing',
     ...(target.scope?{scope:target.scope}:{}),...(target.until?{until:target.until}:{})});
   let draft=profileOf(current.profile);
+  const updater=createCardUpdater({
+    current:()=>current,busy:()=>busy,locked:()=>editing,
+    versionOf:next=>Number(next.target?.revision||0),
+    apply:next=>{current=next;draft=profileOf(current.profile);note='';noteError=false;draw();}
+  });
   async function post(action,payload){
     if(current.state==='saved'&&current.target)payload.expected_revision=current.target.revision;
     const result=await request('/personal-memory/cards/'+action,{method:'POST',body:payload,idempotencyKey:crypto.randomUUID()});
     if(!result?.id)throw new Error(t('contact.error'));
-    current=copy(result);onUpdate?.(copy(current));return current;
+    current=copyCard(result);onUpdate?.(copyCard(current));return current;
   }
   function draw(){
     root.dataset.memoryCardId=current.id;
@@ -52,12 +53,11 @@ export function renderMemoryCard(card,{request,onUpdate}={}){
     root.innerHTML=`<div class="memory-body">
       <header class="memory-head"><span class="memory-icon" aria-hidden="true">${icon('note',18)}</span><strong>${esc(t('personal.title'))}</strong></header>
       ${content}
-      <p class="memory-note" role="status" aria-live="polite"${note?' data-error="'+(noteError?'true':'false')+'"':''}>${esc(note)}</p>
+      ${cardStatusMarkup('memory-note',note,noteError)}
       <footer class="memory-actions">${footer}</footer>
     </div>`;
     const form=root.querySelector('form');
     if(form){
-      form.addEventListener('submit',event=>{event.preventDefault();root.querySelector('[data-memory-action="save"]')?.click();});
       form.querySelector('[data-memory-field="section"]')?.addEventListener('change',event=>{
         const until=form.querySelector('[data-memory-until]');if(until)until.hidden=event.target.value!=='now';
       });
@@ -78,7 +78,7 @@ export function renderMemoryCard(card,{request,onUpdate}={}){
   async function act(operation){
     if(busy)return;busy=true;note='';noteError=false;draw();
     try{await operation();}
-    catch(error){note=error?.status===409?t('desktop.savedVersionChanged'):error?.message||t('contact.error');noteError=true;}
+    catch(error){note=cardErrorMessage(error,{conflictKey:'desktop.savedVersionChanged'});noteError=true;}
     finally{busy=false;draw();}
   }
   function cancelEdit(){editing=false;draft=profileOf(current.profile);note='';noteError=false;focusRequest='[data-memory-action="edit"]';draw();}
@@ -91,31 +91,19 @@ export function renderMemoryCard(card,{request,onUpdate}={}){
     if(action==='undo'&&current.previous){void act(async()=>{await post('undo',{card_id:current.id});editing=false;draft=profileOf(current.profile);note=t('prefs.saved');focusRequest='[data-memory-action="edit"]';});return;}
     if(action==='save'){
       const form=root.querySelector('form.memory-form');if(!form)return;
-      let profile;try{profile=readForm(form);}catch(error){note=error.message;noteError=true;const status=root.querySelector('.memory-note');if(status){status.textContent=note;status.dataset.error='true';}return;}
-      void act(async()=>{await post('save',{card_id:current.id,profile});editing=false;draft=profileOf(current.profile);queued=null;note=t('prefs.saved');focusRequest='[data-memory-action="edit"]';});
+      let profile;try{profile=readForm(form);}catch(error){note=error.message;noteError=true;setCardStatus(root,'.memory-note',note,true);return;}
+      void act(async()=>{await post('save',{card_id:current.id,profile});editing=false;draft=profileOf(current.profile);updater.clearQueued();note=t('prefs.saved');focusRequest='[data-memory-action="edit"]';});
     }
   });
-  root.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if(event.key==='Escape'){
-      if(current.state!=='saved'||!editing)return;
-      event.preventDefault();event.stopPropagation();
-      if(busy)return;
-      cancelEdit();
-      return;
-    }
-    if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey)||busy||!editing)return;
-    const save=root.querySelector('[data-memory-action="save"]');
-    if(!save)return;
-    event.preventDefault();event.stopPropagation();
-    save.click();
+  bindCardKeys(root,{
+    busy:()=>busy,
+    canEscape:()=>editing&&current.state==='saved',
+    escape:cancelEdit,
+    canSave:()=>editing&&Boolean(root.querySelector('[data-memory-action="save"]')),
+    save:()=>root.querySelector('[data-memory-action="save"]')?.click()
   });
-  root.updateCard=next=>{
-    if(!next||next.id!==current.id)return;
-    if(busy||editing){if(!queued||Number(next.target?.revision||0)>=Number(queued.target?.revision||0))queued=copy(next);return;}
-    if(same(current,next))return;
-    current=copy(next);draft=profileOf(current.profile);note='';noteError=false;draw();
-  };
+  bindCardSubmit(root,'form.memory-form','[data-memory-action="save"]');
+  root.updateCard=next=>updater.update(next);
   draw();
   return root;
 }

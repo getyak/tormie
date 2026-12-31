@@ -169,6 +169,43 @@ test('the shared reading-page fixture uses visible hierarchy and validates',()=>
   assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
   assert.equal(view.spec.elements.title.props.level,1);
   assert.equal(view.spec.elements.detail.props.open,true);
+  assert.equal(view.spec.elements.left.props.label,'Draft');
+  assert.equal(view.spec.elements.right.props.label,'Rehearsal');
+  assert.equal(view.spec.elements.themes.props.level,3);
+});
+
+test('duplicate passage references produce an actionable layout warning',()=>{
+  const turn=input();
+  const prepared=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['first','again']},
+    first:{type:'Passage',props:{ref:'s1',label:'Draft'}},
+    again:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(prepared.status,'prepared');
+  assert.ok(prepared.layout.warnings.some(w=>w.includes('s1: shown in 2 places')));
+  assert.match(prepared.layout.warnings.find(w=>w.includes('s1: shown in 2 places')),/Show a cited passage once/);
+});
+
+test('a repaired ui_present spec replaces the warned draft before commit',()=>{
+  const turn=input();
+  const draft=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['one','two']},
+    one:{type:'Passage',props:{ref:'s1'}},
+    two:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(draft.status,'prepared');
+  assert.ok(draft.layout.warnings.some(w=>w.includes('s1: shown in 2 places')));
+  const repaired=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['title','pick']},
+    title:{type:'Heading',props:{text:'Repaired reading page',level:1}},
+    pick:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(repaired.status,'prepared');
+  assert.ok(!repaired.layout.warnings);
+  assert.ok(!turn.answer_view.spec.elements.one);
+  finishAnswer(store,'owner',turn,[source]);
+  assert.equal(turn.answer_view.spec.elements.title.props.text,'Repaired reading page');
+  assert.equal(turn.answer_view.refs.s1,ref.record_id+':2:derived_transcript');
 });
 
 test('Checklist binds unique boolean state keys and validates with the shared fixture',()=>{

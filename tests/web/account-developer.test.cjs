@@ -13,8 +13,8 @@ function contrast(foreground, background) {
   return (values[0] + .05) / (values[1] + .05);
 }
 
-async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false, legacyPurpose = false} = {}) {
-  const fixture = await workspace(t, {count: 0, signedIn});
+async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false, legacyPurpose = false, viewport = {width: 1440, height: 960}, hasTouch = false} = {}) {
+  const fixture = await workspace(t, {count: 0, signedIn, viewport, hasTouch});
   const {context, page, user} = fixture;
   const expiry = '2031-01-01T00:00:00Z';
   const id = '1'.repeat(24);
@@ -431,4 +431,23 @@ test('developer access keeps workspace and CLI guidance readable in dark appeara
   });
   assert.equal(placeholder.opacity, '1');
   assert.ok(contrast(placeholder.color, placeholder.background) > 4.5, 'verification code placeholder contrast');
+});
+test('New credential dialog keeps 44px touch controls on phones and tablets', async t => {
+  for (const width of [390, 820]) {
+    const { page } = await setup(t, { agentroom: true, viewport: { width, height: 1180 }, hasTouch: true });
+    await page.getByRole('button', { name: 'New credential', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'New credential', exact: true });
+    await dialog.waitFor();
+    const small = await dialog.evaluate(root => [...root.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]):not([role=switch]), select, textarea')].filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().replace(/\s+/g, ' ').slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'New credential controls are 44px at ' + width);
+    const close = await dialog.locator('.as-dialog-close').boundingBox();
+    assert.ok(close && close.width >= 44 && close.height >= 44, 'New credential close is 44px at ' + width + ': ' + JSON.stringify(close));
+    assert.equal(await dialog.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'New credential dialog has no horizontal overflow at ' + width);
+  }
 });

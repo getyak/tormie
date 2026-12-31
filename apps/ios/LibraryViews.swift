@@ -2,6 +2,38 @@ import SwiftUI
 
 typealias LibraryAccess = WorkspaceSessionAccess
 
+private func chatCardFailure(_ error: Error, _ language: InterfaceLanguage) -> String {
+  if let service = error as? ServiceRequestError, service.status == 409 {
+    return language.text(.desktopSavedVersionChanged)
+  }
+  return error.localizedDescription
+}
+
+private struct ChatCardChrome: ViewModifier {
+  let busy: Bool
+  let identifier: String?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let identifier {
+      chrome(content).accessibilityIdentifier(identifier)
+    } else {
+      chrome(content)
+    }
+  }
+  private func chrome(_ content: Content) -> some View {
+    content
+      .disabled(busy)
+      .tint(liveGreen)
+      .padding(14)
+      .background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+private extension View {
+  func chatCardChrome(busy: Bool = false, identifier: String? = nil) -> some View {
+    modifier(ChatCardChrome(busy: busy, identifier: identifier))
+  }
+}
+
 private enum LibraryObjectFilter: String, CaseIterable, Identifiable {
   case all, film, person, book
 
@@ -1578,9 +1610,8 @@ struct ChatPersonCard: View {
           }
         }
       }
-      .disabled(busy).tint(liveGreen)
       .onChange(of: memory) { key = UUID() }
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .chatCardChrome(busy: busy)
       .sheet(isPresented: $editing) {
         if let epoch = store.connectionOwnerEpoch {
           let source = (receipt ?? card).state == "pending" ? draft : (receipt ?? card)
@@ -1622,9 +1653,7 @@ struct ChatPersonCard: View {
       receipt = result
       if let notes = result.profile?.notes { memory = notes }
     } catch {
-      if let service = error as? ServiceRequestError, service.status == 409 {
-        failure = language.text(.desktopSavedVersionChanged)
-      } else { failure = error.localizedDescription }
+      failure = chatCardFailure(error, language)
     }
   }
   private func save() async {
@@ -1638,7 +1667,7 @@ struct ChatPersonCard: View {
       let result = try await client.reviewPerson(card, profile: profile, key: key)
       try access.checkCurrent()
       receipt = result
-    } catch { failure = error.localizedDescription }
+    } catch { failure = chatCardFailure(error, language) }
   }
 }
 
@@ -1730,7 +1759,6 @@ struct ChatMemoryCard: View {
           }
         }
       }
-      .disabled(busy).tint(liveGreen)
       .onChange(of: value) { key = UUID() }
       .onChange(of: section) { key = UUID() }
       .onChange(of: until) { key = UUID() }
@@ -1739,8 +1767,7 @@ struct ChatMemoryCard: View {
         receipt = next
         syncDraft(next.profile)
       }
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-      .accessibilityIdentifier("memory-card")
+      .chatCardChrome(busy: busy, identifier: "memory-card")
     }
   }
   @ViewBuilder private func editActions(_ current: MemoryCard) -> some View {
@@ -1807,9 +1834,7 @@ struct ChatMemoryCard: View {
       syncDraft(result.profile)
       key = UUID()
     } catch {
-      if let service = error as? ServiceRequestError, service.status == 409 {
-        failure = language.text(.desktopSavedVersionChanged)
-      } else { failure = error.localizedDescription }
+      failure = chatCardFailure(error, language)
     }
   }
 }
@@ -1965,9 +1990,7 @@ struct ChatReminderCard: View {
         Button(language.text(.iosReminderViewRecord)) { onSource(reminderSource) }
           .buttonStyle(.borderless).accessibilityIdentifier("reminder-card-source")
       }
-      .disabled(busy).tint(liveGreen)
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-      .accessibilityIdentifier("reminder-card")
+      .chatCardChrome(busy: busy, identifier: "reminder-card")
     } else {
       VStack(alignment: .leading, spacing: 9) {
         header
@@ -1994,9 +2017,7 @@ struct ChatReminderCard: View {
             .buttonStyle(.borderless).accessibilityIdentifier("reminder-card-source")
         }
       }
-      .disabled(busy).tint(liveGreen)
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-      .accessibilityIdentifier("reminder-card")
+      .chatCardChrome(busy: busy, identifier: "reminder-card")
     }
   }
   var body: some View {
@@ -2239,12 +2260,8 @@ struct ChatCollectionCard: View {
         noteError = false
       }
     } catch {
-      if let service = error as? ServiceRequestError, service.status == 409 {
-        conflict = true
-        note = language.text(.desktopSavedVersionChanged)
-      } else {
-        note = error.localizedDescription
-      }
+      conflict = (error as? ServiceRequestError)?.status == 409
+      note = chatCardFailure(error, language)
       noteError = true
     }
   }
@@ -2507,7 +2524,6 @@ struct ChatCollectionCard: View {
           }
         }
       }
-      .disabled(busy).tint(liveGreen)
       .onChange(of: card) { _, next in
         guard !busy, !editing, !conflict else { return }
         if next != current {
@@ -2517,8 +2533,7 @@ struct ChatCollectionCard: View {
           noteError = false
         }
       }
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-      .accessibilityIdentifier("collection-card")
+      .chatCardChrome(busy: busy, identifier: "collection-card")
     }
   }
 }
@@ -2608,9 +2623,7 @@ struct ChatPlaceCard: View {
           }
         }
       }
-      .tint(liveGreen)
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-      .accessibilityIdentifier("place-card")
+      .chatCardChrome(identifier: "place-card")
     }
   }
 }
