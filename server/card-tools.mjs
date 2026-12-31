@@ -10,9 +10,10 @@ import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConce
 import { flushNoteIndex, noteIndexMatch, notePlaceTextSQL } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { foldCardText, relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
-import { mediaCondition, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
+import { mediaCondition, mediaQueryConflict, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
 import { foldPlace } from './place-search.mjs';
 import { parseRelativeTimeQuery, validTimeZone } from '../apps/web/retrieval-time.mjs';
+import { cosineSimilarity, decodeVector } from './semantic-index.mjs';
 
 const inlineText = Symbol('read-authorized search');
 const researchFeed = Symbol('note research feed');
@@ -346,7 +347,7 @@ export class CardTools {
       FROM (${eligible.sql}) ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...eligible.parameters, limit);
     return { total: rows[0]?.total ?? 0, refs: rows.map(({total,...reference})=>reference) };
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch = false, contextTimeZone } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch = false, contextTimeZone, semantic } = {}) {
     const scope = this.scope(rawScope);
     if (inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name)) scope[inlineText]=true;
     if (proactiveRun) {
@@ -364,7 +365,7 @@ export class CardTools {
     if (wordInputs.has(name)) return this.words(user,name,args,scope,budget,excludedSources,signal);
     let result;
     switch (name) {
-      case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources, contextTimeZone); break;
+      case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources, contextTimeZone, semantic); break;
       case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget, excludedSources, contextTimeZone); break;
       case 'tormie_notes_read': result = this.read(user, args, scope, budget); break;
       case 'tormie_notes_compare_versions': result = this.compareVersions(user, args, scope, budget); break;
@@ -585,13 +586,27 @@ export class CardTools {
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
     const queryText = timeClue ? timeClue.query : rawQuery;
+    const requestedSemantic = extra.semantic && mode !== 'literal' && !extra.words && !extra.seedRefs && scope.kind === 'library' && String(queryText).trim() ? extra.semantic : null;
+    const semantic = requestedSemantic && !mediaQueryConflict(queryText) ? requestedSemantic : null;
+    let semanticIndex = null, semanticRevision = '';
+    if (semantic) {
+      const rows = this.store.db.prepare('SELECT record_id, version, dimensions, vector, updated_at FROM note_semantic WHERE user_id=? AND model=?').all(user, semantic.model);
+      semanticIndex = new Map();
+      let latest = '';
+      for (const row of rows) {
+        const vector = decodeVector(row.vector, row.dimensions);
+        if (vector && vector.length === semantic.vector.length) semanticIndex.set(row.record_id, { version: row.version, vector });
+        if (String(row.updated_at) > latest) latest = String(row.updated_at);
+      }
+      semanticRevision = rows.length + ':' + latest;
+    }
     const mediaAllowed = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && scope.includeAttachments !== false;
     const mixedMedia = mediaAllowed ? mixedMediaQuery(queryText) : null;
     const requiredMedia = mixedMedia?.mediaKind ?? null;
     const hybrid = mode === 'hybrid' || mode === 'semantic';
     const observation=mode==='hybrid'&&!extra.words&&scope.noteResearchScope?.mode==='question'&&
       scope.noteResearchScope.q===rawQuery?observationConcept(queryText):null;
-    const concept = observation??(hybrid && !extra.words ? conceptQuery(queryText) : null);
+    const concept = observation??((hybrid || (mode === 'auto' && semantic)) && !extra.words ? conceptQuery(queryText) : null);
     const effectiveMode = mode === 'semantic' && !concept ? 'literal' : mode;
     const literalWords = extra.words ?? queryWords(queryText, { allowQuestion: hybrid });
     const plan = extra.words
@@ -707,7 +722,10 @@ export class CardTools {
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
     const placeRevision = placeTerm || mixedPlace ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
-    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed, ...(requiredMedia ? { requiredMedia } : {}), ...(mixedPlace ? { mixedPlace: { name: mixedPlace.name, text: mixedPlace.text } } : {}), ...(combined ? { combined: { media: combined.mediaKind, text: combined.text } } : {}),
+    const semanticVectorHash = semantic ? sha(semantic.vector instanceof Float32Array
+      ? Buffer.from(semantic.vector.buffer, semantic.vector.byteOffset, semantic.vector.byteLength)
+      : Buffer.from(new Float32Array(semantic.vector).buffer)) : '';
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed, ...(semantic ? { semantic: { model: semantic.model, threshold: semantic.threshold, revision: semanticRevision, vector: semanticVectorHash } } : {}), ...(requiredMedia ? { requiredMedia } : {}), ...(mixedPlace ? { mixedPlace: { name: mixedPlace.name, text: mixedPlace.text } } : {}), ...(combined ? { combined: { media: combined.mediaKind, text: combined.text } } : {}),
       ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(expansions.length ? { expansions, expansionAliases: expansionStrategies.map(strategy => strategy.alias ? { query: strategy.alias.alternate, literal: strategy.alias.literal, terms: strategy.alias.terms } : null) } : {}),
       ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
@@ -720,7 +738,9 @@ export class CardTools {
     const excluded = { self: 0, duplicates: 0 };
     const relaxed = effectiveMode === 'hybrid' && (!concept||observation) && plan.terms.length >= 2 &&
       (/[?？]/u.test(queryText) || plan.terms.length >= 5);
-    const partialTerms = relaxed ? partialCardQueryTerms(queryText, plan.terms) : [];
+    // Pure number fragments from explicit dates (2026, 12, 20) overlap other
+    // dates as substrings; partial recall must keep at least the content words.
+    const partialTerms = relaxed ? partialCardQueryTerms(queryText, plan.terms).filter(term => !/^[0-9]+$/u.test(term)) : [];
     const partialPlan = { literal: partialTerms, segmented: false };
     const matchAliasPlan = (candidate, text, tags) => {
       if (!candidate) return null;
@@ -825,12 +845,25 @@ export class CardTools {
       const matches = hit.matches.map(({ range_codepoints, ...rest }) => ({ ...rest, field: 'attachment' }));
       return { ...hit, matches, kind: 'attachment', score: Math.round(hit.score * 0.6) - 40 };
     };
-    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false, mixedMatched = false, mixedPlaceMatched = false, combinedMatched = false, placeText = '') => {
+    const semanticMatchFor = (id, version) => {
+      if (!semantic || !semanticIndex) return null;
+      const saved = semanticIndex.get(id);
+      if (!saved || saved.version !== version) return null;
+      const similarity = cosineSimilarity(saved.vector, semantic.vector);
+      const floor = Math.min(Number(semantic.threshold), Number(semantic.contextThreshold ?? semantic.threshold));
+      if (!(similarity >= floor)) return null;
+      return { kind: 'semantic', matches: [{ query: queryText.trim(), matched_text: queryText.trim(), field: 'semantic', kind: 'semantic' }],
+        score: 2400 + Math.round(similarity * 500), similarity: Math.round(similarity * 10000) / 10000 };
+    };
+    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false, mixedMatched = false, mixedPlaceMatched = false, combinedMatched = false, placeText = '', semanticMatch = null) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
       const mediaEligible = (!mixedMedia || mixedMatched) && (!mediaKind || mediaMatched);
-      const partial = !lexical && !alias && !expanded && relaxed && mediaEligible ? matchCardLayer(text, tags, partialPlan, true) : null;
+      const aliasHaystack = [fold(text), ...tags.map(tag => fold(tag)), fold(assetText)].join('\n');
+      const aliasEligible = !aliasPlan?.resolved?.length || aliasPlan.resolved.every(item =>
+        [item.name, item.term].some(surface => { const key = fold(surface); return key && aliasHaystack.includes(key); }));
+      const partial = !lexical && !alias && !expanded && relaxed && mediaEligible && aliasEligible ? matchCardLayer(text, tags, partialPlan, true) : null;
       const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       if(extra.automaticSeed && lexical){
         // Filter before comparing text layers so an incidental overlap in a
@@ -841,7 +874,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched, assetText);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched, assetText) || semanticMatch;
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -901,6 +934,7 @@ export class CardTools {
         if (mediaKind) { const clause = mediaCondition(mediaKind, 'assets_json'); if (clause) parts.push(clause); }
         if (requiredMedia) { const clause = mediaCondition(requiredMedia, 'assets_json'); if (clause) parts.push(clause); }
         if (mixedPlace) { parts.push('id IN (SELECT linked.record_id FROM record_places linked, json_each(linked.search_names) n WHERE linked.user_id=? AND n.value=?)'); bindings.push(user, mixedPlace.name); }
+        if (semantic) { parts.push('id IN (SELECT record_id FROM note_semantic WHERE user_id=? AND model=?)'); bindings.push(user, semantic.model); }
         sql += (condition ? ' AND' : ' WHERE') + ' (' + parts.join(' OR ') + ')';
       }
       for (const row of this.store.db.prepare(sql).iterate(...bindings)) {
@@ -916,18 +950,43 @@ export class CardTools {
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text);
-        if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
+        const semanticEligible = (!mediaKind || mediaMatched) && (!requiredMedia || mixedMatched);
+        const semanticMatch = semanticEligible ? semanticMatchFor(row.id, row.version) : null;
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text, semanticMatch) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text, semanticMatch);
+        if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && ((transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')) || (match.kind === 'semantic' && transcript.kind === 'semantic'))))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
         if (!match) continue;
         if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
         if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
         candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, place_text: row.place_text ?? '',
+          ...(semantic ? { semanticTags: tags, matchKind: match.kind, ...(match.kind === 'semantic' ? { semanticOnly: true, semanticSimilarity: match.similarity } : {}) } : {}),
           ...(extra.seedRefs ? { text_hash: sha(text) } : {}),
           ...(extra.automaticSeed ? {clues:[...new Set(match.matches.map(hit=>fold(hit.query)))]} : {}) });
       }
+      if (semantic && candidates.some(row => row.semanticOnly)) {
+        const deterministic = candidates.filter(row => !row.semanticOnly);
+        const semanticRows = candidates.filter(row => row.semanticOnly);
+        const contextTags = new Set();
+        for (const row of deterministic) for (const tag of row.semanticTags ?? []) contextTags.add(fold(tag));
+        const threshold = Number(semantic.threshold);
+        const contextThreshold = Number(semantic.contextThreshold ?? semantic.threshold);
+        const selected = new Set();
+        if (!deterministic.length) {
+          const ranked = semanticRows.filter(row => row.semanticSimilarity >= threshold)
+            .sort((a, b) => b.semanticSimilarity - a.semanticSimilarity).slice(0, 2);
+          for (const row of ranked) selected.add(row.id);
+        } else if (contextTags.size && deterministic.every(row => ['literal', 'attachment'].includes(row.matchKind)) && deterministic.some(row => row.matchKind === 'literal')) {
+          const ranked = semanticRows.filter(row => row.semanticSimilarity >= contextThreshold &&
+            (row.semanticTags ?? []).some(tag => contextTags.has(fold(tag))))
+            .sort((a, b) => b.semanticSimilarity - a.semanticSimilarity).slice(0, 1);
+          for (const row of ranked) selected.add(row.id);
+        }
+        const kept = candidates.filter(row => !row.semanticOnly || selected.has(row.id));
+        candidates.length = 0; candidates.push(...kept);
+      }
+      if (semantic) for (const row of candidates) { delete row.semanticOnly; delete row.semanticSimilarity; delete row.semanticTags; delete row.matchKind; }
       if(extra.automaticSeed && sort==='relevance')weightSeedTerms(candidates);
       candidates.sort(compare);
       if (!extra.seedRefs && scope.kind === 'library' && candidates.length <= 1000) {
@@ -943,7 +1002,7 @@ export class CardTools {
       ? this.store.db.prepare(`SELECT count(*) AS count FROM (${eligible.sql})`).get(...eligible.parameters).count : filteredCount;
     const resolvedAliases = [...new Map([...(aliasPlan?.resolved ?? []), ...expansionStrategies.flatMap(strategy => strategy.alias?.resolved ?? [])]
       .map(item => [JSON.stringify([item.term,item.name]),item])).values()];
-    const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
+    const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(semantic ? { semantic_method: hybrid || concept ? 'local_concepts+embeddings' : 'embeddings', semantic_index: { model: semantic.model, threshold: semantic.threshold, indexed: semanticIndex?.size ?? 0 } } : hybrid ? { semantic_method: 'local_concepts' } : {}),
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(requiredMedia ? { media_filter: requiredMedia } : {}), ...(mixedPlace ? { place_filter: mixedPlace.name } : {}), ...(combined ? { combined_filter: { media: combined.mediaKind, place: mixedPlace.name } } : {}), ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(resolvedAliases.length ? { resolved_aliases: resolvedAliases } : {}),
@@ -958,14 +1017,16 @@ export class CardTools {
       const mixedMatched = requiredMedia ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], requiredMedia) : false;
       const mixedPlaceMatched = mixedPlace ? mixedPlace.ids.has(resolved.record.id) : false;
       const combinedMatched = combined ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], combined.mediaKind) && combined.ids.has(resolved.record.id) : false;
-      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text);
+      const semanticMatch = semanticMatchFor(row.id, row.version);
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text, semanticMatch);
+      if (!match) continue;
       const excerpt = match.kind === 'attachment' ? attachmentExcerpt(assetText, match) : null;
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
         ...(excerpt ? { attachment_excerpt: excerpt.text, attachment_excerpt_truncated: excerpt.truncated } : {}),
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),
         match_details: match.matches.slice(0, 6), matches_truncated: match.matches.length > 6,
-        relevance_score: row.score, metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };
+        relevance_score: row.score, ...(match.similarity !== undefined ? { semantic_similarity: match.similarity } : {}), metadata: cardMetadata(resolved.record, filters.timezone, scope.includeAttachments) };
       item.read_args = { ...resolved.ref, offset: item.range_codepoints[0], length: Math.max(1200, item.range_codepoints[1] - item.range_codepoints[0]) };
       if(extra.linked) {
         item.match_kind='saved_link';
@@ -985,21 +1046,21 @@ export class CardTools {
     if (remaining.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
     return requireFits(result, budget);
   }
-  search(user, args, scope, budget, excludedSources, contextTimeZone) {
+  search(user, args, scope, budget, excludedSources, contextTimeZone, semantic) {
     const mode = args.mode;
     const auto = mode === undefined || mode === 'auto';
     let result;
     if (auto && args.cursor != null) {
-      try { result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
+      try { result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone, semantic }); }
       catch (error) {
         if (error.code !== 'invalid_card_cursor') throw error;
-        try { result = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
+        try { result = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone, semantic }); }
         catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
       }
     } else {
-      result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
+      result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone, semantic });
       if (auto && !result.items.length && args.cursor == null && String(args.query ?? args.q ?? '').trim()) {
-        const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
+        const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone, semantic });
         if (fallback.items.length) result = { ...fallback, fallback_from: 'auto' };
       }
     }
@@ -1011,7 +1072,7 @@ export class CardTools {
     const timeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone
       : typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC';
     if (!parseRelativeTimeQuery(raw, { timeZone })?.explicit) return result;
-    const contentOptions = { excludedSources, contextTimeZone, ignoreTimeClue: true };
+    const contentOptions = { excludedSources, contextTimeZone, ignoreTimeClue: true, semantic };
     let content = this.query(user, args, scope, budget, contentOptions);
     if (auto && !content.items.length) {
       const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, contentOptions);
