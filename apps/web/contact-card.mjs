@@ -1,13 +1,12 @@
 import {activeTranslator} from './interface-language.mjs';
 import {escapeHTML as esc} from './api.mjs';
+import {bindCardKeys,cardErrorMessage,cardStatusMarkup,createCardRoot,setCardStatus} from './card-contract.mjs';
 
 const fields=['name','relationship','tags','notes','alias','company','phone','email'];
 const value=x=>Array.isArray(x)?x.join(', '):x||'';
 const words=(key,args)=>activeTranslator()('contact.'+key,args);
 export function renderContact(card,request,{editing=false,cancel,saved}={}){
-  const root=document.createElement('section');
-  root.className='people-card';
-  root.tabIndex=-1;
+  const root=createCardRoot('people-card');
   let profile={...card.profile},busy=false,key=crypto.randomUUID();
   const draw=()=>{
     root.dataset.contactState=card.state;
@@ -44,7 +43,7 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
       ${editing?fields.slice(0,4).map(markup).join('')+
         '<details '+(extra.some(k=>profile[k])?'open':'')+'><summary>'+esc(words('more'))+'</summary>'+extra.map(markup).join('')+'</details>':
         '<dl>'+data.map(markup).join('')+'</dl>'+(done?'':markup('notes'))}
-      <p role="status"></p>${actions}</form>`;
+      ${cardStatusMarkup('')}${actions}</form>`;
     const form=root.querySelector('form');
     form.oninput=e=>{
       key=crypto.randomUUID();
@@ -84,24 +83,16 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
       editing=false;key=crypto.randomUUID();draw();
       saved?.(result);
     }catch(error){
-      form.querySelector('[role=status]').textContent=error.status===409?words('conflict'):error.message||words('error');
+      setCardStatus(root,'[data-card-status]',cardErrorMessage(error,{conflictKey:'contact.conflict',fallbackKey:'contact.error'}),true);
       for(const el of form.elements)el.disabled=false;
     }finally{busy=false;}
   }
-  root.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if(event.key==='Escape'){
-      if(!editing||card.state!=='saved')return;
-      event.preventDefault();event.stopPropagation();
-      if(busy)return;
-      editing=false;profile={...card.profile};key=crypto.randomUUID();draw();
-      return;
-    }
-    if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey)||busy)return;
-    const save=root.querySelector('button[type=submit]');
-    if(!save)return;
-    event.preventDefault();event.stopPropagation();
-    save.click();
+  bindCardKeys(root,{
+    busy:()=>busy,
+    canEscape:()=>editing&&card.state==='saved',
+    escape:()=>{editing=false;profile={...card.profile};key=crypto.randomUUID();draw();},
+    canSave:()=>Boolean(root.querySelector('button[type=submit]')),
+    save:()=>root.querySelector('button[type=submit]')?.click()
   });
   if(card.state==='pending'&&!profile.name)editing=true;
   draw();

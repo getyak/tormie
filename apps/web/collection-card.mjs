@@ -2,10 +2,7 @@ import {activeTranslator} from './interface-language.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
 import {covers,statusLabel,statuses} from './desktop-films.mjs';
-
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const copy=value=>JSON.parse(JSON.stringify(value));
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+import {bindCardKeys,bindCardSubmit,cardErrorMessage,cardStatusMarkup,copyCard,createCardRoot,createCardUpdater,isCardId,setCardStatus} from './card-contract.mjs';
 const dateText=value=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';};
 const iconFor=category=>category?.id==='film'?'film':category?.id==='book'?'book':'library';
 const t=(key,args={})=>activeTranslator()(key,args);
@@ -31,37 +28,38 @@ function safeJson(value){try{return JSON.parse(JSON.stringify(value));}catch{ret
 // A saved Library entry returned with the Agent's reply. Film and book values
 // use their own controls; custom categories follow the saved field schema.
 export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
-  if(!UUID.test(card?.id||'')||(card.state!=='dismissed'&&(!card.profile||!card.category)))return null;
-  const root=document.createElement('section');
-  root.className='collection-card';
-  root.tabIndex=-1;
-  let current=copy(card);
+  if(!isCardId(card?.id)||(card.state!=='dismissed'&&(!card.profile||!card.category)))return null;
+  const root=createCardRoot('collection-card');
+  let current=copyCard(card);
   let mode='summary';
   let draft=null;
   let busy=false;
   let note='';
   let noteError=false;
   let conflict=false;
-  let queued=null;
   let focusRequest='';
 
   const active=()=>current.state!=='dismissed';
   const isFilm=()=>current.category?.id==='film';
   const isBook=()=>current.category?.id==='book';
-  const draftFrom=()=>({title:current.profile.title,summary:current.profile.summary,fields:copy(current.profile.fields||{})});
+  const draftFrom=()=>({title:current.profile.title,summary:current.profile.summary,fields:copyCard(current.profile.fields||{})});
+  const updater=createCardUpdater({
+    current:()=>current,busy:()=>busy,locked:()=>mode==='edit'||conflict,
+    versionOf:next=>Number(next.target?.revision||0),
+    apply:next=>{current=next;draft=null;note='';noteError=false;draw();}
+  });
 
   async function post(action,payload){
     if(current.state==='saved'&&current.target)payload.expected_revision=current.target.revision;
     const result=await request('/library/collections/cards/'+action,
       {method:'POST',body:payload,idempotencyKey:crypto.randomUUID()});
     if(!result?.id)throw new Error(t('contact.error'));
-    current=copy(result);
-    onUpdate?.(copy(current));
+    current=copyCard(result);
+    onUpdate?.(copyCard(current));
     return current;
   }
   function errorMessage(error){
-    if(error?.status===409||error?.code==='collection_changed')return t('desktop.savedVersionChanged');
-    return error?.message||t('contact.error');
+    return cardErrorMessage(error,{conflictKey:'desktop.savedVersionChanged',conflictCodes:['collection_changed']});
   }
   function handleError(error,{forceConflict=false}={}){
     conflict=forceConflict||error?.status===409||error?.code==='collection_changed';
@@ -192,8 +190,8 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
   }
   async function quickSave(field,value){
     if(busy||!active())return;
-    const profile=copy(current.profile);
-    profile.fields=copy(profile.fields||{});
+    const profile=copyCard(current.profile);
+    profile.fields=copyCard(profile.fields||{});
     if(field==='status')profile.fields.status=value;
     if(field==='stars'){
       const n=Number(value);
@@ -214,7 +212,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
       root.innerHTML=`<div class="collection-body collection-dismissed">${icon(iconFor(current.category),16)}<span>${esc(current.category?.name||'')}</span><strong>${esc(current.profile?.title||current.title||'')}</strong></div>`;
     }else{
       root.innerHTML=`<div class="collection-body">${mode==='edit'?editorMarkup():summaryMarkup()}
-        <p class="collection-note" role="status" aria-live="polite"${note?' data-error="'+(noteError?'true':'false')+'"':''}>${esc(note)}</p>
+        ${cardStatusMarkup('collection-note',note,noteError)}
       </div>`;
     }
     const focus=focusRequest?root.querySelector(focusRequest):null;
@@ -222,7 +220,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
     if(focus)focus.focus({preventScroll:true});
   }
   function cancelEdit(){
-    if(queued){current=copy(queued);queued=null;}
+    const pending=updater.takeQueued();if(pending)current=pending;
     draft=null;mode='summary';conflict=false;note='';noteError=false;focusRequest='[data-collection-action="edit"]';draw();
   }
   root.addEventListener('click',event=>{
@@ -235,7 +233,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
     const action=control.dataset.collectionAction;
     if(action==='source'){
       const source=onScreenSource();
-      if(source&&onSource)onSource(copy(source));
+      if(source&&onSource)onSource(copyCard(source));
       return;
     }
     if(action==='edit'&&active()){
@@ -252,7 +250,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
     }
     if(action==='refresh'){
       void act(async()=>{
-        await post('refresh',{card_id:current.id});queued=null;conflict=false;note='';noteError=false;
+        await post('refresh',{card_id:current.id});updater.clearQueued();conflict=false;note='';noteError=false;
         if(mode==='edit')draft=draftFrom();
         focusRequest=mode==='edit'?'[name="title"]':'[data-collection-action="edit"]';
       });return;
@@ -261,48 +259,26 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
       const form=control.closest('form');
       if(!form)return;
       let profile;
-      try{profile=readForm(form);}catch(error){note=error.message;noteError=true;const status=root.querySelector('.collection-note');if(status){status.textContent=note;status.dataset.error='true';}return;}
+      try{profile=readForm(form);}catch(error){note=error.message;noteError=true;setCardStatus(root,'.collection-note',note,true);return;}
       draft=profile;
       void act(async()=>{
         conflict=false;
         await post('save',{card_id:current.id,profile});
-        mode='summary';draft=null;queued=null;conflict=false;note=t('prefs.saved');noteError=false;
+        mode='summary';draft=null;updater.clearQueued();conflict=false;note=t('prefs.saved');noteError=false;
         focusRequest='[data-collection-action="edit"]';
       });return;
     }
   });
-  root.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if(event.key==='Escape'){
-      if(mode!=='edit')return;
-      event.preventDefault();event.stopPropagation();
-      if(busy)return;
-      cancelEdit();
-      return;
-    }
-    if(event.key!=='Enter'||!(event.metaKey||event.ctrlKey)||busy||mode!=='edit')return;
-    const save=root.querySelector('[data-collection-action="save"]');
-    if(!save)return;
-    event.preventDefault();event.stopPropagation();
-    save.click();
+  bindCardKeys(root,{
+    busy:()=>busy,
+    canEscape:()=>mode==='edit',
+    escape:cancelEdit,
+    canSave:()=>mode==='edit'&&Boolean(root.querySelector('[data-collection-action="save"]')),
+    save:()=>root.querySelector('[data-collection-action="save"]')?.click()
   });
-  root.addEventListener('submit',event=>{
-    if(event.target.matches?.('.collection-editor')){
-      event.preventDefault();
-      root.querySelector('[data-collection-action="save"]')?.click();
-    }
-  });
+  bindCardSubmit(root,'.collection-editor','[data-collection-action="save"]');
   // Keep local editing alive across background message refreshes.
-  root.updateCard=next=>{
-    if(!next||next.id!==current.id)return;
-    if(busy||mode==='edit'||conflict){
-      if(!queued||Number(next.target?.revision||0)>=Number(queued.target?.revision||0))queued=copy(next);
-      return;
-    }
-    if(same(current,next))return;
-    current=copy(next);draft=null;note='';noteError=false;
-    draw();
-  };
+  root.updateCard=next=>updater.update(next);
   draw();
   return root;
 }

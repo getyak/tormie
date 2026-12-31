@@ -5,6 +5,8 @@
   "live-call-audio.mjs",
   "live-call.css",
   "answer-view.mjs",
+  "card-contract.mjs",
+  "chat-card-mount.mjs",
   "contact-card.mjs",
   "contact-card.css",
   "task-card.css",

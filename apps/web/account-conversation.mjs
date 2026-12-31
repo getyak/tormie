@@ -1,9 +1,5 @@
-import {renderContact} from './contact-card.mjs';
-import {renderTaskCard,applyTaskCard} from './task-card.mjs';
-import {renderCollectionCard} from './collection-card.mjs';
-import {renderMemoryCard} from './memory-card.mjs';
-import {renderPlaceCard} from './place-card.mjs';
-import {renderReminderCard} from './reminder-card.mjs';
+import {applyTaskCard} from './task-card.mjs';
+import {mountChatCards} from './chat-card-mount.mjs';
 import {openLiveCall} from './live-call.mjs';
 import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
@@ -2098,84 +2094,23 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
       if(!userVoice||writtenText.trim())row.append(body);
       renderVoiceReplies(row,message);
-      if(message.role==='assistant' && Array.isArray(message.contact_cards) && !message.evidence_withheld){
-        const owner=copy(bound),token=epoch;
-        for(const card of message.contact_cards){
-          const existing=retained?.row.querySelector('[data-contact-id="'+CSS.escape(card.id)+'"]');
-          const panel=existing?.dataset.contactState===card.state?existing:renderContact(card,(path,opts)=>call(path,opts,owner,token));
-          panel.dataset.contactId=card.id;panel.dataset.contactState=card.state;
-          row.append(panel);
-        }
-      }
-      if(message.role==='assistant'&&Array.isArray(message.collection_cards)&&!message.evidence_withheld){
-        const owner=copy(bound),token=epoch,messageID=message.id;
-        const updateCollectionCard=next=>{
-          const target=messages.find(item=>item.id===messageID);
-          if(target?.collection_cards)target.collection_cards=target.collection_cards.map(item=>item.id===next.id?next:item);
-        };
-        for(const card of message.collection_cards){
-          if(!card?.id)continue;
-          let panel=retained?.row.querySelector(':scope > .collection-card[data-collection-card-id="'+CSS.escape(card.id)+'"]');
-          if(panel?.updateCard){
-            panel.updateCard(card);
-          }else{
-            panel=renderCollectionCard(card,{
-              request:(path,options)=>call(path,options,owner,token),
-              onSource:source=>{
-                if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},panel))
-                  .catch(error=>{if(current(owner,token))announce(error.message,true);});
-              },
-              onUpdate:updateCollectionCard
-            });
-            if(panel)panel.dataset.collectionCardId=card.id;
-          }
-          if(panel)row.append(panel);
-        }
-      }
-      if(message.role==='assistant'&&Array.isArray(message.memory_cards)&&!message.evidence_withheld){
-        const owner=copy(bound),token=epoch,messageID=message.id;
-        const updateMemoryCard=next=>{
-          const target=messages.find(item=>item.id===messageID);
-          if(target?.memory_cards)target.memory_cards=target.memory_cards.map(item=>item.id===next.id?next:item);
-        };
-        for(const card of message.memory_cards){
-          if(!card?.id)continue;
-          let panel=retained?.row.querySelector(':scope > .memory-card[data-memory-card-id="'+CSS.escape(card.id)+'"]');
-          if(panel?.updateCard){panel.updateCard(card);}
-          else{
-            panel=renderMemoryCard(card,{request:(path,options)=>call(path,options,owner,token),onUpdate:updateMemoryCard});
-            if(panel)panel.dataset.memoryCardId=card.id;
-          }
-          if(panel)row.append(panel);
-        }
-      }
-      if(message.role==='assistant'&&Array.isArray(message.place_cards)&&!message.evidence_withheld){
-        const owner=copy(bound),token=epoch;
-        for(const card of message.place_cards){
-          if(!card?.id)continue;
-          let panel=retained?.row.querySelector(':scope > .place-card[data-place-card-id="'+CSS.escape(card.id)+'"]');
-          if(panel?.updateCard){panel.updateCard(card);}
-          else{
-            panel=renderPlaceCard(card,{onOpen:source=>{
-              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
-            }});
-            if(panel)panel.dataset.placeCardId=card.id;
-          }
-          if(panel)row.append(panel);
-        }
-      }
-      if(message.role==='assistant'&&Array.isArray(message.reminder_cards)&&!message.evidence_withheld&&reminders){
-        const owner=copy(bound),token=epoch;
-        for(const card of message.reminder_cards){
-          if(!card?.id)continue;
-          let panel=retained?.row.querySelector(':scope > .reminder-card[data-reminder-card-id="'+CSS.escape(card.id)+'"]');
-          if(!panel){
-            panel=renderReminderCard(card,{reminders,drafts,onOpen:source=>{
-              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
-            }});
-            if(panel)panel.dataset.reminderCardId=card.id;
-          }
-          if(panel)row.append(panel);
+      if(message.role==='assistant'&&!message.evidence_withheld){
+        const cardFields=['contact_cards','collection_cards','memory_cards','place_cards','reminder_cards'];
+        if(cardFields.some(field=>Array.isArray(message[field]))){
+          const owner=copy(bound),token=epoch,messageID=message.id;
+          mountChatCards(row,retained,message,cardFields,{
+            request:(path,options)=>call(path,options,owner,token),
+            openSource:(source,anchor)=>{
+              if(!current(owner,token))return;
+              Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
+                .catch(error=>{if(current(owner,token))announce(error.message,true);});
+            },
+            patch:(field,next)=>{
+              const target=messages.find(item=>item.id===messageID);
+              if(target?.[field])target[field]=target[field].map(item=>item.id===next.id?next:item);
+            },
+            reminders,drafts
+          });
         }
       }
       if(message.answer_view){
@@ -2222,24 +2157,14 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       }
       if(message.role==='assistant'&&Array.isArray(message.schedule_cards)){
         const owner=copy(bound),token=epoch,messageID=message.id;
-        const updateScheduleCard=next=>{
-          const target=messages.find(item=>item.id===messageID);
-          if(target?.schedule_cards)target.schedule_cards=target.schedule_cards.map(item=>item.id===next.id?next:item);
-        };
-        for(const card of message.schedule_cards){
-          if(!UUID.test(card?.id||'')||!card.rrule)continue;
-          let panel=retained?.row.querySelector(':scope > .task-card[data-schedule-id="'+CSS.escape(card.id)+'"]');
-          if(panel?.updateCard){
-            panel.updateCard(card);
-          }else{
-            panel=renderTaskCard(card,{
-              request:(path,options)=>call(path,options,owner,token),
-              onOpen:onAgentSpace?detail=>{void runAction(()=>onAgentSpace(detail))();}:undefined,
-              onUpdate:updateScheduleCard
-            });
+        mountChatCards(row,retained,message,['schedule_cards'],{
+          request:(path,options)=>call(path,options,owner,token),
+          openTasks:onAgentSpace?detail=>{void runAction(()=>onAgentSpace(detail))();}:undefined,
+          patch:(field,next)=>{
+            const target=messages.find(item=>item.id===messageID);
+            if(target?.[field])target[field]=target[field].map(item=>item.id===next.id?next:item);
           }
-          if(panel){panel.dataset.scheduleId=card.id;row.append(panel);}
-        }
+        });
       }
       if(onOpenSpace&&message.role==='assistant'&&Array.isArray(message.spaces)){
         if(!retained&&run?.status==='complete'&&replyInk.has(run.id))onSpacesChanged?.();

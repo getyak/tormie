@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './store.mjs';
+import {attachCardRows, cardReceipt, defineCardTable, readCardRow, readCardRows, writeCardRow} from './card-contract.mjs';
 import {privateMaterial} from './personal-memory-tools.mjs';
 const uuid=z.string().uuid();
 const proposal=z.strictObject({value:z.string().trim().min(1).max(500),section:z.enum(['now','ongoing']),scope:z.string().trim().max(80).optional(),until:z.string().datetime({offset:true}).optional()});
@@ -26,7 +27,7 @@ export const memoryCardTools=[{name:'tormie_personal_memory_propose',input:propo
 export class PersonalMemoryCards{
  constructor(memory){
   this.memory=memory;this.db=memory.db;
-  this.db.exec(`CREATE TABLE IF NOT EXISTS personal_memory_cards(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,data TEXT NOT NULL);CREATE INDEX IF NOT EXISTS personal_memory_card_message ON personal_memory_cards(user_id,message_id);`);
+  defineCardTable(this.db,'personal_memory_cards','personal_memory_card_message');
  }
  propose(user,state,args){
   const parsed=proposal.safeParse(args);
@@ -40,7 +41,7 @@ export class PersonalMemoryCards{
   if(cards.length>4)cards.shift();
   return {status:'pending_owner_review',message:'An editable Memory card will appear with your reply. Nothing is saved yet. Invite the owner to review it.'};
  }
- attach(user,message,drafts){for(const card of drafts||[])this.db.prepare('INSERT INTO personal_memory_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));}
+ attach(user,message,drafts){attachCardRows(this.db,'personal_memory_cards',user,message,drafts);}
  refresh(user,card){
   if(card.state!=='saved'||!card.target?.id)return card;
   const current=this.current(user,card.target.id);
@@ -48,18 +49,18 @@ export class PersonalMemoryCards{
   if(current.revision<=card.target.revision)return card;
   return {...card,profile:{value:current.value,section:current.section,...(current.scope?{scope:current.scope}:{}),...(current.until?{until:current.until}:{})},target:{id:current.id,revision:current.revision},previous:null};
  }
- cards(user,message){return this.db.prepare('SELECT data FROM personal_memory_cards WHERE user_id=? AND message_id=? ORDER BY rowid').all(user,message).map(row=>this.refresh(user,JSON.parse(row.data)));}
- update(user,card){this.db.prepare('UPDATE personal_memory_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(card),user,card.id);return card;}
+ cards(user,message){return readCardRows(this.db,'personal_memory_cards',user,message).map(card=>this.refresh(user,card));}
+ update(user,card){return writeCardRow(this.db,'personal_memory_cards',user,card.id,card);}
  current(user,id){return this.db.prepare("SELECT id,revision,value,section,scope,until FROM personal_items WHERE user_id=? AND id=? AND status='active' AND (until IS NULL OR until>?)").get(user,id,new Date().toISOString());}
  decide(user,action,value,key){
   if(!['save','dismiss','undo'].includes(action))fail(400,'invalid_memory_card','Choose a Memory card action.');
   const parsed=(action==='save'?save:cardID).safeParse(value);
   if(!parsed.success)fail(400,'invalid_memory_card','Check the selected Memory.');
   const input=parsed.data;
-  return this.memory.store.receipt(user,'personal-memory-card:'+action,key,input,()=>{
-   const row=this.db.prepare('SELECT * FROM personal_memory_cards WHERE user_id=? AND id=?').get(user,input.card_id);
-   if(!row)missing();
-   const card=this.refresh(user,JSON.parse(row.data));
+  return cardReceipt(this.memory.store,user,'personal-memory-card',action,key,input,()=>{
+   const stored=readCardRow(this.db,'personal_memory_cards',user,input.card_id);
+   if(!stored)missing();
+   const card=this.refresh(user,stored.card);
    if(action!=='dismiss' && input.expected_revision!==card.target?.revision)changed();
    if(action==='dismiss'){
     if(card.state==='dismissed')return card;
