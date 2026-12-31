@@ -430,7 +430,7 @@ test('a Book collection card edits its status and impression with the book schem
   if(!results.length){
    assert.ok(body.tools.some(tool=>tool.function.name==='tormie_collection_put'),'The book request exposes collection tools');
    return call('tormie_collection_put',{category:'book',title:'Piranesi',summary:'Reading it slowly.',
-     fields_json:JSON.stringify({status:'Reading',impression:'Reading it slowly.'})});
+     fields_json:JSON.stringify({status:'Reading',impression:'Reading it slowly.',stars:8,artwork:'Synthetic cover'})});
   }
   return {content:'Added Piranesi to Books.'};
  },{input_budget:60000});
@@ -440,6 +440,9 @@ test('a Book collection card edits its status and impression with the book schem
  const signed=await context.request.post(fixture.origin+'/api/v1/auth/email/register',{data:{email:'synthetic-book-card@example.invalid',password:'synthetic-password',client:'web'}});
  const {user}=await signed.json();
  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(fixture.app,user);
+ const books=fixture.app.library.collections.types(user.id).find(type=>type.id==='book');
+ fixture.app.library.collections.define(user.id,{...books,category:books.id,expected_revision:books.revision,
+  fields:[...books.fields,{key:'stars',type:'number',label:'Score'},{key:'artwork',type:'text',label:'Cover'}]},'owner');
  const page=await context.newPage();page.setDefaultTimeout(30000);
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(fixture.origin+'/?view=chat');
@@ -463,6 +466,8 @@ test('a Book collection card edits its status and impression with the book schem
  await form.waitFor({state:'detached'});
  assert.equal(list()[0].fields.status,'Read');
  assert.equal(list()[0].fields.impression,'An endless house of statues.');
+ assert.equal(list()[0].fields.stars,8);
+ assert.equal(list()[0].fields.artwork,'Synthetic cover');
  assert.match(await card.innerText(),/An endless house of statues\./);
  await card.locator('[data-collection-action="undo"]').waitFor();
  assert.deepEqual(errors,[]);

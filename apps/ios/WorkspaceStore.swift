@@ -3813,6 +3813,7 @@ private struct SavedVoiceTextKey: Hashable {
     _ = await onboarding.finish(skipped: false)
   }
   private func localReminderCardStates() -> [[String: Any]] {
+    #if os(iOS)
     guard let identity, let account = try? SystemCaptureAccount(origin: identity.origin, userID: identity.userID) else { return [] }
     var cards: [ReminderCard] = []
     for message in messages.reversed() {
@@ -3829,7 +3830,7 @@ private struct SavedVoiceTextKey: Hashable {
     var states: [[String: Any]] = []
     for card in cards {
       guard let id = UUID(uuidString: card.id) else { continue }
-      if let item = RecordReminders.shared.reminders.first(where: { $0.id == id && $0.account == account && $0.phase != .completed }) {
+      if let item = RecordReminders.shared.reminders.first(where: { $0.isScheduled(for: id, account: account, recordID: card.source.recordId, version: card.source.version) }) {
         states.append(["card_id": card.id, "state": "saved", "at": formatter.string(from: item.fireAt)])
       } else {
         let dismissed = UserDefaults.standard.bool(forKey: "tormie.reminder-card.dismissed." + account.key + "." + card.id)
@@ -3837,6 +3838,9 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
     return states
+    #else
+    return []
+    #endif
   }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false, messageOnly: Bool = false) async {
     updateConversationPresence()
