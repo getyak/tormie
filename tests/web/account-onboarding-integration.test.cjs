@@ -44,6 +44,31 @@ async function openTormie(page){
  return toggle;
 }
 
+function guideContrast(fg,bg){const lum=c=>c.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);const a=lum(fg),b=lum(bg);return(Math.max(a,b)+.05)/(Math.min(a,b)+.05);}
+
+test('first-visit welcome guide keeps muted copy readable on the feed canvas in both appearances',async t=>{
+ const {page}=await fixture(t,{firstVisit:true});
+ const guide=page.locator('.feed-column>.account-guide');
+ await guide.waitFor();
+ const read=()=>page.evaluate(()=>{
+  const guide=document.querySelector('.feed-column>.account-guide');
+  const copy=guide.querySelector(':scope>p:not([role=status])');
+  const skip=guide.querySelector('[data-guide=skip]');
+  const canvas=document.querySelector('.records-pane');
+  return {copy:getComputedStyle(copy).color,skip:getComputedStyle(skip).color,canvas:getComputedStyle(canvas).backgroundColor};
+ });
+ const light=await read();
+ assert.equal(light.copy,'rgb(89, 101, 91)');
+ assert.equal(light.skip,'rgb(89, 101, 91)');
+ assert.ok(guideContrast(light.copy,light.canvas)>4.5,'light welcome copy contrast');
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForTimeout(250);
+ const dark=await read();
+ assert.equal(dark.copy,'rgb(170, 182, 170)');
+ assert.equal(dark.skip,'rgb(170, 182, 170)');
+ assert.ok(guideContrast(dark.copy,dark.canvas)>4.5,'dark welcome copy contrast');
+});
+
 test('welcome and Tormie share one switch, preserve hidden preferences and keep Account clear',async t=>{
  const {page,progress,app,user,requests}=await fixture(t,{firstVisit:true});
  const first=page.getByRole('switch',{name:'Proactive Mode'});
