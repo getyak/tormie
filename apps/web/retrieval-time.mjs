@@ -78,19 +78,30 @@ const dayCluePattern = /(上上(?:个|個)?(?:周|週|星期)|上个星期|上�
 const weekBeforeLastPattern = /(?:上上(?:个|個)?(?:周|週|星期)(?![一二三四五六日天])|(?:the\s+)?week\s+before\s+last)/giu;
 const previousDayPattern = new RegExp('(?:大前天|前天|大前日|前日)' + dayPeriod, 'gu');
 const englishDayBeforePattern = /\b(?:the\s+)?day\s+before\s+yesterday(?:\s+(?:morning|afternoon|evening|night))?\b/giu;
-const chineseDaysAgoPattern = /(?<!\d)(\d{1,3}|[一二两三四五六七八九十百]{1,4})天前(?:[里裡内內])?/gu;
-const englishDaysAgoPattern = /\b(\d{1,3})\s+days?\s+ago\b/giu;
-const chineseDigits = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
-function chineseNumber(value) {
-  if (/^\d+$/.test(value)) return Number(value);
-  let total = 0, current = 0;
-  for (const char of value) {
-    if (char in chineseDigits) current = chineseDigits[char];
-    else if (char === '十') { total += (current || 1) * 10; current = 0; }
-    else if (char === '百') { total += (current || 1) * 100; current = 0; }
-    else return null;
+// Read the entire numeral before using it as a hard date filter. Matching only
+// its suffix would turn a range, decimal or malformed count into a different day.
+const chineseDaysAgoPattern = /(?<![0-9零〇一二两兩三四五六七八九十百千万萬亿億])([0-9零〇一二两兩三四五六七八九十百千万萬亿億]+)天前/gu;
+const englishDaysAgoPattern = /\b([0-9]+)\s+days?\s+ago\b/giu;
+const approximateOrSigned = /(?:[+\-−–—~～负負约約几幾]|\b(?:about|around|approximately|minus))\s*$/iu;
+const partialCount = /(?:\.$|[零〇一二两兩三四五六七八九十百千0-9]\s*(?:或|、|和|至|到|点|點|[.,/]|to|or)\s*$)/iu;
+
+function dayCount(value) {
+  if (/^[1-9]\d{0,3}$/.test(value)) return Number(value);
+  const text = value.replace(/^[两兩](?=[百千]|$)/u, '二').replaceAll('〇', '零');
+  const digits = '零一二三四五六七八九';
+  let total = 0, previous = 0;
+  // A skipped place needs a single zero. A bare leading ten is valid (十二).
+  const expanded = text.replace(/^十/u, '一十');
+  const parts = expanded.matchAll(/(零?)([一二三四五六七八九])([千百十]?)/gu);
+  let end = 0;
+  for (const part of parts) {
+    const place = { 千: 1000, 百: 100, 十: 10, '': 1 }[part[3]];
+    if (part.index !== end || (previous && place >= previous) || Boolean(part[1]) !== (previous > place * 10)) return null;
+    total += digits.indexOf(part[2]) * place;
+    previous = place;
+    end += part[0].length;
   }
-  return total + current;
+  return end === expanded.length ? total : null;
 }
 const explicitDateRules = [
   { kind: 'day', pattern: /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/gu },
@@ -163,7 +174,9 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     }
     for (const match of daysAgoMatches) {
       if (!match[0]) continue;
-      const days = chineseNumber(match[1]);
+      const prefix = normalized.slice(0, match.index);
+      if (approximateOrSigned.test(prefix) || partialCount.test(prefix)) continue;
+      const days = dayCount(match[1]);
       if (!Number.isInteger(days) || days < 1 || days > 3660) continue;
       const date = calendarShift(today, -days);
       const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
