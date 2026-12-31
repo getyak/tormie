@@ -81,11 +81,11 @@ try {
   ];
   function run(name,args,scope={kind:'library'}){
     const result=tools.execute(owner,'tormie_notes_'+name,args,{scope,inlineSearch:true,budget:16384});
-    return result.items.map(({ref,match_kind})=>{
+    return result.items.map(({ref,match_kind,matched_expansion})=>{
       const key=notes.get(ref.record_id);
       assert.ok(key && !['peer','removed'].includes(key),'Unexpected source');
       if(key==='voice')assert.equal(ref.coordinate,'derived_transcript');
-      return {key,layer:ref.coordinate,version:ref.version,kind:match_kind};
+      return {key,layer:ref.coordinate,version:ref.version,kind:match_kind,...(matched_expansion?{expansion:matched_expansion}:{})};
     });
   }
   const timings={exact:0,hybrid:0,expanded:0,assisted:0,verified:0};
@@ -108,7 +108,9 @@ try {
   });
   const metrics={};
   for(const lane of ['exact','hybrid','expanded','assisted','verified']){
-    let hit=0,total=0,returned=0,complete=0,emptyWithHits=0,positive=0,extra=0;
+    let hit=0,total=0,returned=0,complete=0,emptyWithHits=0,positive=0,extra=0,allVersioned=true;
+    const hitLayers={},hitKinds={},returnedLayers={},returnedKinds={};
+    const count=(bucket,key)=>bucket[key]=(bucket[key]??0)+1;
     for(const row of results){
       const found=new Set(row[lane].map(r=>r.key));
       const matches=row.expected.filter(k=>found.has(k)).length;
@@ -116,16 +118,25 @@ try {
       returned+=found.size;
       hit+=matches;
       extra+=row[lane].filter(r=>!row.expected.includes(r.key)).length;
+      for(const item of row[lane]){
+        if(!Number.isInteger(item.version)||item.version<1||typeof item.layer!=='string')allVersioned=false;
+        count(returnedKinds,item.kind??'unknown');count(returnedLayers,item.layer??'unknown');
+        if(row.expected.includes(item.key)){count(hitKinds,item.kind??'unknown');count(hitLayers,item.layer??'unknown');}
+      }
       if(row.expected.length){
         positive++;
         if(matches===row.expected.length)complete++;
       }else if(found.size)emptyWithHits++;
     }
+    const lookups=lane==='verified'?cases.length:0;
+    const searches=cases.length+(lane==='assisted'?cases.filter(c=>c[3]).length:
+      lane==='verified'?results.filter(r=>r.alternate).length:0);
     metrics[lane]={hit,total,returned,extra,positive,complete,emptyWithHits,negatives:cases.length-positive,
-      personLookups:lane==='verified'?cases.length:0,
-      searches:cases.length+(lane==='assisted'?cases.filter(c=>c[3]).length:
-        lane==='verified'?results.filter(r=>r.alternate).length:0),
-      latency_ms:{total:Math.round(timings[lane]*10)/10,mean:Math.round(timings[lane]/cases.length*100)/100}};
+      personLookups:lookups,searches,toolCalls:searches+lookups,modelCalls:0,
+      latency_ms:{total:Math.round(timings[lane]*10)/10,mean:Math.round(timings[lane]/cases.length*100)/100},
+      credibility:{all_versioned:allVersioned,hit_layers:hitLayers,hit_kinds:hitKinds,
+        returned_layers:returnedLayers,returned_kinds:returnedKinds,
+        expansion_hits:lane==='expanded'?results.flatMap(row=>row.expanded).filter(item=>item.expansion).length:0}};
   }
   const peopleCases=[
     ['原词','小秋',['林知秋']],
@@ -151,8 +162,10 @@ try {
     peopleExtra+=row.found.filter(name=>!row.expected.includes(name)).length;
     if(row.expected.length){peoplePositive++;if(row.expected.every(name=>found.has(name)))peopleComplete++;}
   }
+  const peopleMs=peopleResults.map(row=>row.ms);
   const people={hit:peopleHit,total:peopleTotal,returned:peopleReturned,extra:peopleExtra,
-    positive:peoplePositive,complete:peopleComplete};
+    positive:peoplePositive,complete:peopleComplete,toolCalls:peopleCases.length,modelCalls:0,
+    latency_ms:{total:Math.round(peopleMs.reduce((sum,value)=>sum+value,0)*10)/10,mean:Math.round(peopleMs.reduce((sum,value)=>sum+value,0)/peopleCases.length*100)/100}};
   const recallKeys = result => result.evidence.map(item => notes.get(item.source?.record_id)).filter(Boolean);
   const expectedRecall = ['run','tea'];
   const recallLane = terms => {
