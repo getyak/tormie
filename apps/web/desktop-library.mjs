@@ -67,6 +67,25 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   }).catch(()=>{});
   let pages;
   let disposed = false, active = false, stack = [], view, flight, pollTimer;
+  let remembered = null;
+  const viewCopy = value => {
+    if (!value) return null;
+    const copy = { ...value };
+    delete copy.data; delete copy.cached; delete copy.paged; delete copy.confirmKey;
+    return copy;
+  };
+  const rememberView = () => {
+    if (!active || !view) return;
+    const sub = pages?.snapshot?.();
+    remembered = { view: viewCopy(view), stack: stack.map(viewCopy), scroll: root.scrollTop, sub: sub ? { ...sub } : null };
+  };
+  const canRestore = state => {
+    const kind = state?.view?.kind;
+    if (kind === 'pages') return state.view.id === 'words' ? wordsAvailable() : spacesAvailable();
+    if (kind === 'memory') return memoryAvailable();
+    if (kind === 'collections') return customCollections();
+    return ['browse', 'entity', 'entry', 'record', 'change'].includes(kind) && collectionsAvailable();
+  };
   let busy = false, loading = false, loadError = '', retryPage = false, message = '', edit = null, mutation = null;
 
   function call(path, options) {
@@ -74,7 +93,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
     return request(path, { ...options, identity });
   }
 
-  function show(next, { remember = true } = {}) {
+  function show(next, { remember = true, initial } = {}) {
     if (remember && view) stack.push(view);
     flight?.abort();
     clearTimeout(pollTimer);
@@ -102,7 +121,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
       if(view.id==='words'){
         if(onWords){
           const id=view.returnID;
-          pages=mountWords({root,call,cache,current,wordPin,initialSort:view.sort,onOriginal,backLabel:id?t('library.backToSpace'):t('nav.library'),
+          pages=mountWords({root,call,cache,current,wordPin,initialSort:view.sort,initial,onOriginal,backLabel:id?t('library.backToSpace'):t('nav.library'),
             onBack:()=>show({kind:'pages',id},{remember:false})});
           return;
         }
@@ -113,17 +132,17 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
           ${sections('pages')}<div class="pg-rows space-grid">${wordCover(wordPin?.pinned)}</div></div>`;
         return;
       }
-      pages=mountPages({root,call,cache,current,wordPin,onWords,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
+      pages=mountPages({root,call,cache,current,wordPin,onWords,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,initial,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
       return;
     }
     root.setAttribute('aria-label',t('nav.library'));
     onSpace(false);
     if(view.kind==='memory'){
-      pages=mountPersonalMemory({root,call,current,onOriginal,identity,sections:sections('memory')});
+      pages=mountPersonalMemory({root,call,current,onOriginal,identity,sections:sections('memory'),initial});
       return;
     }
     if(view.kind==='collections'){
-      pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),
+      pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),initial,
         onLegacy:item=>item?.legacy_id?show({kind:'entity',id:item.legacy_id,entity:{id:item.legacy_id,name:item.title,type:item.category}}):
           show({kind:'browse',type:'',query:''},{remember:false})});
       return;
@@ -137,10 +156,19 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   }
 
   function open({ record, changeID, showPages, pageID, newSpace } = {}) {
+    const wasActive = active;
+    const explicit = !!(record || changeID || showPages || pageID || newSpace);
     close();
     active = true;
     view = null;
     stack = [];
+    if (!wasActive && !explicit && remembered && canRestore(remembered)) {
+      const restore = remembered; remembered = null;
+      stack = (restore.stack || []).map(viewCopy);
+      show(restore.view, { remember: false, initial: { ...(restore.sub || {}), scroll: restore.scroll } });
+      return;
+    }
+    remembered = null;
     if(spacesAvailable() && (showPages||(!record&&!changeID))){
       show({kind:'pages',id:pageID,newSpace},{remember:false});
     } else if (record && sourceIsExact({ record_id: record.id, version: record.version })) {
@@ -154,6 +182,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   }
 
   function close() {
+    rememberView();
     pages?.dispose(); pages=undefined;
     active = false;
     flight?.abort();
@@ -644,7 +673,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
     if (!available) tabs?.remove();
     search.closest('.library-content')?.classList.toggle('library-collections', available);
   }
-  const relabel=()=>{if(!current()||!active||!view)return;if(view.kind==='pages'||view.kind==='collections'||view.kind==='memory'){if(pages?.canLeave?.()===false)return;show(view,{remember:false});}else render();};
+  const relabel=()=>{if(!current()||!active||!view)return;if(view.kind==='pages'||view.kind==='collections'||view.kind==='memory'){if(pages?.canLeave?.()===false)return;const sub=pages?.snapshot?.();show(view,{remember:false,initial:{...(sub||{}),scroll:root.scrollTop}});}else render();};
   window.addEventListener('tormie-interface-change',relabel,{signal:events.signal});
   return { open, close, refresh, syncSections, syncWordPin, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
 }

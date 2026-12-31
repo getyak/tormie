@@ -561,3 +561,97 @@ test('Chinese Memory learning names AI when provider is none', async t => {
   assert.deepEqual(catalog['contact.savedPeople'].slice(1), ['在人物中保存', '在人物中儲存', '人物に保存']);
 });
 
+test('Library returns to the selected section, filters and scroll after switching views', async t => {
+  const categories = [
+    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'observation', label: 'Observation', type: 'text' }, { key: 'event', label: 'Together', type: 'text' }] },
+    { id: 'film', name: 'Films', layout: 'gallery', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }, { key: 'impression', label: 'Impression', type: 'text' }, { key: 'stars', label: 'Your rating (1–5)', type: 'number' }, { key: 'artwork', label: 'Cover illustration', type: 'text' }] },
+    { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }, { key: 'impression', label: 'Impression', type: 'text' }] }
+  ];
+  const films = Array.from({ length: 24 }, (_, index) => ({
+    id: randomUUID(), category: 'film', title: 'Synthetic Film ' + String(index + 1).padStart(2, '0'),
+    occurred_at: '2026-10-01T12:00:00Z', fields: { status: 'Watching', impression: 'Synthetic impression', stars: '4', artwork: '' },
+    film: { status: 'Watching', stars: 4 }, summary: 'Synthetic impression', count: 1, template: ''
+  }));
+  const memoryItems = Array.from({ length: 24 }, (_, index) => ({
+    id: randomUUID(), revision: 1, section: 'ongoing', basis: 'owner',
+    value: 'Synthetic memory match ' + (index + 1), scope: 'Synthetic scope ' + (index + 1), updated: '2026-10-30T12:00:00Z'
+  }));
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: memoryItems, conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/collections/browse', route => route.fulfill({ json: { items: [], total: 0, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } }));
+    await context.route('**/api/v1/library/collections/films', route => route.fulfill({ json: { items: films, next_offset: null, categories, film_counts: { all: 24, 'Want to watch': 2, Watching: 24, Watched: 2 } } }));
+    await context.route('**/api/v1/library/collections/schema', route => route.fulfill({ json: { ...categories[1], organize: true, instructions: '' } }));
+    await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
+  }, { capabilities: { library_pages: true, library_collections: true, personal_context_v1: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  const root = page.locator('.desktop-library');
+  const sections = page.locator('.desktop-library .library-sections button');
+  const collectionsTab = sections.filter({ hasText: 'Collections' });
+  await collectionsTab.click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+  await page.locator('.desktop-library .cl-tabs button').filter({ hasText: /Films/ }).click();
+  await page.locator('.desktop-library .film-bar').waitFor();
+  await page.locator('.desktop-library .film-bar button[data-status="Watching"]').click();
+  await page.locator('.desktop-library .film-bar select[name="film-sort"]').selectOption('title');
+  await page.waitForFunction(() => {
+    const library = document.querySelector('.desktop-library');
+    const items = document.querySelector('.desktop-library .cl-items');
+    return items && items.children.length > 0 && library && library.scrollHeight > library.clientHeight + 60;
+  });
+  await page.waitForTimeout(400);
+  await root.evaluate(node => { node.scrollTop = 220; });
+  const collectionScroll = await root.evaluate(node => node.scrollTop);
+  assert.ok(collectionScroll > 100, 'Collections view should scroll before leaving: ' + collectionScroll);
+  await page.locator('#sidebar-nav-records').click();
+  await openLibrary(page);
+  await page.locator('.desktop-library .film-bar').waitFor();
+  assert.equal(await collectionsTab.getAttribute('aria-current'), 'page', 'Collections section is restored');
+  assert.match(await page.locator('.desktop-library .cl-tabs button[aria-pressed="true"]').innerText(), /Films/);
+  assert.equal(await page.locator('.desktop-library .film-bar button[aria-pressed="true"]').getAttribute('data-status'), 'Watching');
+  assert.equal(await page.locator('.desktop-library .film-bar select[name="film-sort"]').inputValue(), 'title');
+  await page.waitForFunction(expected => Math.abs(document.querySelector('.desktop-library').scrollTop - expected) <= 2, collectionScroll);
+
+  await sections.filter({ hasText: 'Memory' }).click();
+  const memorySearch = page.locator('.desktop-library input[data-mem-query]');
+  await memorySearch.waitFor();
+  await memorySearch.fill('Synthetic memory match');
+  await page.waitForFunction(() => {
+    const library = document.querySelector('.desktop-library');
+    return library && library.innerText.includes('Synthetic memory match 24') && library.scrollHeight > library.clientHeight + 60;
+  });
+  await root.evaluate(node => { node.scrollTop = 180; });
+  const memoryScroll = await root.evaluate(node => node.scrollTop);
+  assert.ok(memoryScroll > 100, 'Memory view should scroll before leaving: ' + memoryScroll);
+  await page.locator('#sidebar-nav-records').click();
+  await openLibrary(page);
+  await page.locator('.desktop-library input[data-mem-query]').waitFor();
+  assert.equal(await memorySearch.inputValue(), 'Synthetic memory match', 'Memory search query is restored');
+  await page.waitForFunction(expected => Math.abs(document.querySelector('.desktop-library').scrollTop - expected) <= 2, memoryScroll);
+  assert.equal(await sections.filter({ hasText: 'Memory' }).getAttribute('aria-current'), 'page');
+
+  await page.locator('.desktop-library [data-mem="clear-query"]').click();
+  assert.equal(await memorySearch.inputValue(), '', 'Clearing the restored search still works');
+});
+
+test('Library restores the Words view and its selected sort after switching views', async t => {
+  const words = { as_of: '2026-10-30T12:00:00Z', timezone: 'UTC', coverage: { visible: 1, analyzed: 1, transcripts: 0, recent: 1, prior: 0 }, discovery_day: '2026-10-30', items: [], total: 0, next_offset: null, revision: 'synthetic', scope: 'library', filtered: false, change_token: 'synthetic', stats: { hits: 0, notes: 0, days: 0, active_months: 0, months: {} } };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/words*', route => route.fulfill({ json: words }));
+  }, { capabilities: { library_pages: true, library_collections: true, note_words: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .space-open').first().click();
+  await page.locator('.desktop-library .word-space .word-controls').waitFor();
+  await page.locator('.desktop-library .word-space [data-sort="frequent"]').click();
+  await page.waitForFunction(() => document.querySelector('.desktop-library .word-space [data-sort="frequent"]')?.getAttribute('aria-pressed') === 'true');
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('.desktop-library .word-space').waitFor();
+  assert.equal(await page.locator('.desktop-library .word-space [data-sort="frequent"]').getAttribute('aria-pressed'), 'true', 'Words sort is restored');
+});
+

@@ -49,7 +49,7 @@ export function renderEntryTemplate(code,entry){
   return box.innerHTML;
 }
 
-export function mountCollections({root,call,current,cache,sections,onOriginal,onLegacy,onSettings,assetURL}){
+export function mountCollections({root,call,current,cache,sections,onOriginal,onLegacy,onSettings,assetURL,initial}){
   const ctrl=new AbortController(),{signal}=ctrl;
   const valid=()=>!signal.aborted&&current();
   const container=document.createElement('div');
@@ -59,6 +59,15 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   let category='',title='',query='',offset=0,types=[],items=[],settings={},mentions=null,profileHistory=[],seq=0,editing=false,saving=false;
   let formType,entry,draftKey,dirty=false,previousOffset=0,previousScroll=0;
   let filmStatus='',filmSort='recent',filmView='',lastShelf;
+  if(initial){
+    if(typeof initial.category==='string')category=initial.category;
+    if(typeof initial.title==='string')title=initial.title;
+    if(typeof initial.query==='string')query=initial.query;
+    if(typeof initial.filmStatus==='string')filmStatus=initial.filmStatus;
+    if(typeof initial.filmSort==='string')filmSort=initial.filmSort;
+    if(typeof initial.filmView==='string')filmView=initial.filmView;
+    if(Number.isSafeInteger(initial.offset)&&initial.offset>0)offset=initial.offset;
+  }
   const selected=()=>types.find(t=>t.id===category);
   const status=message=>{if(valid()&&get('[role=status]'))get('[role=status]').textContent=message;};
   const draw=(html,heading='')=>{
@@ -561,7 +570,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       case 'prev':offset=Math.max(0,offset-20);return load();
     }
   });
-  void load();
-  return {canLeave:mayLeave,dispose(){seq++;ctrl.abort();container.remove();},
+  void load({restore:Number.isSafeInteger(initial?.scroll)&&initial.scroll>0?initial.scroll:0});
+  return {canLeave:mayLeave,snapshot(){return {category,title,query,offset,filmStatus,filmSort,filmView};},dispose(){seq++;ctrl.abort();container.remove();},
     refresh(){if(!editing&&!saving&&!document.hidden&&!get('[data-search] input:focus'))void load({quiet:true});}};
 }
