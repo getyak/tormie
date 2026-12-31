@@ -138,17 +138,36 @@ export async function localTransfer(account,input,epoch){
       }]};
       const submit=async()=> (await account.signedInRequest('records/bundle-import',{method:'POST',body},epoch)).results[0];
       let result=await submit();
+      const uploadedAssets=new Map();
       if(result.status==='originals_required'){
         for(const asset of assets.filter(item=>result.original_ids.includes(item.id))){
           const upload=await account.signedInRequest('assets',{method:'POST',body:original(data,asset),
             receipt:'mac-local-'+asset.id,filename:encodeURIComponent(asset.filename),sha256:asset.sha256,contentType:asset.mime_type},epoch);
           if(upload.asset?.sha256!==asset.sha256||(upload.asset.user_id&&upload.asset.user_id!==destination.data.owner.id))fail('Original upload could not be verified.',409);
-          const derivedText=typeof asset.derived_text==='string'?asset.derived_text.trim().slice(0,120000):'';
-          if(upload.asset?.id&&derivedText)await account.signedInRequest('assets/'+upload.asset.id+'/derived-text',{method:'PUT',body:{provider:typeof asset.derived_provider==='string'&&/^[a-z0-9-]{1,40}$/u.test(asset.derived_provider)?asset.derived_provider:'macos-vision',text:derivedText}},epoch);
+          if(upload.asset?.id)uploadedAssets.set(asset.id,upload.asset.id);
         }
         result=await submit();
       }
-      if(['imported','updated','originals_restored','already_present'].includes(result.status))copied++;
+      if(['imported','updated','originals_restored','already_present'].includes(result.status)){
+        copied++;
+        const derivedAssets=assets.filter(asset=>typeof asset.derived_text==='string'&&asset.derived_text.trim());
+        if(derivedAssets.length&&result.record_id){
+          let serverAssets=null;
+          for(const asset of derivedAssets){
+            let serverAssetId=uploadedAssets.get(asset.id);
+            if(!serverAssetId){
+              if(serverAssets===null)serverAssets=(await account.signedInRequest('records/'+result.record_id,{},epoch))?.record?.assets||[];
+              const match=serverAssets.find(item=>item.sha256===asset.sha256&&item.filename===asset.filename)||serverAssets.find(item=>item.sha256===asset.sha256);
+              serverAssetId=match?.id;
+            }
+            if(!serverAssetId)continue;
+            const derivedText=asset.derived_text.trim().slice(0,120000);
+            await account.signedInRequest('assets/'+serverAssetId+'/derived-text',{method:'PUT',body:{
+              provider:typeof asset.derived_provider==='string'&&/^[a-z0-9-]{1,40}$/u.test(asset.derived_provider)?asset.derived_provider:'macos-vision',text:derivedText,
+            }},epoch);
+          }
+        }
+      }
       else conflicts++;
     }
     if(copied&&account.current(epoch,destination))void account.synchronize();
