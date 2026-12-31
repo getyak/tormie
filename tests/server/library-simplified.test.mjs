@@ -75,3 +75,36 @@ test('Library search and recall fold traditional and simplified Chinese without 
   assert.equal(byTitle.length, 1);
   assert.equal(byTitle[0].title, '年度預算表');
 });
+
+test('Library search resolves relative time clues in the supplied timezone', async t => {
+  const organize = async ({ text }) => {
+    const name = text.slice(0, 4);
+    return {
+      entries: [{
+        type: 'book.reading', primary: { type: 'book', name },
+        evidence_kind: 'direct_experience', summary: text, quote: text, fields: { title: name },
+      }],
+      collections: [],
+    };
+  };
+  const { library, user } = fixture(t, organize);
+  const now = Date.now();
+  library.capture(user, { text: '近期規劃項目。', captured_at: new Date(now - 3600_000).toISOString() }, 'recent');
+  assert.equal(await library.processNext(), true);
+  library.capture(user, { text: '早期規劃項目。', captured_at: new Date(now - 15 * 86400000).toISOString() }, 'old');
+  assert.equal(await library.processNext(), true);
+
+  const recent = library.search(user, { query: '最近7天 规划', timezone: 'UTC' });
+  assert.equal(recent.entries.length, 1);
+  assert.match(recent.entries[0].summary, /近期/);
+  const traditional = library.search(user, { query: '最近7天 規劃', timezone: 'UTC' });
+  assert.equal(traditional.entries.length, 1);
+  assert.match(traditional.entries[0].summary, /近期/);
+  const pure = library.search(user, { query: '最近7天', timezone: 'UTC' });
+  assert.equal(pure.entries.length, 1);
+  const explicit = library.search(user, {
+    query: '最近7天 规划', occurred_from: new Date(now - 30 * 86400000).toISOString(), occurred_until: new Date(now).toISOString(),
+  });
+  assert.deepEqual(explicit.entries, []);
+  assert.throws(() => library.search(user, { query: '最近7天', timezone: 'Mars/Olympus' }), { status: 400, code: 'invalid_library_time' });
+});

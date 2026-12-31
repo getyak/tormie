@@ -10,6 +10,7 @@ import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandid
 import { aliasQueryPlan } from './card-search.mjs';
 import { aliasPattern, conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
 import { foldCardText } from '../apps/web/note-filter-terms.mjs';
+import { parseRelativeTimeQuery, validTimeZone, localTimeZone } from '../apps/web/retrieval-time.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -576,6 +577,16 @@ export class Library {
 
   search(user, { cursor, limit = 20, ...input } = {}) {
     limit = Math.min(20,Math.max(1,limit));
+    if (input.timezone !== undefined && !validTimeZone(input.timezone)) fail(400, 'invalid_library_time', 'Use an IANA timezone.');
+    if (input.query && !input.occurred_from && !input.occurred_until) {
+      const timeClue = parseRelativeTimeQuery(input.query, { timeZone: input.timezone ?? localTimeZone() });
+      if (timeClue) {
+        input.query = timeClue.query;
+        input.occurred_from = timeClue.gte;
+        input.occurred_until = timeClue.lt;
+        input.timezone = timeClue.timeZone;
+      }
+    }
     const alias = input.query ? this.queryAlias(user,input.query) : { plan:null };
     const concept = input.query ? conceptQuery(input.query) : null;
     const page = this.pagination(user,cursor,{ ...input, ...(alias.plan ? { aliasQuery: alias.plan.alternate } : {}) });
