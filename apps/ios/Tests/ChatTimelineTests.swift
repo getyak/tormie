@@ -78,6 +78,12 @@ import Foundation
       check(cards.count == 1 && reminder.state == "proposed" && reminder.source.recordId == "12121212-1111-4111-8111-111111111111" && reminder.source.version == 1, "Reminder card keeps its exact source version")
       check(reminder.preview == "Book the Kyoto tea house before the trip." && reminder.at == "2027-01-01T09:00:00.000Z", "Reminder card keeps its preview and suggested time")
     } else { check(false, "The Reminder card fixture must decode") }
+    let contactFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-contact-cards.json")
+    let contactMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: contactFixture))
+    if let cards = contactMessage.contactCards, let saved = cards.first {
+      check(saved.state == "saved" && saved.target?.revision == 5, "Saved contact card keeps its target revision")
+      check(saved.previous?.notes.contains("Fridays") == true && saved.profile?.notes == "We run together on Fridays.", "Saved contact card keeps previous wording for Undo")
+    } else { check(false, "The contact card fixture must decode") }
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")

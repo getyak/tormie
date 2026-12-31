@@ -297,3 +297,10 @@ Checks run for this pass:
 - The live Places-card browser E2E creates two Kyoto notes; after expanding the card it asserts two `.place-note` buttons with the expected version attribute, and the existing unlocated-note hiding and reload assertions still pass.
 - A new browser test in `tests/web/account-conversation.test.cjs` renders a synthetic place card, expands it, clicks the first note and verifies the source opener received the exact `record_id`, `version` and `quote`. It passes (1.4 s).
 - `tests/fixtures/chat-place-cards.json` now carries note versions and excerpts; the compiled iOS decoder test prints **38 chat timeline checks, 0 failures**, and `swiftc -parse` passes on the changed Swift files.
+
+
+## Twenty-second pass — iPhone saved contact edit and undo
+
+Saved contact cards on iPhone previously ended at the saved profile, and the editor exposed a Dismiss action that the server rejects for saved cards. A saved card now shows **Edit details**, opening the existing `PersonEditor` against the saved profile; saving uses the existing card save route and replaces the receipt. When a save replaces an earlier profile, **Undo** appears and calls `/library/contacts/undo`, checks the owner epoch, updates the profile and Memory, and reports version conflicts with the existing localized message. `PersonEditor` hides Dismiss unless the card is pending. No server change was needed on this branch; Web/Mac behavior is unchanged.
+
+Checks: `tests/fixtures/chat-contact-cards.json` decodes through `ServiceMessage`; the compiled decoder test prints **40 chat timeline checks, 0 failures**, including the saved target revision and previous wording retained for Undo. Web contact E2E and server contact tests passed earlier. Simulator UI verification and a completed full app typecheck remain open.
