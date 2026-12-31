@@ -1,6 +1,6 @@
 # Interactive answer quality pass — 31 December 2026
 
-Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. After the 1 January reading fixes, a second two-reviewer blind internal comparison rated the composed view 84 vs prose 73 and both reviewers preferred the composed view; real end-user ratings, real-model repair behaviour and a simulator run remain open.
+Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. After the 1 January reading polish, two fresh blind reviewers rated the composed view 89 and 87 vs prose 62 and 83, and both preferred the composed view; real end-user ratings, real-model repair behaviour and a simulator run remain open.
 
 ## Why this pass exists
 
@@ -414,3 +414,25 @@ Checks run for this pass:
 - `bash apps/ios/check-system-types.sh` — completed in 4m33.310s, `System app layer, widgets/Live Activity and Share extension types passed.`
 - `bash apps/ios/build.sh` — completed in 2m29.343s and rebuilt `apps/ios/build/Tormie.app`.
 - `npm run check` — passed.
+
+
+## Thirty-first pass — Label contrast, inline caveat and final blind review
+
+Small polish after the thirtieth pass, driven by the remaining reviewer friction:
+
+- Passage and group labels use 13px green text instead of 12px muted/uppercase, and date/caption text uses weight 500 for stronger legibility.
+- The reading fixture now renders the three themes as one labelled Text line (the three-column stacking rule remains covered by `tests/fixtures/answer-view.json` and the json-render browser test). The open estimate basis states "Only notes with a saved capture date count" inline, and the closed disclosure is renamed **Estimate assumptions** with the extra explanation moved inside.
+- No production Swift source changed in this pass; the shared fixtures still decode in `ChatTimelineTests` (44 checks, 0 failures).
+
+Fair blind re-review: a first rendering accidentally repeated the card's "Adjust the slider" sentence in the prose comparator; it was corrected, and two fresh reviewer agents who saw only the final four images rated the pair under swapped A/B labels:
+
+| Reply | Reviewer 7 overall | Reviewer 8 overall | Mean |
+| --- | --- | --- | --- |
+| Composed answer view | 89 | 87 | 88 |
+| Prose-only reply | 62 | 83 | 72.5 |
+
+Both reviewers preferred the composed view and both composed scores reached the 80+ target. Remaining friction: "Estimate assumptions" is still collapsed by default, the small Reset/source footer text is low contrast, and the phone view remains longer than prose. This is a two-reviewer internal comparison of a synthetic fixture, not end-user research.
+
+Evidence: [card desktop](../design/2027-01-01-reading-v3/card-desktop.png), [card phone](../design/2027-01-01-reading-v3/card-phone.png), [prose desktop](../design/2027-01-01-reading-v3/prose-desktop.png), [prose phone](../design/2027-01-01-reading-v3/prose-phone.png).
+
+Checks run for this pass: `tests/server/answer-view.test.mjs` 13 passed; answer-view browser tests 4 passed; `ChatTimelineTests` 44 checks, 0 failures; `npm run check` passed.

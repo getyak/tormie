@@ -32,11 +32,11 @@
 .answer-view .av-disclosure>*+*{margin-top:12px}
 .answer-view .av-heading{font-family:var(--tormie-font-display,ui-serif,"New York",Georgia,serif);font-weight:560;font-size:1.32em;line-height:1.28;letter-spacing:-.02em}
 .answer-view .av-text,.answer-view .av-quote{white-space:pre-wrap}
-.answer-view .av-caption,.answer-view .av-hint,.answer-view .av-date{font-size:13px;font-weight:430;line-height:1.45;color:var(--av-muted)}
+.answer-view .av-caption,.answer-view .av-hint,.answer-view .av-date{font-size:13px;font-weight:500;line-height:1.45;color:var(--av-muted)}
 .answer-view .av-passagelist{gap:12px}
-.answer-view .av-passage-label{font-size:12px;font-weight:620;letter-spacing:.02em;color:var(--av-green)}
+.answer-view .av-passage-label{font-size:13px;font-weight:620;letter-spacing:.02em;color:var(--av-green)}
 .answer-view .av-group{display:grid;gap:6px}
-.answer-view .av-group-label{font-size:12px;font-weight:620;letter-spacing:.03em;color:var(--av-muted);text-transform:uppercase}
+.answer-view .av-group-label{font-size:13px;font-weight:600;letter-spacing:.01em;color:var(--av-green)}
 .answer-view .av-group-notes{display:grid;gap:9px}
 .answer-view .av-timeline .av-group-notes{gap:0}
 .answer-view button.av-note {
