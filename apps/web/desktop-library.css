@@ -734,5 +734,6 @@
   .library-links button:hover { box-shadow: inset 0 0 0 1px #557060; }
   .library-actions button.library-primary { color: #10241a; }
   .library-source blockquote { border-inline-start-color: #4e6959; }
+  .desktop-library .space-card .space-cover { filter: brightness(.9) saturate(.94); }
 }
 
