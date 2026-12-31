@@ -858,6 +858,29 @@ test('retired memories stay visible, can be restored, and can be forgotten indiv
   assert.ok(!memory.rows(user).some(item=>item.value==='Travel stories start with the route.'));
 });
 
+test('confirming a preserved wording promotes it without duplicating history',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  choose(()=>[{...claim(),basis:'tentative'}]);
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [pending]=memory.rows(user);
+  assert.equal(pending.basis,'tentative');
+  const confirmed=await change({action:'save',id:pending.id,revision:pending.revision,
+    section:pending.section,value:pending.value,scope:pending.scope||''});
+  assert.equal(confirmed.status,200,JSON.stringify(confirmed));
+  const [item]=confirmed.items;
+  assert.equal(item.basis,'owner');
+  assert.equal(item.revision,pending.revision+1);
+  assert.equal(memory.detail(user,pending.id).history.length,1);
+  assert.equal(memory.detail(user,pending.id).history[0].source.quote,note.text);
+  assert.ok(memory.chat(user).some(row=>row.value===pending.value));
+  const again=await change({action:'save',id:item.id,revision:item.revision,
+    section:item.section,value:item.value,scope:item.scope||''});
+  assert.equal(again.status,200,JSON.stringify(again));
+  assert.equal(again.items[0].revision,item.revision);
+});
+
 test('duplicate suggestions and merges stay within the same review state',async t=>{
   const {setup,change,memory,user}=await fixture(t);
   await setup();

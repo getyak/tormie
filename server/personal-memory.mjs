@@ -370,11 +370,20 @@ export class PersonalMemory {
     if(scope&&(scope.length>80||privateMaterial(scope)||/[\r\n<>]/u.test(scope)))
       fail(400,'invalid_scope','Choose a short scope without private details or markup.');
     if(!previous)return this.add(user,{...input,scope,basis:'owner',topic:null});
+    const until=input.until?new Date(input.until).toISOString():null;
+    const unchanged=previous.value===input.value&&previous.section===input.section&&
+      (previous.scope||null)===scope&&(previous.until||null)===until;
+    if(unchanged){
+      if(previous.basis!=='owner')
+        this.db.prepare("UPDATE personal_items SET basis='owner',revision=revision+1,updated=? WHERE user_id=? AND id=?")
+          .run(new Date().toISOString(),user,previous.id);
+      return;
+    }
     // Keep a previous wording for the owner. Exact grants no longer match.
     const prior=this.add(user,previous,previous.job,previous.prior);
     this.db.prepare("UPDATE personal_items SET status='replaced',updated=? WHERE user_id=? AND id=?").run(previous.updated,user,prior);
     this.db.prepare(`UPDATE personal_items SET value=?,revision=revision+1,basis='owner',section=?,scope=?,until=?,updated=?,prior=? WHERE user_id=? AND id=?`)
-      .run(input.value,input.section,scope,input.until?new Date(input.until).toISOString():null,new Date().toISOString(),prior,user,previous.id);
+      .run(input.value,input.section,scope,until,new Date().toISOString(),prior,user,previous.id);
   }
 
   reopen(user,input){
