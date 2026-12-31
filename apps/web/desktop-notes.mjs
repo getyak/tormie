@@ -1333,25 +1333,32 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const generation=feed.scopeGeneration;
   await feed.next();
   if(!current()||generation!==feed.scopeGeneration||target!==document.activeElement||
-     !searchQuery||feed.summary().query!==searchQuery||list.inert)return;
+     searchQuery&&feed.summary().query!==searchQuery||list.inert)return;
   const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
   if(index>=0)focusResult(index+1);
  }
  feedRegion.addEventListener('keydown',event=>{
   if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
-   if((event.key==='ArrowDown'||event.key==='ArrowUp')&&target.matches('[data-record]:not(.is-editing)')&&
-      searchQuery&&!list.inert&&feed.summary().query===searchQuery){
+   const arrows=event.key==='ArrowDown'||event.key==='ArrowUp';
+   const scopeReady=!searchQuery||feed.summary().query===searchQuery;
+   if(arrows&&target.matches('[data-record]:not(.is-editing)')&&!list.inert&&scopeReady){
     const index=windowRecords.findIndex(note=>note.id===target.dataset.record);
     if(index<0)return;
     const next=index+(event.key==='ArrowDown'?1:-1);
-    event.preventDefault();
     if(next<0){
+     event.preventDefault();
+     if(!searchQuery)return;
      const opener=searchOpener;
      search.focus({preventScroll:true});
      searchOpener=opener;
-    }else if(next<windowRecords.length)focusResult(next);
-    else void focusAfterPage(target);
+    }else if(next<windowRecords.length){
+     event.preventDefault();
+     focusResult(next);
+    }else{
+     event.preventDefault();
+     void focusAfterPage(target);
+    }
     return;
    }
    if(event.key==='Escape'&&(search.value||searchOpener)&&!target.closest('input,textarea,select,[contenteditable]')){
@@ -1362,7 +1369,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     if(note?.version>0&&!note.pendingSync){event.preventDefault();event.stopPropagation();onOriginal(source(note),target);return;}
    }
   }
-  if(event.target!==feedRegion||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current())return;
+  if(event.target!==feedRegion||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current()||list.inert)return;
+  if(event.key==='ArrowDown'&&(!searchQuery||feed.summary().query===searchQuery)){
+   event.preventDefault();
+   if(windowRecords.length)focusResult(0);
+   return;
+  }
   if(event.key!=='PageDown'&&event.key!=='PageUp')return;
   event.preventDefault();
   const page=Math.max(1,scroller.clientHeight-32);

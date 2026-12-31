@@ -523,6 +523,28 @@ test('Notes keyboard results reveal a deep match and return through the query to
  assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
 });
 
+test('arrow keys move through Notes and enter the next loaded page',async t=>{
+ const {page,records}=await current(t,{count:15});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-record]').first().waitFor();
+ const focused=()=>page.evaluate(()=>document.activeElement?.dataset?.record);
+ await feed.focus();
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[0].id);
+ await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[1].id);
+ await page.keyboard.press('ArrowUp');
+ assert.equal(await focused(),records[0].id);
+ await page.keyboard.press('ArrowUp');
+ assert.equal(await focused(),records[0].id);
+ for(let i=1;i<12;i++)await page.keyboard.press('ArrowDown');
+ assert.equal(await focused(),records[11].id);
+ await page.keyboard.press('ArrowDown');
+ await page.waitForFunction(id=>document.activeElement?.dataset?.record===id,records[12].id);
+ assert.equal(await focused(),records[12].id);
+ assert.ok(await feed.locator('[data-record]').count()>=13);
+});
+
 test('leaving a Notes result restores the exact draft insertion point and selection',async t=>{
  const {page,calls}=await current(t,{count:3});
  await page.locator('[data-capture-rest]').click();
