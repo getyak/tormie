@@ -781,3 +781,22 @@ test('phone customize sidebar menu keeps 44px touch targets', async t => {
     assert.equal(await menu.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'customize sidebar menu has no horizontal overflow at ' + width);
   }
 });
+
+test('active Notes filter chip keeps a 44px touch target on phones', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 3, viewport: { width, height: 844 }, hasTouch: true });
+    await page.locator('[data-note-filter-toggle]').click();
+    const filters = page.locator('.desktop-note-filters');
+    await filters.locator('input[type=date]').first().fill('2026-10-30');
+    await filters.locator('input[type=date]').nth(1).fill('2026-10-30');
+    await filters.locator('button[type=submit]').click();
+    const chip = page.locator('.desktop-filter-chip:not([hidden])').first();
+    await chip.waitFor();
+    const box = await chip.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44, 'filter chip is 44px at ' + width + ': ' + JSON.stringify(box));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'filtered Notes has no horizontal overflow at ' + width);
+    await chip.click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.desktop-filter-chip:not([hidden])').count(), 0, 'tapping the chip clears the date filter at ' + width);
+  }
+});
