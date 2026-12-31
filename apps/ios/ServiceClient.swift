@@ -2004,7 +2004,7 @@ struct ServiceClient: Sendable {
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil, contextRevision: Int? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil, contextRevision: Int? = nil, reminderCardStates: [[String: Any]] = []) throws -> Data {
     guard sources.allSatisfy({ $0.version > 0 && $0.localOperation == nil }) else {
       throw WorkspaceError.invalidResponse
     }
@@ -2029,6 +2029,7 @@ struct ServiceClient: Sendable {
     }
     if noteResearch || noteEditTarget != nil { value["note_research"] = true }
     if requestAI && acceptWhileReplying { value["accept_while_replying"] = true }
+    if requestAI && !reminderCardStates.isEmpty { value["reminder_card_states"] = reminderCardStates }
     if requestAI && (agentID == nil || agentID == "tormie") {
       value["context_timezone"] = TimeZone.current.identifier
     }

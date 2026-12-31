@@ -3812,6 +3812,32 @@ private struct SavedVoiceTextKey: Hashable {
     Task { await flush() }
     _ = await onboarding.finish(skipped: false)
   }
+  private func localReminderCardStates() -> [[String: Any]] {
+    guard let identity, let account = try? SystemCaptureAccount(origin: identity.origin, userID: identity.userID) else { return [] }
+    var cards: [ReminderCard] = []
+    for message in messages.reversed() {
+      guard let list = message.reminderCards else { continue }
+      for card in list {
+        cards.append(card)
+        if cards.count >= 8 { break }
+      }
+      if cards.count >= 8 { break }
+    }
+    guard !cards.isEmpty else { return [] }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var states: [[String: Any]] = []
+    for card in cards {
+      guard let id = UUID(uuidString: card.id) else { continue }
+      if let item = RecordReminders.shared.reminders.first(where: { $0.id == id && $0.account == account && $0.phase != .completed }) {
+        states.append(["card_id": card.id, "state": "saved", "at": formatter.string(from: item.fireAt)])
+      } else {
+        let dismissed = UserDefaults.standard.bool(forKey: "tormie.reminder-card.dismissed." + account.key + "." + card.id)
+        states.append(["card_id": card.id, "state": dismissed ? "dismissed" : "pending"])
+      }
+    }
+    return states
+  }
   func sendMessage(undoWindow: TimeInterval? = nil, deliveryInBackground: Bool = false, messageOnly: Bool = false) async {
     updateConversationPresence()
     guard !savingMessage, !preparingChatMedia, canSendChat else { return }
@@ -5175,7 +5201,8 @@ private struct SavedVoiceTextKey: Hashable {
         analyzeImages: item.analyzeImages == true, allowReaction: config?.capabilities.messageReactions == true,
         agentID: item.agentID, conversationID: item.conversationID, replyTo: replyID, noteResearch: item.noteResearch == true,
         acceptWhileReplying: continuousChatAvailable, referenceDay: item.referenceDay,
-        noteCreateReview: config?.capabilities.noteCreateReview == true, noteEditTarget: item.noteEditTarget)
+        noteCreateReview: config?.capabilities.noteCreateReview == true, noteEditTarget: item.noteEditTarget,
+        reminderCardStates: localReminderCardStates())
       try await checkpointChatMessage(item)
     }
     let firstMessageOnlyAttempt = item.messageOnlyText != nil && item.messageOnlyDeliveryAttempted != true

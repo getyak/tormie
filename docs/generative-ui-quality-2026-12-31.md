@@ -311,3 +311,10 @@ Checks: `tests/fixtures/chat-contact-cards.json` decodes through `ServiceMessage
 Reminder cards stay device-local, so the model previously could not tell whether the owner had saved, ignored or left a reminder pending. On Web/Mac the send path now collects up to eight recent reminder cards from loaded messages and includes bounded `reminder_card_states` (`card_id`, `pending|saved|dismissed`, optional ISO `at`) in the message body. The outbox whitelist and server validate the shape; the server keeps only entries whose card belongs to the same owner and conversation, and records them as `kind:'reminder'` with the exact source pointer and time in the next-turn owner-data card envelope (at most three under the existing budget). Invalid, foreign or duplicate card IDs are dropped; no server reminder is created.
 
 Checks: the reminder browser E2E now sends a follow-up after saving a reminder and asserts that the synthetic provider request's card envelope contains `kind:'reminder'`, `state:'saved'`, source version and the exact saved time, then continues through cancel and dismiss assertions. It passes (12.3 s). `node --check` passes on the changed server and Web modules.
+
+
+## Twenty-fourth pass — iPhone sends local reminder states too
+
+The native iPhone client now builds the same bounded `reminder_card_states` field when creating a chat message: it scans up to eight recent assistant reminder cards, checks the shared `RecordReminders` local store for an active scheduled reminder, falls back to the per-account UserDefaults dismissed flag, and otherwise reports `pending`. `ServiceClient.messageBody` includes the field only for AI-requesting messages, and `WorkspaceStore` passes it when freezing the queued message body so retries keep the snapshot. This lets iPhone users' local reminder decisions reach the next model turn on the same owner-data envelope as Web/Mac without creating any server reminder.
+
+Checks: `ServiceClient` compiles with `ChatTimelineTests` (**40 checks, 0 failures**) and `swiftc -parse` passes on `WorkspaceStore.swift` and `ServiceClient.swift`. Simulator delivery and a full app typecheck remain open.

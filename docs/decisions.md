@@ -2,7 +2,7 @@
 
 ## 2026-12-31 — Local reminder states join the next-turn context
 
-Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone does not send reminder card states yet. See the [quality record](generative-ui-quality-2026-12-31.md).
+Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone sends the same bounded states using its local reminder store and per-account dismissed flags. See the [quality record](generative-ui-quality-2026-12-31.md).
 
 ## 2026-12-31 — iPhone reminder cards use the device reminder scheduler
 
