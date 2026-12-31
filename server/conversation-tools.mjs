@@ -2,6 +2,7 @@ import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,history
 import {aliasQueryPlan,conceptQuery,matchConceptLayer} from './card-search.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
+import {validTimeZone} from '../apps/web/retrieval-time.mjs';
 
 export {conversationDefinitions};
 export const CONVERSATION_CONNECTION_ID='tormie_conversations';
@@ -90,6 +91,9 @@ export class ConversationTools {
  }
  execute(user,name,args={}, {scopes=historyScopes,fence,generation=0,context}={}){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');
+  if(typeof name==='string'&&name.endsWith('_search')&&args&&typeof args==='object'&&!Array.isArray(args)&&
+    args.timezone===undefined&&typeof context?.dsh_timezone==='string'&&validTimeZone(context.dsh_timezone))
+   args={...args,timezone:context.dsh_timezone};
   const searchScope=historySearchScope(args);
   let page;
   try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision,searchScope.query,searchScope.since??'',searchScope.until??'']));}

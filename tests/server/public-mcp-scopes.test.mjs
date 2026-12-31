@@ -12,9 +12,9 @@ const caps = {card_tools: true, shared_library: true, agent_space: true, externa
   library_pages: true, exact_record_versions: true, library_collections: true, agent_markdown_workspace: true};
 const grant = ['records:read', 'library:read', 'space:read', 'pages:read', 'records:write', 'library:write', 'pages:write', 'notes:propose'];
 
-async function connect(t, requested, scopes = grant) {
+async function connect(t, requested, scopes = grant, extraCaps = {}) {
   const calls = [];
-  const state = {user: {id}, token: {kind: 'api', scopes}, flags: {...caps}, result: {}};
+  const state = {user: {id}, token: {kind: 'api', scopes}, flags: {...caps, ...extraCaps}, result: {}};
   const server = await createPublicMcp({
     env: {...env, TORMIE_MCP_SCOPES: requested.join(',')},
     fetchImpl: async (url, request) => {
@@ -129,6 +129,22 @@ test('Memory search falls back to shared local concepts only when direct matchin
   assert.equal((await call('tormie_memory_search', {query: 'budgeting coffee'})).structuredContent.total, 0);
   const direct = (await call('tormie_memory_search', {query: '预算'})).structuredContent;
   assert.deepEqual(direct.items.map(item => item.id), ['budget']);
+});
+
+test('Memory search delegates People alias matching to a supporting service without exposing its directory', async t => {
+  const {state, call, calls} = await connect(t, ['space:read', 'records:read'], grant, {memory_search_aliases: true});
+  const base = {enabled: true, source_available: true};
+  state.result = target => target.pathname.endsWith('/space/memory/search')
+    ? {matched_ids: ['person']}
+    : {space: {version: 4, memory: [
+      {...base, id: 'person', title: '朋友', text: '林知秋喜欢桂花茶。'},
+      {...base, id: 'other', title: '猫咪', text: '预约宠物疫苗。'},
+    ]}};
+  const found = (await call('tormie_memory_search', {query: '小秋'})).structuredContent;
+  assert.deepEqual(found.items.map(item => item.id), ['person']);
+  const search = calls.find(item => item.path.endsWith('/agents/tormie/space/memory/search'));
+  assert.deepEqual(search.body, {query: '小秋'});
+  assert.equal(found.total, 1);
 });
 
 test('Memory uses CLI-compatible revisions and cursors, hides disabled or unavailable sources and preserves Unicode', async t => {

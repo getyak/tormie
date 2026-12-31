@@ -182,6 +182,9 @@
 @media (forced-colors: active) {
   .auth-screen .auth-card input { border-color: FieldText; }
 }
+@media (pointer: coarse) {
+  .auth-screen .auth-cancel, .app-loading .auth-cancel { min-height: 44px; }
+}
 @media (prefers-color-scheme: dark) {
   .auth-screen { color-scheme: dark; --auth-field-border: color-mix(in srgb, var(--tormie-muted) 54%, var(--tormie-line)); --auth-on-action: #10241a; }
   .auth-screen .auth-card .solid-button { box-shadow: none; }
@@ -201,7 +204,9 @@
   .auth-card .provider-button { box-shadow: none; }
   .auth-service-feedback { background: var(--tormie-surface); }
   .auth-recovery { color: var(--tormie-muted); }
+  .auth-feedback[data-kind="error"][data-visible="true"] > div { background: var(--tormie-error-surface); box-shadow: none; }
   .auth-feedback[data-kind="confirmation"] > div { background: var(--tormie-action-surface); box-shadow: none; }
+  .auth-card .quiet-button:hover:not(:disabled), .auth-card .quiet-button:active:not(:disabled) { background: var(--tormie-action-surface); }
   .auth-screen .web-support-corner {
     background: var(--tormie-surface-raised);
     border-color: var(--tormie-line);

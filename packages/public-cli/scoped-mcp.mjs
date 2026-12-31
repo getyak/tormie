@@ -11,7 +11,7 @@ const workspace = ['agent-workspace:read', 'agent-workspace:propose'];
 const supported = new Set([...workspace, 'records:read', 'records:write', 'notes:propose',
   'library:read', 'library:write', 'pages:read', 'pages:write', 'space:read', 'profile:read']);
 const serviceFlags = ['card_tools', 'exact_record_versions', 'agent_markdown_workspace', 'agent_space',
-  'external_note_actions', 'shared_library', 'library_pages', 'library_collections', 'personal_context_v1'];
+  'external_note_actions', 'shared_library', 'library_pages', 'library_collections', 'personal_context_v1', 'memory_search_aliases'];
 const cardReads = new Set(['tormie_notes_list', 'tormie_notes_search', 'tormie_notes_read', 'tormie_notes_on_date',
   'tormie_notes_terms', 'tormie_context_build', 'tormie_notes_related']);
 const approved = z.literal(true).describe('Set only after the user has explicitly approved this exact operation and input.');

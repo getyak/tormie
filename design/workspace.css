@@ -245,4 +245,5 @@ button.web-support-corner {
 
 @media (pointer: coarse) {
   #accountDialog #closeDialog { min-width: 44px; min-height: 44px; }
+  #accountDialog .web-support-links a { min-height: 44px; }
 }
