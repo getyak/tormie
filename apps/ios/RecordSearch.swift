@@ -120,9 +120,20 @@ struct RecordSearchHit: Identifiable, Sendable {
     })
   }
 
+  static func fold(_ value: String) -> String {
+    (value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value).lowercased()
+  }
+
   static func match(_ query: String, in text: String) -> Range<String.Index>? {
     guard !query.isEmpty else { return nil }
-    return text.range(of: query, options: .caseInsensitive)
+    if let direct = text.range(of: query, options: .caseInsensitive) { return direct }
+    let foldedQuery = fold(query), foldedText = fold(text)
+    guard !foldedQuery.isEmpty, foldedText.count == text.count else { return nil }
+    guard let range = foldedText.range(of: foldedQuery) else { return nil }
+    let start = foldedText.distance(from: foldedText.startIndex, to: range.lowerBound)
+    let length = foldedText.distance(from: range.lowerBound, to: range.upperBound)
+    let lower = text.index(text.startIndex, offsetBy: start)
+    return lower..<text.index(lower, offsetBy: length)
   }
 
   static func previewMatch(_ query: String, in text: String) -> Range<String.Index>? {
@@ -163,7 +174,7 @@ struct RecordSearchHit: Identifiable, Sendable {
   static let mediaFillers: [String] = ["我的", "所有", "全部", "一些", "这些", "那些", "一个", "一张", "一条", "一份", "带有", "包含", "含有", "附带", "拍摄", "录制", "带", "拍", "录", "附"]
 
   static func mediaClue(_ query: String) -> (kind: NoteMediaKind, terms: [String])? {
-    let tokens = query.lowercased().split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init).filter { !$0.isEmpty }
+    let tokens = fold(query).split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init).filter { !$0.isEmpty }
     var kinds = Set<NoteMediaKind>()
     var remaining: [String] = []
     for token in tokens {
@@ -201,11 +212,13 @@ struct RecordSearchHit: Identifiable, Sendable {
     let filenames = (record.assets ?? []).compactMap(\.filename).joined(separator: " ")
     let places = placeTexts(record).joined(separator: " ")
     let fields = [record.text, record.attachedTranscriptText ?? "", record.tags?.joined(separator: " ") ?? "", filenames, places]
-    if fields.contains(where: { $0.range(of: trimmed, options: .caseInsensitive) != nil }) { return true }
-    let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
-    if tokens.count > 1 && tokens.allSatisfy({ token in fields.contains { $0.range(of: token, options: .caseInsensitive) != nil } }) { return true }
+    let foldedFields = fields.map(fold)
+    let foldedQuery = fold(trimmed)
+    if foldedFields.contains(where: { $0.contains(foldedQuery) }) { return true }
+    let tokens = trimmed.split(whereSeparator: \.isWhitespace).map { fold(String($0)) }.filter { !$0.isEmpty }
+    if tokens.count > 1 && tokens.allSatisfy({ token in foldedFields.contains { $0.contains(token) } }) { return true }
     guard let clue = mediaClue(trimmed), clue.kind.matches(record) else { return false }
-    return clue.terms.allSatisfy { token in fields.contains { $0.range(of: token, options: .caseInsensitive) != nil } }
+    return clue.terms.allSatisfy { token in foldedFields.contains { $0.contains(token) } }
   }
 
   static func snippet(_ text: String, around match: Range<String.Index>) -> String {
