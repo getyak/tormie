@@ -178,6 +178,8 @@ test('People details surface saved people mentioned in the same notes',async t=>
   assert.equal(ming.count,3);
   assert.match(ming.latest.captured_at,/^2026-09-05T01:00:00/);
   assert.match(ming.latest.preview,/小秋和周明约了周末看展/);
+  assert.equal(ming.latest.ref.coordinate,'original_text');
+  assert.equal(typeof ming.latest.ref.record_id,'string');
   assert.ok(!JSON.stringify(result).includes('另一座城'));
   assert.ok(!JSON.stringify(result).includes('旧书店'));
 
