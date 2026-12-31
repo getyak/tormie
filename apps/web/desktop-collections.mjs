@@ -522,7 +522,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       }
       case 'source':return onOriginal(items[i].source);
       case 'person-link':{
-        title=control.dataset.title;category='person';offset=0;formType=null;previousOffset=0;
+        title=control.dataset.title;category='person';offset=0;formType=null;
         return load();
       }
       case 'mention':{

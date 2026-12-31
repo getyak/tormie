@@ -129,5 +129,7 @@ test('People pages connect saved people mentioned in the same notes',async t=>{
   await p.locator('.cl-profile h1').filter({hasText:'周明'}).waitFor();
   await p.locator('.cl-related').filter({hasText:'林知秋'}).waitFor();
   assert.match(await p.locator('.cl-related').innerText(),/Shared notes: 2/);
+  await p.locator('[data-collection=back]').click();
+  await p.locator('.cl-card').filter({hasText:'林知秋'}).waitFor();
   assert.deepEqual(errors,[]);
 });

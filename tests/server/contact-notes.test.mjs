@@ -154,12 +154,14 @@ test('People details surface saved people mentioned in the same notes',async t=>
   const save=(name,alias='')=>library.contacts.decide(owner,'save',{profile:{name,alias,relationship:'',company:'',email:'',phone:'',notes:'',tags:[]}},crypto.randomUUID());
   save('林知秋','小秋');
   save('周明');
+  save('Li');
   const add=(text,date,extra={},user=owner)=>store.createRecord(user,{text,kind:'text',captured_at:date,...extra},crypto.randomUUID());
   const linked=add('今天和林知秋、周明去松柏桥晨跑。','2026-09-03T01:00:00Z');
   library.collections.write(owner,'put',{category:'person',title:'林知秋',summary:'今天和林知秋、周明去松柏桥晨跑。',
     fields_json:JSON.stringify({observation:'今天和林知秋、周明去松柏桥晨跑。'}),
     source:{record_id:linked.id,version:linked.version,quote:'今天和林知秋、周明去松柏桥晨跑。'}},'owner');
   add('小秋和周明约了周末看展。','2026-09-05T01:00:00Z');
+  add('林知秋 likes tea.','2026-09-04T01:00:00Z');
   add('周六录音','2026-09-02T01:00:00Z',{kind:'audio',meta:{text_layer:'original_text',
     transcript:{text:'林知秋把票给了周明。',derived:true,provider:'doubao'}}});
   add('周明说下周再约。','2026-09-06T01:00:00Z');
@@ -171,6 +173,7 @@ test('People details surface saved people mentioned in the same notes',async t=>
   assert.equal(result.status,200,JSON.stringify(result));
   assert.ok(!result.items.some(item=>item.ref.record_id===linked.id));
   assert.deepEqual(result.related.map(item=>item.title),['周明']);
+  assert.ok(!result.related.some(item=>item.title==='Li'));
   const [ming]=result.related;
   assert.equal(ming.count,3);
   assert.match(ming.latest.captured_at,/^2026-09-05T01:00:00/);
