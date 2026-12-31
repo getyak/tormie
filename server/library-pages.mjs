@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+import { aliasQueryPlan } from './card-search.mjs';
 import { fail, sha } from './store.mjs';
 
 const blocks = z.array(z.strictObject({
@@ -147,13 +148,21 @@ export class LibraryPages {
     const input=parsed.data, {action}=tool;
     const {id,offset=0,limit=10}=input;
     if(action==='list'){
-      const terms = input.query ? [...new Set(noteFilterTerms(input.query))] : [];
-      const matchSql = terms.length ? ' AND ' + terms.map(() => 'instr(lower(h.title || char(10) || h.content), ?)>0').join(' AND ') : '';
+      const primary = input.query ? [...new Set(noteFilterTerms(input.query))] : [];
+      const library=this.library??this.store.library;
+      const directory=input.query&&library?.contacts&&library.collections?.settings?.(user)?.mode!=='off'?library.contacts.identities(user):[];
+      const aliasPlan=input.query&&directory.length?aliasQueryPlan(input.query,directory):null;
+      const alternate=aliasPlan?.query?[...new Set(noteFilterTerms(aliasPlan.query))]:[];
+      const groups=[primary,...(alternate.length?[alternate]:[])].filter(group=>group.length);
+      const parameters=groups.flat();
+      const matchSql=groups.length?' AND ('+groups.map(group=>'('+group.map(()=>'instr(lower(h.title || char(10) || h.content), ?)>0').join(' AND ')+')').join(' OR ')+')':'';
+      const matchesGroup=(row,group)=>group.length&&group.every(term=>String(row.title??'').toLowerCase().includes(term)||String(row.content??'').toLowerCase().includes(term));
       const present = rows => rows.map(row => {
         const { content, ...meta } = row;
-        if (!terms.length) return meta;
-        const titleHit = terms.every(term => String(meta.title ?? '').toLowerCase().includes(term));
-        const excerpt = titleHit ? null : pageExcerpt(searchablePageText(meta.format, content), terms);
+        if (!groups.length) return meta;
+        const active=groups.find(group=>matchesGroup(row,group))??groups[0];
+        const titleHit = active.every(term => String(meta.title ?? '').toLowerCase().includes(term));
+        const excerpt = titleHit ? null : pageExcerpt(searchablePageText(meta.format, content), active);
         return excerpt ? { ...meta, match_excerpt: excerpt } : meta;
       });
       if(recent && !input.trash){
@@ -164,13 +173,13 @@ export class LibraryPages {
           LEFT JOIN library_page_views seen ON seen.user_id=p.user_id AND seen.id=p.id
           WHERE p.user_id=? AND h.deleted=0${matchSql}
           ORDER BY h.pinned DESC, coalesce(seen.viewed_at,first.updated_at) DESC, seen.rowid DESC, first.rowid DESC
-          LIMIT ? OFFSET ?`).all(user,...terms,limit+1,offset);
+          LIMIT ? OFFSET ?`).all(user,...parameters,limit+1,offset);
         return paginate(present(rows),offset,limit);
       }
       const selected=columns.split(',').map(column=>'h.'+column).join(',');
       const rows=this.db.prepare(`SELECT ${selected},h.content FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
         WHERE h.user_id=? AND h.deleted=?${matchSql}
-        ORDER BY h.pinned DESC,h.updated_at DESC,h.id LIMIT ? OFFSET ?`).all(user,Number(!!input.trash),...terms,limit+1,offset);
+        ORDER BY h.pinned DESC,h.updated_at DESC,h.id LIMIT ? OFFSET ?`).all(user,Number(!!input.trash),...parameters,limit+1,offset);
       return paginate(present(rows),offset,limit);
     }
     if(action==='history'){

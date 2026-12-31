@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
 import { LibraryPages } from '../../server/library-pages.mjs';
+import { Library } from '../../server/library.mjs';
 import { pageTools } from '../../packages/knowledge/page-tools.mjs';
 
 test('page list query matches page content in blocks and HTML and returns an excerpt', t => {
@@ -29,4 +30,27 @@ test('page list query matches page content in blocks and HTML and returns an exc
   assert.deepEqual(list('预算 附件').map(item => item.id), [html]);
   assert.deepEqual(list('不存在的词'), []);
   assert.equal(list('充电器')[0].content, undefined);
+});
+
+test('page list query resolves saved People aliases and relationships', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-page-alias-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('page-alias@example.invalid', 'synthetic-password').id;
+  const tool = action => pageTools.find(item => item.action === action);
+  const create = (title, format, text) => library.pages.execute(user, tool('create'), { title, format, content: text }, { key: randomUUID() }).id;
+  library.collections.settings(user, { mode: 'read' });
+  library.contacts.decide(user, 'save', { profile: { name: '林知秋', alias: '小秋', tags: [], relationship: '跑友', company: '', email: '', phone: '', notes: '' } }, randomUUID());
+  const page = create('周末记录', 'blocks', JSON.stringify([{ type: 'text', text: '林知秋推荐了桂花茶' }]));
+  create('无关页面', 'blocks', JSON.stringify([{ type: 'text', text: '今天天气不错' }]));
+  const list = query => library.pages.execute(user, tool('list'), { query }).items;
+  assert.deepEqual(list('小秋').map(item => item.id), [page]);
+  assert.match(list('小秋')[0].match_excerpt, /林知秋|桂花茶/);
+  assert.deepEqual(list('跑友').map(item => item.id), [page]);
+  assert.deepEqual(list('林知秋 桂花茶').map(item => item.id), [page]);
+  assert.deepEqual(list('小秋 不存在的词'), []);
+  library.collections.settings(user, { mode: 'off' });
+  assert.deepEqual(list('小秋'), []);
+  assert.deepEqual(list('林知秋').map(item => item.id), [page]);
 });

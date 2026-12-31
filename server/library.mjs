@@ -144,6 +144,7 @@ export class Library {
     this.active = new Map();
     store.transaction(() => createSchema(this.db));
     this.pages = new LibraryPages(store);
+    this.pages.library = this;
     this.collections = new LibraryCollections(this);
     this.contacts = new ContactCards(this);
     this.collectionCards = new CollectionCards(this.collections);

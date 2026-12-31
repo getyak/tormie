@@ -295,14 +295,18 @@ try {
   const timeRange={hit:timeHit,total:timeTotal,extra:timeExtra,positive:timePositive,complete:timeComplete,
     results:timeRangeResults};
   const pageStorePages=new LibraryPages(store), pageTool=action=>pageTools.find(item=>item.action===action);
+  pageStorePages.library=store.library;
   const pageCreate=(title,format,text)=>pageStorePages.execute(owner,pageTool('create'),{title,format,content:text},{key:randomUUID()}).id;
   const htmlPage=pageCreate('季度回顾','html','<h1>预算规划</h1><p>报销流程说明会 &amp; 附件</p>');
   const blockPage=pageCreate('旅行清单','blocks',JSON.stringify([{type:'heading',text:'青岛行程'},{type:'text',text:'记得带充电器'}]));
+  const aliasPage=pageCreate('朋友推荐','blocks',JSON.stringify([{type:'text',text:'林知秋推荐了桂花茶'}]));
   const pageCases=[
     ['标题','季度回顾',[htmlPage]],
     ['正文','报销流程',[htmlPage]],
     ['多词','预算 附件',[htmlPage]],
     ['块文本','充电器',[blockPage]],
+    ['别名','小秋',[aliasPage]],
+    ['关系','跑友',[aliasPage]],
     ['无此页','不存在的词',[]]
   ];
   const pageResults=pageCases.map(([type,query,expected])=>{
