@@ -121,7 +121,8 @@ struct RecordSearchHit: Identifiable, Sendable {
   }
 
   static func fold(_ value: String) -> String {
-    (value.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? value).lowercased()
+    let normalized = value.precomposedStringWithCompatibilityMapping
+    return (normalized.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? normalized).lowercased()
   }
 
   static func match(_ query: String, in text: String) -> Range<String.Index>? {
