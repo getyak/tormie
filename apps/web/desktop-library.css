@@ -184,6 +184,7 @@
 .library-sections button[aria-current=page]::after { content:""; position:absolute; height:2px; background:currentColor; border-radius:3px; inset:auto 0 -1px; }
 @media (pointer: coarse) {
   .desktop-library .library-sections button { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:0 4px; }
+  .desktop-library .word-space .word-controls button { min-width:44px; min-height:44px; }
 }
 /* Keep the title, navigation and action slots fixed when changing sections. */
 .library-heading { min-height:36px; margin-bottom:24px; }
