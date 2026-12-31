@@ -545,6 +545,9 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings .as-primary:disabled { background: #2a352c; color: #a6b3a6; border-color: #2a352c; }
   .account-settings .as-text-danger { background: transparent; color: var(--as-danger); border-color: transparent; }
   .account-settings .as-text-danger:hover { background: #3a2725; border-color: transparent; }
+  .account-settings .as-destructive { background: var(--as-danger); border-color: var(--as-danger); color: var(--as-on-accent, #10241a); }
+  .account-settings .as-destructive:hover { background: #f5c6bf; border-color: #f5c6bf; }
+  .account-settings .as-destructive:disabled { background: #2a352c; border-color: #2a352c; color: #a6b3a6; }
   .account-settings a { color: var(--mac-accent-ink, #c0e1c9); text-decoration-color: #5d7a68; }
   .account-settings a:hover { color: var(--mac-accent-ink, #c0e1c9); }
   .account-settings :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
