@@ -31,10 +31,17 @@ const searchBody = alias =>
 const searchTranscript = alias =>
   `CASE WHEN json_extract(${alias}.meta,'$.transcript.text') IS NOT NULL THEN tormie_search_speech_index(json_extract(${alias}.meta,'$.transcript.text'), ${speechBlocked(alias)}) ELSE '' END`;
 const searchAssets = alias =>
-  `CASE WHEN json_valid(${alias}.assets) THEN tormie_search_fold(COALESCE((SELECT group_concat(json_extract(a.value,'$.filename'), char(10)) FROM json_each(${alias}.assets) a WHERE json_type(a.value)='object' AND json_type(a.value,'$.filename')='text'),'')) ELSE '' END`;
+  `CASE WHEN json_valid(${alias}.assets) THEN tormie_search_fold(COALESCE((SELECT group_concat(
+    (CASE WHEN json_type(a.value)='object' AND json_type(a.value,'$.filename')='text' THEN json_extract(a.value,'$.filename') ELSE '' END)
+    || char(10) || COALESCE((SELECT t.text FROM asset_texts t WHERE t.user_id=${alias}.user_id
+      AND t.asset_id=CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END),''), char(10))
+    FROM json_each(${alias}.assets) a WHERE json_type(a.value) IN ('object','text')),'')) ELSE '' END`;
 
 export function installNoteIndex(store) {
   const { db } = store;
+  db.exec(`CREATE TABLE IF NOT EXISTS asset_texts(asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,provider TEXT NOT NULL,text TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS asset_texts_owner ON asset_texts(user_id,asset_id);`);
   db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
   db.function('tormie_derived_body', { deterministic: true }, (value, kind, text) => {
     let meta = {};

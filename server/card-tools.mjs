@@ -312,6 +312,11 @@ export class CardTools {
     const layer = recordTextLayer(record, requested.coordinate ?? grant?.coordinate);
     return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: checked.source_hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
   }
+  assetDerivedText(user, record) {
+    const ids = (Array.isArray(record.assets) ? record.assets : []).map(asset => typeof asset === 'string' ? asset : asset?.id).filter(id => typeof id === 'string');
+    if (!ids.length) return '';
+    return this.store.db.prepare(`SELECT COALESCE(group_concat(text, char(10)),'') AS text FROM asset_texts WHERE user_id=? AND asset_id IN (${ids.map(() => '?').join(',')})`).get(user, ...ids).text || '';
+  }
   resolveMany(user, values, scope, options) {
     const resolved = referenceList(values, options).map(value => this.resolve(user, value, scope));
     return [...new Map(resolved.map(source => [identity(source.ref), source])).values()];
@@ -456,6 +461,8 @@ export class CardTools {
     return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
+      (SELECT group_concat(t.text, char(10)) FROM json_each(v.snapshot,'$.assets') a JOIN asset_texts t ON t.user_id=v.user_id
+        AND t.asset_id=CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END WHERE t.text IS NOT NULL) AS asset_texts,
       json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.assets') AS assets_json,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
   }
   filterRows(filters,where,parameters) {
@@ -824,7 +831,7 @@ export class CardTools {
         const tags = JSON.parse(row.tags || '[]');
         let assets = [];
         try { const parsed = JSON.parse(row.assets_json || '[]'); if (Array.isArray(parsed)) assets = parsed; } catch { /* ignore malformed legacy assets */ }
-        const assetText = scope.includeAttachments === false ? '' : assetSearchText({ assets });
+        const assetText = scope.includeAttachments === false ? '' : [assetSearchText({ assets }), row.asset_texts || ''].filter(Boolean).join('\n');
         const placeMatched = placeTerm && placeIDs.has(row.id);
         const mixedPlaceMatched = mixedPlace ? mixedPlace.ids.has(row.id) : false;
         const mediaMatched = mediaKind ? matchesMedia(row.kind, assets, mediaKind) : false;
@@ -869,7 +876,7 @@ export class CardTools {
     const originals=[];
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
-      const assetText = scope.includeAttachments === false ? '' : assetSearchText(resolved.record);
+      const assetText = scope.includeAttachments === false ? '' : [assetSearchText(resolved.record), this.assetDerivedText(user, resolved.record)].filter(Boolean).join('\n');
       const mediaMatched = mediaKind ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], mediaKind) : false;
       const mixedMatched = requiredMedia ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], requiredMedia) : false;
       const mixedPlaceMatched = mixedPlace ? mixedPlace.ids.has(resolved.record.id) : false;

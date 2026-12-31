@@ -606,3 +606,15 @@ test('default auto search falls back to local concepts only after literal result
   assert.equal(literal.effective_mode,'auto');
   assert.ok(literal.items.some(item=>item.ref.record_id===first.id));
 });
+
+test('note search matches text attachment content but excludes it when attachments are not in scope', t => {
+  const { store, user, tools, add, run } = fixture(t);
+  const memo=store.createAsset(user.id,{filename:'memo.txt',mimeType:'text/plain',bytes:Buffer.from('Synthetic 蓝莓 酸奶 备忘录')});
+  const note=add('附件归档',{kind:'file',assets:[memo]});
+  const found=run('tormie_notes_search',{query:'蓝莓',mode:'auto'});
+  const item=found.items.find(entry=>entry.ref.record_id===note.id);
+  assert.ok(item);
+  assert.equal(item.match_kind,'attachment');
+  const excluded=tools.execute(user.id,'tormie_notes_search',{query:'蓝莓'},{scope:{kind:'library',includeAttachments:false}});
+  assert.equal(excluded.items.some(entry=>entry.ref.record_id===note.id),false);
+});

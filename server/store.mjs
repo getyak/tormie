@@ -2,6 +2,7 @@ import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
 import { installNoteIndex, noteFeedAliasPlan, noteFeedTextFilter } from './note-index.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
+import { extractAttachmentText } from './attachment-text.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
@@ -1091,13 +1092,31 @@ export class Store {
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  captureAssetText(user, id, bytes) {
+    const asset = this.asset(user, id);
+    const extracted = extractAttachmentText({ filename: asset.filename, mimeType: asset.mime_type, bytes });
+    if (!extracted) return null;
+    this.db.prepare(`INSERT INTO asset_texts(asset_id,user_id,provider,text,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(asset_id) DO UPDATE SET provider=excluded.provider,text=excluded.text,updated_at=excluded.updated_at`)
+      .run(asset.id, user, extracted.provider, extracted.text, now());
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_fulltext_pending'").get()) {
+      const affected = this.db.prepare(`SELECT DISTINCT r.id FROM records r, json_each(r.assets) a
+        WHERE r.user_id=? AND r.deleted_at IS NULL
+          AND (CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END)=?`).all(user, asset.id);
+      for (const row of affected) {
+        this.db.prepare(`DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||?||'"' AND record_id=? AND user_id=?`).run(row.id, row.id, user);
+        this.db.prepare('INSERT OR IGNORE INTO note_fulltext_pending(record_id,user_id) VALUES(?,?)').run(row.id, user);
+      }
+    }
+    return extracted;
+  }
   createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
     if (typeof filename !== 'string' || !filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
     if (!Buffer.isBuffer(bytes) || !bytes.length) fail(400, 'empty_asset', 'The original file is empty.');
     const mime = String(mimeType).split(';')[0].trim().slice(0, 120) || 'application/octet-stream';
     const hash = sha(bytes);
     const find = this.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
-    const finish = asset => { this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
+    const finish = asset => { this.captureAssetText(user, asset.id, bytes); this.recordTrash?.holdUpload?.(user, asset.id); return asset; };
     const existing = find.get(user, hash, filename);
     if (existing) return finish(this.asset(user, existing.id));
     const directory = join(this.directory, 'assets', user); mkdirSync(directory, { recursive: true, mode: 0o700 });

@@ -507,6 +507,7 @@ function assembleApplication({
     const find = store.db.prepare('SELECT id FROM assets WHERE user_id=? AND sha256=? AND filename=?');
     const owned = () => { const row = find.get(user, hash, filename); return row && store.asset(user, row.id); };
     const finish = asset => {
+      store.captureAssetText(user, asset.id, bytes);
       store.recordTrash.holdUpload(user, asset.id);
       delete asset.path;
       return asset;

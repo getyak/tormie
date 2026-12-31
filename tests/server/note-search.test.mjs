@@ -156,3 +156,21 @@ test('list keyword search combines a media kind with remaining clues and preserv
  assert.equal(keyword('语音 咖啡').includes(text.id), false);
  assert.equal(keyword('语音 咖啡').includes(image.id), false);
 });
+
+test('text attachment content is indexed as a derived layer and refreshed on replacement', t => {
+ const directory = mkdtempSync(join(tmpdir(), 'note-search-asset-text-'));
+ const store = new Store(directory);
+ t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+ const user = store.createUser('note-search-asset-text@example.invalid', 'synthetic-password').id;
+ const memo = store.createAsset(user, { filename: 'memo.txt', mimeType: 'text/plain', bytes: Buffer.from('周末备忘：去青岛看海，带相机。') });
+ const page = store.createAsset(user, { filename: 'plan.html', mimeType: 'text/html', bytes: Buffer.from('<h1>计划</h1><p>买蓝莓和酸奶</p>') });
+ const file = store.createRecord(user, { text: '附件归档', kind: 'file', assets: [memo] }, 'asset-memo');
+ const html = store.createRecord(user, { text: '网页附件', kind: 'file', assets: [page] }, 'asset-html');
+ const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id).sort();
+ assert.deepEqual(keyword('青岛'), [file.id]);
+ assert.deepEqual(keyword('蓝莓'), [html.id]);
+ assert.equal(keyword('h1').includes(html.id), false);
+ store.captureAssetText(user, memo.id, Buffer.from('更新：去苏州看园林。'));
+ assert.deepEqual(keyword('青岛'), []);
+ assert.deepEqual(keyword('苏州'), [file.id]);
+});
