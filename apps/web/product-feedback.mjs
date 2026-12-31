@@ -28,11 +28,11 @@ export function feedbackSubject(value, kind = 'broken-behavior') {
   return (kind === 'positive-feedback' ? 'praise-' : 'topic-') + hash.toString(16).padStart(8, '0');
 }
 
-export function openProductFeedback({ owner, dialog, request }) {
+export function openProductFeedback({ owner, dialog, request, root = document }) {
   let draft = drafts.get(owner);
   if (!draft || draft.sent) { draft = { kind: 'broken-behavior', subject: '', summary: '', key: crypto.randomUUID(), pending: false, sent: false, error: '' }; drafts.set(owner, draft); }
   dialog(say('feedback.title'), `<form id="productFeedback"><p class="dialog-note">${say('feedback.note')}</p><label for="feedbackKind">${say('feedback.kind')}</label><select id="feedbackKind"><option value="broken-behavior">${say('feedback.kindBroken')}</option><option value="missing-capability">${say('feedback.kindIdea')}</option><option value="missing-integration">${say('feedback.kindIntegration')}</option><option value="positive-feedback">${say('feedback.kindPositive')}</option></select><label for="feedbackSubject">${say('feedback.topic')}</label><input id="feedbackSubject" maxlength="80" autocomplete="off" required><label for="feedbackSummary">${say('feedback.summary')}</label><textarea id="feedbackSummary" maxlength="240" rows="3" required>${esc(draft.summary)}</textarea><p id="feedbackError" class="inline-error" role="alert" hidden></p><p id="feedbackStatus" role="status"></p><div class="dialog-actions"><button id="sendProductFeedback" class="solid-button" type="submit">${say('feedback.title')}</button></div></form>`);
-  const form = document.querySelector('#productFeedback');
+  const form = root.querySelector('#productFeedback');
   const kind = form.querySelector('#feedbackKind'), subject = form.querySelector('#feedbackSubject'), summary = form.querySelector('#feedbackSummary');
   kind.value = draft.kind; subject.value = draft.subject;
   const current = () => form.isConnected;
@@ -66,6 +66,9 @@ export function openProductFeedback({ owner, dialog, request }) {
 // dialog. Use one native modal, preserve the draft by owner, and return focus.
 export function openProductFeedbackDialog({ owner, request, trigger: opener = null }) {
   for (const open of document.querySelectorAll('dialog.product-feedback-dialog')) { open.close(); open.remove(); }
+  // Legacy device settings leave the closed dialog mounted. Retire its
+  // form so labels and controls refer only to the active owner's sheet.
+  document.querySelector('#accountDialog:not([open]) #productFeedback')?.remove();
   const sheet = document.createElement('dialog');
   sheet.className = 'product-feedback-dialog';
   sheet.setAttribute('aria-labelledby', 'productFeedbackTitle');
@@ -95,6 +98,6 @@ export function openProductFeedbackDialog({ owner, request, trigger: opener = nu
     sheet.remove();
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   }, { once: true });
-  openProductFeedback({ owner, dialog, request });
+  openProductFeedback({ owner, dialog, request, root: sheet });
   return sheet;
 }

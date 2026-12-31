@@ -42,6 +42,13 @@ test('shared desktop settings open feedback with a human topic and return focus'
  await context.route('**/api/v1/feedback',async route=>{sent.push(route.request().postDataJSON());await route.fulfill({json:{filed:true,count:1}});});
  await page.reload();
  await page.locator('[data-record]').first().waitFor();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-more-route=recovery]').click();
+ await page.locator('#accountDialog[open] #productFeedbackButton').click();
+ await page.locator('#accountDialog #feedbackSubject').fill('Synthetic draft');
+ await page.locator('#accountDialog #closeDialog').click();
+ await page.locator('#accountDialog').waitFor({state:'hidden'});
+ assert.equal(sent.length,0);
  await page.locator('#accountButton[data-desktop-route="settings"]').click();
  const entry=page.locator('[data-product-feedback]');
  await entry.waitFor();
@@ -50,6 +57,8 @@ test('shared desktop settings open feedback with a human topic and return focus'
  const dialog=page.locator('dialog.product-feedback-dialog');
  await dialog.waitFor();
  assert.equal(await dialog.getAttribute('aria-labelledby'),'productFeedbackTitle');
+ assert.equal(await page.locator('#productFeedback').count(),1);
+ assert.equal(await dialog.getByLabel('Topic',{exact:true}).inputValue(),'Synthetic draft');
  await dialog.getByLabel('Topic',{exact:true}).fill('搜索后空白');
  await dialog.getByLabel('Public summary',{exact:true}).fill('Clearing the search box leaves the previous results on screen.');
  await page.setViewportSize({width:390,height:844});
