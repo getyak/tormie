@@ -64,4 +64,14 @@ test('Library search and recall fold traditional and simplified Chinese without 
   library.contacts.decide(user, 'save', { profile: { ...blank, name: '陳明', alias: '陳總', notes: '喜歡攝影。' } }, randomUUID());
   assert.deepEqual(library.contacts.search(user, { query: '陈明' }).items.map(item => item.profile.name), ['陳明']);
   assert.deepEqual(library.contacts.search(user, { query: '陈总' }).items.map(item => item.profile.name), ['陳明']);
+
+  library.collections.write(user, 'put', {
+    category: 'film', title: '年度預算表', summary: '規劃年度預算表', fields_json: JSON.stringify({ status: 'Want to watch' }),
+  }, 'owner');
+  const browse = query => library.collections.browse(user, { query, category: 'film' }, library.collections.types(user), 'owner').items.map(item => item.title);
+  assert.deepEqual(browse('预算'), ['年度預算表']);
+  assert.deepEqual(browse('年度预算表'), ['年度預算表']);
+  const byTitle = library.collections.browse(user, { title: '年度预算表', category: 'film' }, library.collections.types(user), 'owner').items;
+  assert.equal(byTitle.length, 1);
+  assert.equal(byTitle[0].title, '年度預算表');
 });

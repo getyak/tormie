@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {noteFilterTerms} from '../apps/web/note-filter-terms.mjs';
+import {simplifyChinese} from '../apps/web/retrieval-simplified.mjs';
 import {aliasQueryPlan, conceptQuery, matchConceptLayer} from './card-search.mjs';
 import {fail} from './store.mjs';
 import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
@@ -12,6 +13,7 @@ const defaults=[
   {id:'book',name:'Books',layout:'gallery',fields:[text('status','Status'),text('impression','Impression')]}
 ].map(item=>({...item,revision:1,template:'',organize:true,instructions:'',builtin:true}));
 const normalize=value=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
+const searchFold=value=>simplifyChinese(normalize(value??''));
 const searchFillers=new Set(['那个','这个','那位','这位','哪位','哪个','谁','认识','一下','朋友','好友','某人','关于','信息','资料','联系','方式','记得','帮我','找到']);
 // Fallback only when no collection entry matches the literal query. Every
 // remaining descriptive term must occur somewhere in one entry's text.
@@ -222,10 +224,10 @@ export class LibraryCollections {
     return this.browse(user,input,types,actor);
   }
   browse(user,{category,title,query,status,sort,offset=0,limit=20},types,actor){
-    const search=normalize(query||''),target=title&&normalize(title);
+    const search=searchFold(query||''),target=title&&searchFold(title);
     const groups=new Map(),seen=new Set();
     const add=row=>{
-      if(category&&category!==row.category||target&&target!==row.title_key)return;
+      if(category&&category!==row.category||target&&target!==searchFold(row.title_key))return;
       const groupKey=json([row.category,row.title_key]);
       if(row.record_id){
         const key=json([groupKey,row.record_id]);
@@ -237,7 +239,7 @@ export class LibraryCollections {
     };
     const clauses=[],params=[user];
     if(category){clauses.push('e.category=?');params.push(category);}
-    if(target){clauses.push('e.title_key=?');params.push(target);}
+    if(target){clauses.push('tormie_search_fold(e.title_key)=?');params.push(target);}
     const rows=this.db.prepare(`SELECT e.*,json_extract(r.assets,'$[0].id') asset_id,json_extract(r.assets,'$[0].mime_type') mime
       FROM collection_events e LEFT JOIN records r ON r.id=e.record_id AND r.user_id=e.user_id
       WHERE e.user_id=? AND ${visible} ${clauses.map(c=>'AND '+c).join(' ')} ORDER BY e.occurred_at DESC,e.rowid DESC`);
@@ -270,15 +272,15 @@ export class LibraryCollections {
     });
     const directory=search&&this.settings(user)?.mode!=='off'&&this.library?.contacts?this.library.contacts.identities(user):[];
     const aliasPlan=search&&directory.length?aliasQueryPlan(query,directory):null;
-    const aliasQuery=aliasPlan?.query?normalize(aliasPlan.query):'';
+    const aliasQuery=aliasPlan?.query?searchFold(aliasPlan.query):'';
     const literalHit=group=>{
-      const title=normalize(group.title),body=normalize(group.events.map(e=>e.summary+' '+e.fields).join(' '));
+      const title=searchFold(group.title),body=searchFold(group.events.map(e=>e.summary+' '+e.fields).join(' '));
       return title.includes(search)||body.includes(search)||(aliasQuery!==''&&(title.includes(aliasQuery)||body.includes(aliasQuery)));
     };
     const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(aliasPlan?.query||query):null;
-    const haystack=group=>normalize([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
+    const haystack=group=>searchFold([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
     const rawHaystack=group=>[group.title,...group.events.map(e=>e.summary+' '+e.fields)].join('\n');
-    const fallbackHit=group=>Boolean(fallback&&fallback.every(term=>haystack(group).includes(term)));
+    const fallbackHit=group=>Boolean(fallback&&fallback.every(term=>haystack(group).includes(searchFold(term))));
     const directMatch=group=>!search||literalHit(group)||fallbackHit(group);
     const hasDirect=search?[...groups.values()].some(directMatch):true;
     const concept=search?conceptQuery(aliasPlan?.query||query):null;
