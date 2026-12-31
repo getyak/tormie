@@ -244,6 +244,31 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('auto and hybrid resolve saved People aliases in both directions while literal stays strict', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-bidirectional-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-both@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const canonical = store.createRecord(owner, { text: '林知秋喜欢桂花茶。' }, randomUUID());
+  const aliasOnly = store.createRecord(owner, { text: '小秋约我周末去喝茶。' }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋');
+  for (const args of [{ query: '小秋', mode: 'hybrid' }, { query: '小秋' }, { query: '林知秋', mode: 'hybrid' }, { query: '林知秋' }]) {
+    const found = run(args);
+    assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([canonical.id, aliasOnly.id]), JSON.stringify(args));
+  }
+  assert.deepEqual(run({ query: '小秋', mode: 'literal' }).items.map(item => item.ref.record_id), [aliasOnly.id]);
+  assert.deepEqual(run({ query: '林知秋', mode: 'literal' }).items.map(item => item.ref.record_id), [canonical.id]);
+  savePerson('林秋', '小秋');
+  assert.deepEqual(run({ query: '林知秋', mode: 'hybrid' }).items.map(item => item.ref.record_id), [canonical.id]);
+});
+
 test('search finds notes by attachment filename while respecting attachment metadata scope', t => {
   const f = fixture(t);
   const asset = f.store.createAsset(f.user.id, { filename: '2026年发票-扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic PDF') });

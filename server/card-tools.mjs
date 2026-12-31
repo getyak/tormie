@@ -475,7 +475,7 @@ export class CardTools {
     return requireFits(result,budget);
   }
   aliasDirectory(user, scope, mode, extra) {
-    if (scope.kind !== 'library' || mode !== 'hybrid' || extra.words || extra.seedRefs) return [];
+    if (scope.kind !== 'library' || !['auto', 'hybrid'].includes(mode) || extra.words || extra.seedRefs) return [];
     const library = this.store.library;
     if (!library?.contacts || library.collections?.settings?.(user)?.mode === 'off') return [];
     return library.contacts.identities(user);

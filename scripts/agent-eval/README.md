@@ -81,7 +81,7 @@ Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthet
 
 Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
 
-Hybrid library search resolves an owner-saved People alias to its canonical name when collection read access is enabled, the alias maps to one person and the occurrence aligns with whole word segments. It does not expand in literal mode, selected scopes, ambiguous aliases or substrings inside longer words.
+Auto and hybrid library search resolve an owner-saved People alias to its canonical name, and a canonical name back to its saved alias, when collection read access is enabled, the surface maps to one person and the occurrence aligns with whole word segments. They do not expand in literal mode, selected scopes, ambiguous aliases or substrings inside longer words.
 
 On 2026-12-31 the synthetic fixture produced these deterministic counts (13 queries, 14 expected source records, 10 positive and 3 negative queries):
 

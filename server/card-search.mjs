@@ -223,24 +223,31 @@ function normalizedAliasText(value) {
 export function aliasQueryPlan(query, directory = []) {
   const text = normalizedAliasText(query);
   if (!text) return null;
-  const surfaces = new Map(), aliases = new Map();
+  const surfaces = new Map(), aliases = new Map(), people = [];
+  const addSurface = (key, name) => {
+    if (!surfaces.has(key)) surfaces.set(key, new Set());
+    surfaces.get(key).add(name);
+  };
   for (const entry of directory) {
-    const name = String(entry?.name ?? '').trim();
-    const canonical = normalizedAliasText(name);
+    const name = String(entry?.name ?? '').trim(), canonical = normalizedAliasText(name);
     if (!canonical) continue;
-    if (!surfaces.has(canonical)) surfaces.set(canonical, new Set());
-    surfaces.get(canonical).add(name);
-    const alias = normalizedAliasText(entry.alias ?? '');
-    if (!alias || alias === canonical) continue;
-    if (!surfaces.has(alias)) surfaces.set(alias, new Set());
-    surfaces.get(alias).add(name);
-    if (!aliases.has(alias)) aliases.set(alias, { display: String(entry.alias).trim(), names: new Set() });
-    aliases.get(alias).names.add(name);
+    addSurface(canonical, name);
+    const rawAlias = String(entry?.alias ?? '').trim(), alias = normalizedAliasText(rawAlias);
+    const person = { name, canonical, alias: alias && alias !== canonical ? rawAlias : null, aliasKey: alias && alias !== canonical ? alias : null };
+    people.push(person);
+    if (!person.aliasKey) continue;
+    addSurface(person.aliasKey, name);
+    if (!aliases.has(person.aliasKey)) aliases.set(person.aliasKey, { display: rawAlias, names: new Set() });
+    aliases.get(person.aliasKey).names.add(name);
   }
-  const candidates = [...aliases.entries()]
-    .filter(([key, entry]) => entry.names.size === 1 && surfaces.get(key)?.size === 1)
-    .map(([key, entry]) => ({ key, name: [...entry.names][0], display: entry.display || key }))
-    .sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
+  const candidates = [];
+  for (const [key, entry] of aliases) if (entry.names.size === 1 && surfaces.get(key)?.size === 1)
+    candidates.push({ key, name: [...entry.names][0], display: entry.display || key });
+  // A unique saved alias also expands the canonical name in the other
+  // direction, so a note that only uses the nickname remains reachable.
+  for (const person of people) if (person.aliasKey && surfaces.get(person.canonical)?.size === 1 && surfaces.get(person.aliasKey)?.size === 1)
+    candidates.push({ key: person.canonical, name: person.alias, display: person.name });
+  candidates.sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
   if (!candidates.length) return null;
   const boundaries = new Set([0]);
   for (const { index, segment } of aliasBoundary.segment(text)) boundaries.add(index + segment.length);
