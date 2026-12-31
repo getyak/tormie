@@ -184,12 +184,12 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
         const parsed = Date.parse(date + 'T00:00:00Z');
         if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== date) continue;
         const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
-        matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
+        matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length, explicit: true });
       } else {
         const first = year + '-' + pad2(month) + '-01';
         const next = month === 12 ? (year + 1) + '-01-01' : year + '-' + pad2(month + 1) + '-01';
         const bounds = { gte: dateBoundary(first, formatter), lt: dateBoundary(next, formatter) };
-        matches.push({ range: 'month', month: year + '-' + pad2(month), bounds, start: match.index, end: match.index + match[0].length });
+        matches.push({ range: 'month', month: year + '-' + pad2(month), bounds, start: match.index, end: match.index + match[0].length, explicit: true });
       }
     }
   }
@@ -208,5 +208,5 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
   residual += normalized.slice(cursor);
   residual = residual.replace(/\s+/gu, ' ').trim().replace(/^[，。、；：,!?;:.]+|[，。、；：,!?;:.]+$/gu, '').trim();
   const bounds = first.day || first.month || first.week ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
-  return { query: residual, range, ...(first.day ? { date: first.day } : {}), ...(first.month ? { month: first.month } : {}), ...(first.week ? { week: first.week } : {}), timeZone, ...bounds };
+  return { query: residual, range, ...(first.day ? { date: first.day } : {}), ...(first.month ? { month: first.month } : {}), ...(first.week ? { week: first.week } : {}), ...(first.explicit ? { explicit: true } : {}), timeZone, ...bounds };
 }
