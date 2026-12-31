@@ -19,6 +19,7 @@ Services with `personal_context_v1` provide an account-level Memory page, indepe
 | `backfill` | Optional `limit` from 1 to 20 | Explicitly enqueue the oldest eligible notes not yet reviewed. Imports, attachments, save-only notes, excluded or trashed notes, private material and notes with an existing job are skipped. Jobs carry source time and `origin:"history"`, run oldest first and still require live consent and source checks. |
 | `cancel_history` | None | Cancel and remove queued or in-flight history jobs without changing new-note learning. Items already learned remain in Memory. |
 | `retry` | None | Reschedule failed reviews for this owner, subject to live consent and source checks. |
+| `preview_grant` | Nonempty `selection` of `{id,revision,follow?}` | Validate the current wording with the same projection rules as `grant` and return the recipient `profile.v1` view and revision (including `scope` and `valid_until`) without issuing a token or storing a grant. Stale revisions and private-only rows return 409. |
 | `grant` | `name`, `days` (1–90), nonempty `selection` of `{id,revision,follow?}` | Issue a single-purpose `profile:read` token, shown once. Only direct statements and owner-confirmed items qualify. By default a wording change removes the field. Follow permits subsequent owner edits of that item. Newly inferred replacements need a new decision. |
 | `revoke` | Grant `id` | Stop future reads. A recipient can retain copies already received. |
 

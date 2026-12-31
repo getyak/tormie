@@ -74,21 +74,29 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       ${selected?.section==='now'?'required':''} value="${selected?.until?localTime(selected.until):''}" min="${localTime(Date.now())}"></span></label>
       <div class="pm-actions"><button class="pm-primary">${t('save')}</button>${button('cancel')}</div></form>`;
   }
+  function grantPreviewHTML(view){
+    const sections=['now','ongoing'].flatMap(key=>{
+      const rows=view.items.filter(item=>item.section===key);
+      if(!rows.length)return [];
+      return [`<h3>${t(key)}</h3>`,...rows.map(item=>`<p>${esc(item.value)}${item.scope?` <span class="pm-scope">${esc(item.scope)}</span>`:''}${item.valid_until?` <small>${t('validUntil')} · ${date(item.valid_until,true)}</small>`:''}</p>`)];
+    });
+    return `<small>${t('sharePreview')}</small>${sections.join('')}<p class="pm-share-note">${t('sharePreviewNote')}</p>`;
+  }
   function sharing(){
     const rows=available();
     const grants=state.grants.map(g=>`<article data-grant="${g.id}">
       <div class="pm-actions"><strong>${esc(g.name)}</strong> <small>${date(g.expires_at,true)}</small>${button('revoke')}</div>
-      ${rows.filter(r=>g.selection.some(a=>match(a,r))).map(r=>`<p>${esc(r.value)}${g.selection.some(a=>a.id===r.id&&a.follow)?' · '+t('follow'):''}</p>`).join('')}</article>`).join('');
+      ${rows.filter(r=>g.selection.some(a=>match(a,r))).map(r=>`<p>${esc(r.value)}${r.scope?` <span class="pm-scope">${esc(r.scope)}</span>`:''}${r.until?` · ${t('validUntil')} ${date(r.until,true)}`:''}${g.selection.some(a=>a.id===r.id&&a.follow)?' · '+t('follow'):''}</p>`).join('')}</article>`).join('');
     if(credential)return `<section class="pm-panel"><p>${t('secret')}</p><pre>${esc(identity.origin)}\n${esc(identity.userId)}</pre>
       <input type="text" autocomplete="off" readonly data-secret aria-label="Token" value="${esc(credential)}">${button('cancel','close')}</section>`;
     return `<div class="pm-panel">${grants?`<h2>${t('sharing')}</h2>${grants}`:''}
       <form data-pm="grant"><p>${t('choose')}</p>
       ${rows.map(row=>`<div class="pm-pick"><label class="pm-check"><input type="checkbox" name="item" value="${row.id}">
-        <span>${esc(row.value)}${row.until?' · '+date(row.until,true):''}</span></label>
+        <span>${esc(row.value)}${row.scope?` <span class="pm-scope">${esc(row.scope)}</span>`:''}${row.until?' · '+date(row.until,true):''}</span></label>
         <label class="pm-check pm-follow" hidden><input type="checkbox" name="follow" value="${row.id}">${t('follow')}</label></div>`).join('')}
-      ${rows.length?`<div class="pm-fields"><label>${t('recipient')}<input name="name" required maxlength="100" autocomplete="off"></label>
+      ${rows.length?`<div class="pm-share-preview" data-share-preview hidden></div><div class="pm-fields"><label>${t('recipient')}<input name="name" required maxlength="100" autocomplete="off"></label>
         <label>${t('days')}<input type="number" required min="1" max="90" value="30" name="days"></label></div>`:''}
-      <div class="pm-actions">${rows.length?`<button disabled class="pm-primary">${t('grant')}</button>${button('export')}`:''}${button('cancel','close')}</div>
+      <div class="pm-actions">${rows.length?`<button type="button" data-mem="preview-grant" disabled>${t('preview')}</button><button disabled class="pm-primary">${t('grant')}</button>${button('export')}`:''}${button('cancel','close')}</div>
       </form></div>`;
   }
   function evidence(){
@@ -219,6 +227,21 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   function startBackfill(){return panelRequest({action:'backfill'},next=>{past=undefined;state=next;mode='controls';});}
   function stopHistory(){return panelRequest({action:'cancel_history'},next=>{past=undefined;state=next;mode='controls';});}
   function allowTopic(topic){return panelRequest({action:'allow_topic',topic},next=>{state=next;mode='controls';});}
+  async function previewGrant(control){
+    if(!live()||busy)return;
+    const form=control.form,box=form?.querySelector('[data-share-preview]');
+    if(!form||!box)return;
+    const ids=new FormData(form).getAll('item');
+    const selection=available().filter(row=>ids.includes(row.id)).map(({id,revision})=>({id,revision}));
+    if(!selection.length)return;
+    busy=true;control.disabled=true;
+    try{
+      const view=await request({action:'preview_grant',selection});
+      if(!live()||!box.isConnected)return;
+      box.innerHTML=grantPreviewHTML(view);box.hidden=false;
+    }catch{if(live()&&box.isConnected){box.innerHTML=t('error');box.hidden=false;}}
+    finally{busy=false;if(control.isConnected)control.disabled=false;}
+  }
   async function submit(body){
     if(!live()||busy)return;
     const stay=body.action==='merge'||body.action==='split'?selected?.id:null;
@@ -253,7 +276,12 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     }
     if(target.name==='item'&&target.form?.dataset.pm==='grant'){
       target.closest('.pm-pick').querySelector('.pm-follow').hidden=!target.checked;
-      target.form.querySelector('button.pm-primary').disabled=!target.form.querySelector('input[name=item]:checked');
+      const checked=!!target.form.querySelector('input[name=item]:checked');
+      target.form.querySelector('button.pm-primary').disabled=!checked;
+      const preview=target.form.querySelector('[data-mem=preview-grant]');
+      if(preview)preview.disabled=!checked;
+      const box=target.form.querySelector('[data-share-preview]');
+      if(box){box.hidden=true;box.innerHTML='';}
     }
   },{signal});
   root.addEventListener('input',event=>{
@@ -288,6 +316,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       const source=history[Number(control.dataset.index)].source;
       return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
     }
+    if(action==='preview-grant')return void previewGrant(control);
     if(action==='clear-query'){query='';render();root.querySelector('[data-mem-query]')?.focus();return;}
     if(action==='allow-topic')return void allowTopic(control.dataset.topic);
     if(action==='history-preview')return void previewHistory();

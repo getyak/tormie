@@ -577,26 +577,36 @@ export class PersonalMemory {
     this.wake();
   }
 
-  issue(user,{name,selection,days}){
-    const rows=this.rows(user);
-    const ids=new Set();
+  selectable(user,selection){
+    const rows=this.rows(user),ids=new Set(),allowed=[];
     for(const field of selection){
       const row=rows.find(r=>r.id===field.id);
       if(ids.has(field.id)||!row||row.revision!==field.revision||!['owner','stated'].includes(row.basis))
         fail(409,'memory_changed','Review the current wording before sharing.');
       ids.add(field.id);
+      allowed.push({...field,follow:field.follow??false});
     }
+    return {rows,allowed};
+  }
+  projected(rows,allowed){
+    const items=rows.filter(row=>allowed.some(rule=>rule.id===row.id&&
+      (rule.revision===row.revision||rule.follow&&row.basis==='owner'))&&['owner','stated'].includes(row.basis))
+      .map(({section,value,until,scope})=>({section,value,...(scope?{scope}:{}),...(until?{valid_until:until}:{})}));
+    return {schema:'profile.v1',revision:sha(json(items)),items};
+  }
+  previewShare(user,selection){
+    const {rows,allowed}=this.selectable(user,selection);
+    return this.projected(rows,allowed);
+  }
+  issue(user,{name,selection,days}){
+    const {allowed}=this.selectable(user,selection);
     const token=this.store.issueSession(user,{kind:'api',scopes:['profile:read'],name,days});
-    this.db.prepare('INSERT INTO personal_grants VALUES(?,?,?)').run(user,sha(token.token),json(selection));
+    this.db.prepare('INSERT INTO personal_grants VALUES(?,?,?)').run(user,sha(token.token),json(allowed));
     return token;
   }
   profile(session){
     const grant=this.db.prepare('SELECT selection FROM personal_grants WHERE user_id=? AND hash=?').get(session.user_id,session.hash);
     if(!grant)fail(403,'profile_denied','This connection cannot read Memory.');
-    const allowed=JSON.parse(grant.selection);
-    const items=this.rows(session.user_id).filter(row=>allowed.some(rule=>rule.id===row.id&&
-      (rule.revision===row.revision||rule.follow&&row.basis==='owner'))&&['owner','stated'].includes(row.basis))
-      .map(({section,value,until,scope})=>({section,value,...(scope?{scope}:{}),...(until?{valid_until:until}:{})}));
-    return {schema:'profile.v1',revision:sha(json(items)),items};
+    return this.projected(this.rows(session.user_id),JSON.parse(grant.selection));
   }
 }

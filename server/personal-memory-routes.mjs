@@ -20,6 +20,7 @@ const action=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('history_preview')}),
   z.strictObject({action:z.literal('backfill'),limit:z.number().int().min(1).max(20).optional()}),
   z.strictObject({action:z.literal('cancel_history')}),
+  z.strictObject({action:z.literal('preview_grant'),selection:z.array(selection).min(1)}),
   z.strictObject({action:z.literal('grant'),name:z.string().trim().min(1).max(100),days:z.number().int().min(1).max(90),
     selection:z.array(selection).min(1)}),
   z.strictObject({action:z.literal('revoke'),id:z.string().regex(/^[\da-f]{24}$/)})
@@ -59,6 +60,7 @@ export async function personalMemoryRoute(memory,request,response,{session,path,
       case 'backfill': memory.backfill(user,input.limit);break;
       case 'cancel_history': memory.cancelHistory(user);break;
       case 'retry':memory.retry(user);break;
+      case 'preview_grant': return memory.previewShare(user,input.selection);
       case 'grant':return memory.issue(user,input);
       case 'revoke':
         memory.db.prepare(`DELETE FROM sessions WHERE user_id=? AND substr(hash,1,24)=?

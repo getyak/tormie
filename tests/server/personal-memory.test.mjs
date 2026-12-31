@@ -726,6 +726,43 @@ test('stopped topics can be restored without unblocking forgotten evidence',asyn
   assert.equal(memory.rows(user).length,1);
   assert.equal(memory.rows(user)[0].value,'Travel stories open with a sketch map.');
 });
+test('share preview matches the recipient profile and never issues a grant',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  choose(()=>[{...claim(),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:note});
+  await memory.processNext();
+  const [ongoing]=memory.rows(user);
+  const saved=await change({action:'save',section:'now',value:'Finish the atlas.',until:new Date(Date.now()+86400000).toISOString()});
+  const deadline=saved.items.find(item=>item.section==='now');
+  memory.add(user,{section:'ongoing',basis:'tentative',value:'Maybe learn ceramics.'});
+  const selection=[{id:ongoing.id,revision:ongoing.revision},{id:deadline.id,revision:deadline.revision}];
+  const before=memory.inspect(user).grants.length;
+  const preview=await change({action:'preview_grant',selection});
+  assert.equal(preview.status,200,JSON.stringify(preview));
+  assert.equal(preview.schema,'profile.v1');
+  assert.equal(preview.items.length,2);
+  assert.deepEqual(preview.items.find(item=>item.section==='ongoing'),{section:'ongoing',value:ongoing.value,scope:'travel stories'});
+  assert.equal(preview.items.find(item=>item.section==='now').valid_until,deadline.until);
+  assert.equal(memory.inspect(user).grants.length,before);
+  assert.equal(await memory.processNext(),false);
+
+  const grant=await change({action:'grant',name:'Writer',days:1,selection});
+  assert.ok(grant.token);
+  const profile=await req('/profile',grant);
+  assert.equal(profile.revision,preview.revision);
+  assert.deepEqual(profile.items,preview.items);
+  const follow=await change({action:'preview_grant',selection:[{id:ongoing.id,revision:ongoing.revision,follow:true}]});
+  assert.deepEqual(follow.items,[{section:'ongoing',value:ongoing.value,scope:'travel stories'}]);
+
+  const stale=await change({action:'preview_grant',selection:[{id:ongoing.id,revision:99}]});
+  assert.equal(stale.status,409);
+  assert.equal(stale.error.code,'memory_changed');
+  const tentative=memory.rows(user).find(item=>item.basis==='tentative');
+  const privateOnly=await change({action:'preview_grant',selection:[{id:tentative.id,revision:tentative.revision}]});
+  assert.equal(privateOnly.status,409);
+});
+
 
 
 
