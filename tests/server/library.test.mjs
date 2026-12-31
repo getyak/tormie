@@ -473,6 +473,51 @@ test('Library search resolves saved People aliases and respects collection acces
   assert.equal(library.search(user,{query:'Jules mint'}).entries.length,0);
 });
 
+test('Library search falls back once to shared concepts without widening direct or alias results', async t => {
+  const organize = async ({ text }) => {
+    const entry = (type, primary, evidence_kind, summary, fields) => ({ entries:[{ type, primary, evidence_kind, summary, quote:text, fields }], collections:[] });
+    if (text.includes('夜王')) return entry('film.watch', { type:'film', name:'夜王' }, 'direct_experience', '今晚看了夜王', { title:'夜王', impression:'难忘的结尾' });
+    if (text.includes('失眠')) return entry('person.observation', { type:'person', name:'林知秋' }, 'self_report', '最近总是失眠', { subject:'林知秋', observation:'晚上睡不好，想调整作息' });
+    if (text.includes('跳槽')) return entry('person.observation', { type:'person', name:'周予安' }, 'self_report', '准备跳槽换方向', { subject:'周予安', observation:'准备跳槽换方向' });
+    if (text.includes('换工作')) return entry('person.observation', { type:'person', name:'陈默' }, 'self_report', '已经换工作', { subject:'陈默', observation:'已经换工作' });
+    return { entries:[], collections:[] };
+  };
+  const { library, user, peer } = fixture(t, { organize });
+  for (const [text, key] of [
+    ['今晚看了夜王，难忘的结尾。', 'lib-concept-film'],
+    ['林知秋最近总是失眠，晚上睡不好，想调整作息。', 'lib-concept-sleep'],
+    ['周予安最近准备跳槽换方向。', 'lib-concept-career-a'],
+    ['陈默已经换工作，重新开始。', 'lib-concept-career-b'],
+  ]) {
+    library.capture(user, { text }, key);
+    assert.equal(await library.processNext(), true);
+  }
+  const search = (query, extra = {}) => library.search(user, { query, ...extra });
+  assert.deepEqual(search('结尾').entries.map(entry => entry.summary), ['今晚看了夜王']);
+  assert.equal(search('结尾').entries[0].match_kind, undefined);
+  const concept = search('sleep quality');
+  assert.deepEqual(concept.entries.map(entry => entry.summary), ['最近总是失眠']);
+  assert.equal(concept.entries[0].match_kind, 'concept');
+  assert.deepEqual(search('sleep quality coffee').entries, []);
+  const direct = search('换工作');
+  assert.deepEqual(direct.entries.map(entry => entry.summary), ['已经换工作']);
+  assert.equal(direct.entries[0].match_kind, undefined);
+  const both = search('job search');
+  assert.deepEqual(both.entries.map(entry => entry.summary).sort(), ['准备跳槽换方向', '已经换工作'].sort());
+  assert.ok(both.entries.every(entry => entry.match_kind === 'concept'));
+  const first = search('job search', { limit: 1 });
+  assert.equal(first.entries.length, 1);
+  assert.ok(first.next_cursor);
+  const second = search('job search', { limit: 1, cursor: first.next_cursor });
+  assert.equal(second.entries.length, 1);
+  assert.equal(second.next_cursor, null);
+  assert.deepEqual([first.entries[0].summary, second.entries[0].summary].sort(), ['准备跳槽换方向', '已经换工作'].sort());
+  assert.ok([first.entries[0], second.entries[0]].every(entry => entry.match_kind === 'concept'));
+  library.collections.settings(user, { mode: 'off' });
+  assert.equal(search('job search').entries.length, 2);
+  assert.deepEqual(library.search(peer, { query: 'sleep quality' }).entries, []);
+});
+
 test('structured collection entries resolve saved People aliases and relationships', t => {
   const { library, user } = fixture(t);
   library.collections.settings(user,{mode:'read'});

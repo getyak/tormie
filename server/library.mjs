@@ -8,6 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
 import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
 import { aliasQueryPlan } from './card-search.mjs';
+import { conceptQuery, conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ const ACTIVE_SOURCE = `r.deleted_at IS NULL AND NOT EXISTS(
   SELECT 1 FROM library_exclusions x WHERE x.user_id=r.user_id AND x.record_id=r.id)`;
 const ENTRY_SOURCE = `JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
   JOIN revisions v ON v.user_id=e.user_id AND v.record_id=e.record_id AND v.version=e.version`;
+const ENTRY_CONCEPT_TEXT = `COALESCE(e.summary,'') || char(10) || COALESCE((SELECT group_concat(CAST(f.value AS TEXT), char(10)) FROM json_each(e.fields) f),'') || char(10) || COALESCE((SELECT group_concat(cn.name || ' ' || cn.qualifier, char(10)) FROM library_links cl JOIN library_entities cn ON cn.user_id=cl.user_id AND cn.id=cl.entity_id WHERE cl.user_id=e.user_id AND cl.entry_id=e.id),'')`;
 const iso = value => new Date(value).toISOString();
 const json = JSON.stringify;
 const parse = JSON.parse;
@@ -143,6 +145,9 @@ export class Library {
     Object.assign(this, { store, db:store.db, organize, types, clock, privacy });
     this.active = new Map();
     store.transaction(() => createSchema(this.db));
+    this.db.function('tormie_library_concept', { deterministic: true }, (value, encoded) => {
+      try { return Number(conceptTextMatches(String(value ?? ''), [], JSON.parse(encoded))); } catch { return 0; }
+    });
     this.pages = new LibraryPages(store);
     this.pages.library = this;
     this.collections = new LibraryCollections(this);
@@ -508,7 +513,7 @@ export class Library {
     };
   }
 
-  filters(input, { requirePrimary = true, aliasQuery = null } = {}) {
+  filters(input, { requirePrimary = true, aliasQuery = null, concept = null } = {}) {
     const clauses = [], args = [];
     const add = (clause,...values) => { clauses.push(clause); args.push(...values); };
     const linked = expression => `EXISTS(SELECT 1 FROM library_links l
@@ -526,7 +531,9 @@ export class Library {
       const cutoff = iso(input.known_before);
       add("r.created_at<? AND json_extract(v.snapshot,'$.updated_at')<? AND (e.corrected_at IS NULL OR e.corrected_at<?)",cutoff,cutoff,cutoff);
     }
-    if (input.query) {
+    if (concept) {
+      add(`tormie_library_concept(${ENTRY_CONCEPT_TEXT}, ?)`, json(concept));
+    } else if (input.query) {
       const terms = value => {
         const raw = String(value ?? '').trim();
         if (!raw) return [];
@@ -547,15 +554,23 @@ export class Library {
   search(user, { cursor, limit = 20, ...input } = {}) {
     limit = Math.min(20,Math.max(1,limit));
     const alias = input.query ? this.queryAlias(user,input.query) : { plan:null };
+    const concept = input.query ? conceptQuery(input.query) : null;
     const page = this.pagination(user,cursor,{ ...input, ...(alias.plan ? { aliasQuery: alias.plan.alternate } : {}) });
     const { clauses,args,add } = this.filters(input, { aliasQuery: alias.plan?.alternate ?? null });
     if (page.position) add('(e.occurred_at<? OR (e.occurred_at=? AND e.id<?))',page.position[0],...page.position);
-    const rows = this.entryRows(user,clauses,args,limit+1);
+    let rows = this.entryRows(user,clauses,args,limit+1);
+    let matchKind = null;
+    if (!rows.length && concept) {
+      const fallback = this.filters(input, { concept });
+      if (page.position) fallback.add('(e.occurred_at<? OR (e.occurred_at=? AND e.id<?))',page.position[0],...page.position);
+      const matches = this.entryRows(user,fallback.clauses,fallback.args,limit+1);
+      if (matches.length) { rows = matches; matchKind = 'concept'; }
+    }
     const matching = entity => (!input.entity_type || entity.type === input.entity_type) && (!input.entity_id || entity.id === input.entity_id);
     let response = { entities:[], entries:[], next_cursor:null };
     const related = new Map();
     for (const row of rows.slice(0,limit)) {
-      const entry = this.entryView(row);
+      const entry = { ...this.entryView(row), ...(matchKind ? { match_kind: matchKind } : {}) };
       for (const {role,...entity} of entry.entities.filter(matching)) related.set(entity.id,entity);
       const result = { entities:[...related.values()].slice(0,20), entries:[...response.entries,entry], next_cursor:page.next(row) };
       if (response.entries.length && bytes(result) > 22000) break;
