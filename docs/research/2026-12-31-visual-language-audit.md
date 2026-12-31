@@ -224,3 +224,7 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - First-run Getting started guide: fresh synthetic accounts in light and dark at 1440, 390 and 320px, the full guide page opened from Settings, and the note-import source chooser.
 - Library Collections Films: seven synthetic films across the gallery shelf, list view and film detail at 1440px and 390px in light and dark; after the star fix the shelf reports no low-contrast text or horizontal overflow.
 - Films forms: Add film, Log film and Edit entry at 1440px in light and dark with seven synthetic films; 0 low-contrast text and 0 horizontal overflow, with Remove entry using the shared error token.
+- Collections management: New category and Customize category at 1440px in light and dark, plus the Add film form at 390px; 0 low-contrast text and 0 horizontal overflow.
+- Onboarding note-import preview: three synthetic Markdown files previewed and the Choose notes list expanded at 1440px and 390px in light and dark; 0 low-contrast text and 0 horizontal overflow.
+- Help & support panel at 1440px in light and dark; 0 low-contrast text and 0 horizontal overflow. The desktop panel links to the help guide and email support rather than the legacy feedback form.
+- Dark-mode bright-surface heuristic over the secondary surfaces (Tags, Agents overview, Trash, Connections & Skills, Help and Share studio): no unintended light panels; the only bright candidates were Library Space/Word cover art, the account portrait and Share studio's theme swatch samples.
