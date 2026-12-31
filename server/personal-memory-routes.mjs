@@ -8,8 +8,13 @@ const action=z.discriminatedUnion('action',[
     notes:z.boolean(),messages:z.boolean(),chat:z.boolean(),timezone:z.string().min(1).max(80)
   })}),
   z.strictObject({action:z.literal('save'),id:id.optional(),revision:z.number().int().positive().optional(),
-    section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),until:z.string().datetime({offset:true}).optional()}),
-  z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive()}),
+    section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),scope:z.string().trim().max(80).optional(),
+    until:z.string().datetime({offset:true}).optional()}),
+  z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive(),prevent_again:z.boolean().optional()}),
+  z.strictObject({action:z.literal('resolve'),id,revision:z.number().int().positive(),resolution:z.enum(['replace','keep','discard'])}),
+  z.strictObject({action:z.literal('merge'),id,revision:z.number().int().positive(),
+    into:id,into_revision:z.number().int().positive()}),
+  z.strictObject({action:z.literal('split'),id,revision:z.number().int().positive()}),
   z.strictObject({action:z.literal('retry')}),
   z.strictObject({action:z.literal('grant'),name:z.string().trim().min(1).max(100),days:z.number().int().min(1).max(90),
     selection:z.array(selection).min(1)}),
@@ -42,6 +47,9 @@ export async function personalMemoryRoute(memory,request,response,{session,path,
     switch(input.action){
       case 'settings': memory.configure(user,input.settings);break;
       case 'save': case 'forget': memory.edit(user,input);break;
+      case 'resolve': memory.resolve(user,input);break;
+      case 'merge': memory.merge(user,input);break;
+      case 'split': memory.split(user,input);break;
       case 'retry':memory.retry(user);break;
       case 'grant':return memory.issue(user,input);
       case 'revoke':

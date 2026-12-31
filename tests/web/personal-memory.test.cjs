@@ -79,3 +79,94 @@ test('Library Memory preserves sources, moves past expired work and shares only 
   assert.equal(memory.rows(user.id).length,1);
   assert.deepEqual(errors,[]);
 });
+test('Library Memory resolves conflicts, merges duplicates, splits and forgets a topic',async t=>{
+  const {configuration}=await import('../../server/config.mjs');
+  const {createApplication}=await import('../../server/http.mjs');
+  const {createPreviewServer,closePreviewServer}=await import('../../scripts/serve.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'memory-review-'));
+  const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,DEEPSEEK_API_KEY:'test'}),startBackgroundWork:false});
+  const server=createPreviewServer({application:app});
+  let browser;
+  t.after(async()=>{
+    await browser?.close();server.closeAllConnections();await closePreviewServer(server,app);
+    rmSync(dir,{recursive:true,force:true});
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch();
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1180,height:880}});
+  const user=app.store.createUser('memory-review@example.invalid','synthetic-password');
+  const {token}=app.store.issueSession(user.id);
+  await context.addCookies([{name:'tormie_session',value:token,url:origin}]);
+  const p=await context.newPage();
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.setDefaultTimeout(16000);
+  const privacy=app.store.privacy;
+  privacy.update(user.id,{ai_processing:true,voice_transcription:false,disclosure_version:privacy.disclosure().version});
+  const memory=app.store.personalMemory;
+  memory.configure(user.id,{notes:true,messages:true,chat:true,timezone:'UTC'});
+  const addNote=async(text,claim)=>{
+    memory.agent=async()=>[{...claim,quote:text,start:0,end:text.length,tool:'tormie_memory_remember'}];
+    app.store.createRecord(user.id,{text,kind:'text',meta:{source:'web'}},'note-'+crypto.randomUUID(),{interactive:true});
+    assert.equal(await memory.processNext(),true);
+  };
+  const first='For travel stories I prefer the route first.';
+  await addNote(first,{section:'ongoing',basis:'stated',value:'Travel stories start with the route.',scope:'travel stories',topic:'travelogue.opening'});
+  const next='For travel stories, start with a scene instead.';
+  await addNote(next,{section:'ongoing',basis:'stated',value:'Travel stories open with a scene.',scope:'travel stories',topic:'travelogue.opening'});
+  assert.equal(memory.rows(user.id).length,1);
+  assert.equal(memory.inspect(user.id).conflicts.length,1);
+
+  await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
+  await p.locator('[data-library-action=memory]').click();
+  await p.locator('.pm-conflicts').waitFor();
+  const pendingText=await p.locator('.pm-conflicts').innerText();
+  assert.match(pendingText,/Travel stories start with the route/);
+  assert.match(pendingText,/Travel stories open with a scene/);
+  assert.equal(await p.locator('.pm-conflicts blockquote').innerText(),next);
+  if(process.env.TORMIE_MEMORY_SHOTS)await p.screenshot({path:join(process.env.TORMIE_MEMORY_SHOTS,'memory-conflict-desktop.png')});
+  await p.setViewportSize({width:390,height:820});
+  assert(await p.locator('.pm-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(process.env.TORMIE_MEMORY_SHOTS)await p.screenshot({path:join(process.env.TORMIE_MEMORY_SHOTS,'memory-conflict-narrow.png')});
+  await p.setViewportSize({width:1180,height:880});
+  await p.locator('[data-mem=resolve-replace]').click();
+  await p.locator('.pm-conflicts').waitFor({state:'detached'});
+  await p.getByText('Travel stories open with a scene.',{exact:false}).first().waitFor();
+  assert.equal(memory.rows(user.id)[0].value,'Travel stories open with a scene.');
+  assert.equal(memory.rows(user.id)[0].basis,'owner');
+
+  await p.locator('[data-mem=add]').click();
+  await p.locator('.pm-panel textarea[name=value]').fill('Travel stories begin with a scene.');
+  await p.locator('.pm-panel input[name=scope]').fill('travel stories');
+  await p.locator('.pm-panel .pm-primary').click();
+  await p.getByText('Travel stories begin with a scene.',{exact:false}).first().waitFor();
+  assert.equal(memory.rows(user.id).length,2);
+  assert.ok(memory.rows(user.id).some(row=>row.scope==='travel stories'&&row.value==='Travel stories begin with a scene.'));
+
+  await p.locator('.pm-row',{hasText:'Travel stories open with a scene.'}).click();
+  await p.locator('.pm-similar').waitFor();
+  assert.match(await p.locator('.pm-similar').innerText(),/Travel stories begin with a scene/);
+  await p.locator('.pm-similar [data-mem=merge]').click();
+  await p.locator('.pm-merged').waitFor();
+  await p.locator('.pm-merged',{hasText:'Travel stories begin with a scene.'}).waitFor();
+  if(process.env.TORMIE_MEMORY_SHOTS)await p.screenshot({path:join(process.env.TORMIE_MEMORY_SHOTS,'memory-merged.png')});
+  assert.equal(memory.rows(user.id).length,1);
+  await p.locator('.pm-merged [data-mem=split]').click();
+  await p.locator('.pm-merged').waitFor({state:'detached'});
+  assert.equal(memory.rows(user.id).length,2);
+  await p.locator('.pm-evidence [data-mem=forget]').click();
+  const again=p.locator('.pm-panel input[name=preventAgain]');
+  await again.waitFor();
+  await again.check();
+  await p.locator('.pm-panel [data-mem=remove]').click();
+  await p.locator('.pm-row',{hasText:'Travel stories open with a scene.'}).waitFor({state:'detached'});
+  assert.equal(memory.rows(user.id).length,1);
+  assert.ok(app.store.db.prepare("SELECT 1 FROM personal_suppressions WHERE user_id=? AND kind='topic' AND value='travelogue.opening'").get(user.id));
+
+  const blocked='For travel stories, end with a map from now on.';
+  await addNote(blocked,{section:'ongoing',basis:'stated',value:'Travel stories end with a map.',scope:'travel stories',topic:'travelogue.opening'});
+  assert.deepEqual(memory.rows(user.id).map(row=>row.value),['Travel stories begin with a scene.']);
+  assert.deepEqual(errors,[]);
+});
+

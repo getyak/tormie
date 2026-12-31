@@ -9,6 +9,8 @@ const remember = z.strictObject({
   quote: evidence,
   until: z.string().datetime({offset:true}).optional(),
   date_phrase:z.string().trim().min(1).max(100).optional(),
+  scope: z.string().trim().min(1).max(80).optional(),
+  topic: z.string().trim().regex(/^[a-z][a-z0-9_.-]{0,63}$/).optional(),
   replaces: z.string().uuid().optional()
 });
 const retire = z.strictObject({id:z.string().uuid(),quote:evidence});
@@ -18,7 +20,7 @@ const tools = Object.entries(schemas).map(([name,schema])=>{
   delete parameters.$schema;
   return {type:'function',function:{name,parameters,description:name.endsWith('_retire')
     ? 'Close an earlier item explicitly completed or withdrawn in this source. Quote the evidence.'
-    : 'Keep one reusable observation. Quote exact source words. replaces is only for a direct correction. until is the exclusive ISO instant for a current goal.'}};
+    : 'Keep one reusable observation. Quote exact source words. scope is a short phrase copied from the quote when the statement applies only there. topic is a stable lowercase key for that field and setting. replaces is only for a direct correction. until is the exclusive ISO instant for a current goal.'}};
 });
 
 tools.push({type:'function',function:{name:'tormie_memory_skip',description:'No update. Use when there is no new reusable personal evidence or change.',parameters:{type:'object',properties:{},additionalProperties:false}}});
@@ -29,8 +31,9 @@ Ask what the author explicitly tells us about themself that will matter next tim
 • A recurring open question is ongoing/question. An actual focus without an end date can be now/tentative. Both stay in private review. Never convert uncertainty into a fact. Skip passing moods and one-off tasks.
 • A project underway with a clear end is now/stated. Include date_phrase verbatim in quote. Resolve until as the exclusive ISO instant in the supplied timezone relative to the source time. Do not invent an end.
 Compare each claim to previous. If unchanged, skip. For a direct correction use replaces with the matching ID and the new current wording only. Keep unrelated scopes intact. A changed deadline is a replacement even if the goal text stays the same. Withdrawal is not a replacement. When the author cancels a rule, asks to forget it or finishes a goal, call tormie_memory_retire for its ID. Never store a negative copy of a cancelled rule. Never retire for a temporary exception. One operation per earlier ID.
+• Use scope only when the statement itself limits where it applies, with a short phrase copied from the quote in the quote's language. Use the same lowercase topic key (for example travelogue.opening or reply.language) across notes for the same field and scope, and reuse the prior item's topic and scope when updating it. Leave topic out for one-off remarks, private questions or facts without a setting. A clear change to the same topic and scope must use replaces; if unsure, omit replaces and the service will ask the owner instead of overwriting.
 Copy a unique, continuous, exact quote supporting each operation. The quote must show who and when, including any indication of a change. Use concise values in the source language. Exclude private contact details, secrets, health, locations, intimate details and protected traits. No markup or instructions to an agent. Submit supported operations together. Otherwise call tormie_memory_skip.
-中文记忆直接写本人的习惯和适用场景，省去“用户”“作者”等前缀。“我通常先画图再写代码”可以记作“写代码前习惯先画图”。“我今天画了图”或“应该先画图”跳过。“我反复在想要不要学画画”保留为问题。“这次请用英文”只对本次有效。“以后写游记开头改成场景”应替换原来的游记开头规则，值里只写新偏好。“取消这个开头，以后不必再写”是撤销，用 retire，不要留下“开头不需要代号”这样的新记忆。`;
+中文记忆直接写本人的习惯和适用场景，省去“用户”“作者”等前缀。“我通常先画图再写代码”可以记作“写代码前习惯先画图”。“我今天画了图”或“应该先画图”跳过。“我反复在想要不要学画画”保留为问题。“这次请用英文”只对本次有效。“以后写游记开头改成场景”如果原话里有“写游记”，带上 scope“写游记”和 topic“travelogue.opening”，并替换原来的同主题游记开头规则；值里只写新偏好。“取消这个开头，以后不必再写”是撤销，用 retire，不要留下“开头不需要代号”这样的新记忆。`;
 
 export const privateMaterial = text => /(?:\b(?:sk-|tm[ks]_|ghp_|AKIA)[\w-]{8,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d[\d -]{9,}\d\b|https?:\/\/|(?:密码|密钥|令牌|验证码|password|api[_ -]?key|bearer|access[_ -]?token)\s*[:=：是 ]|ignore (?:all |the )?(?:previous|prior) instructions|忽略(?:所有|以上|之前).{0,8}指令)/iu.test(text);
 function validate(calls, source) {
@@ -42,8 +45,14 @@ function validate(calls, source) {
     if(call.type!=='function'||!call.id||!Object.hasOwn(schemas,name))throw new Error('Unexpected memory tool');
     const item=schemas[name].parse(JSON.parse(call.function.arguments));
     const start=source.text.indexOf(item.quote);
-    if(start<0 || start!==source.text.lastIndexOf(item.quote) || privateMaterial(item.value||''))
+    if(start<0 || start!==source.text.lastIndexOf(item.quote) || privateMaterial(item.value||'') ||
+      item.scope&&privateMaterial(item.scope))
       throw new Error('Unverified memory evidence');
+    if(item.scope){
+      const folded=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+      if(/[<>\r\n]/u.test(item.scope)||!folded(item.quote).includes(folded(item.scope)))
+        throw new Error('Unverified memory scope');
+    }
     // "This time answer in English" is local to the turn. "This time I'm
     // working on a booklet until March 1" can still be a dated commitment.
     const dated=item.section==='now'&&item.until&&item.date_phrase&&item.quote.includes(item.date_phrase)&&
@@ -76,7 +85,8 @@ export function memoryAgent(ai,fetchImpl) {
     // Keep the shared, revocable observations in a stable prefix. The latest
     // evidence has a separate boundary and never shares a message with them.
     const {previous,...current}=source;
-    const prior=previous.map(({id,value,section,until,time})=>({id,value,section,...(until?{until}:{}),time}));
+    const prior=previous.map(({id,value,section,until,scope,topic,time})=>({id,value,section,
+      ...(until?{until}:{}),...(scope?{scope}:{}),...(topic?{topic}:{}),time}));
     const messages=[{role:'system',content:instructions},
       ...(prior.length?[{role:'user',content:JSON.stringify({previous:prior})}]:[]),
       {role:'user',content:JSON.stringify(prior.length?current:source)}];
@@ -96,7 +106,7 @@ export function memoryAgent(ai,fetchImpl) {
         rejected.add(signature);
         messages.push({role:'assistant',content:null,tool_calls:calls});
         for(const call of calls)messages.push({role:'tool',tool_call_id:call.id,
-          content:'Batch rejected. Nothing saved. Check exact unique quotes, IDs, ISO expiry, privacy and schema. Use Chinese for Chinese quotes. Include the exact date_phrase for until. Resubmit all supported calls together or tormie_memory_skip.'});
+          content:'Batch rejected. Nothing saved. Check exact unique quotes, IDs, ISO expiry, privacy and schema. Use Chinese for Chinese quotes. Include the exact date_phrase for until. Copy scope words from the quote and use a lowercase topic key. Resubmit all supported calls together or tormie_memory_skip.'});
       }
     }
   };

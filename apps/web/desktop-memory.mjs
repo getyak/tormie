@@ -16,7 +16,7 @@ const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.fo
 export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
   const controller=new AbortController();
   const {signal}=controller;
-  let state,mode='',selected,history,timer,busy=false,serial=0,error=false;
+  let state,mode='',selected,history,merged=[],similar=[],timer,busy=false,serial=0,error=false;
   let credential;
   const live=()=>current()&&!signal.aborted;
   const request=(body,path='')=>call('/personal-memory'+path,{signal,...(body?{method:'POST',body}:{})});
@@ -39,6 +39,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   function form(){
     return `<form class="pm-panel" data-pm="save"><label>${t('value')}
       <textarea autofocus required rows="3" name="value" maxlength="500">${esc(selected?.value||'')}</textarea></label>
+      <label>${t('scope')}<input name="scope" maxlength="80" autocomplete="off" placeholder="${t('scopeHint')}" value="${esc(selected?.scope||'')}"></label>
       <label class="pm-date"><select name="section" aria-label="${t('title')}">
       ${['ongoing','now'].map(k=>`<option value="${k}" ${selected?.section===k?'selected':''}>${t(k)}</option>`).join('')}</select>
       <span ${selected?.section==='now'?'':'hidden'}>${t('until')} <input type="datetime-local" name="until"
@@ -64,13 +65,41 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   }
   function evidence(){
     if(!history)return `<p role="status">${t('loading')}</p>`;
-    return `<div class="pm-evidence">${history.map(({source,updated,value},i)=>`
-      ${i?`<small>${t('history')} · ${date(updated)}</small><p>${esc(value)}</p>`:''}
+    const mergedHTML=merged.length?`<div class="pm-merged"><small>${t('merged')}</small>${merged.map(item=>`
+      <div class="pm-merge-row"><p>${esc(item.value)}</p>
+      ${item.source?`<small>${t(item.source.type)} · ${date(item.source.time,true)}</small>
+      <blockquote>${esc(item.source.quote)}</blockquote>`:`<small>${t('owner')} · ${date(item.updated)}</small>`}
+      <button type="button" data-mem="split" data-id="${item.id}" data-revision="${item.revision}">${t('split')}</button></div>`).join('')}</div>`:'';
+    const similarHTML=similar.length?`<div class="pm-similar"><small>${t('similar')}</small>${similar.map(item=>`
+      <div class="pm-merge-row"><p>${esc(item.value)}</p>
+      <button type="button" data-mem="merge" data-id="${item.id}" data-revision="${item.revision}">${t('merge')}</button></div>`).join('')}
+      <p>${t('mergeHelp')}</p></div>`:'';
+    return `<div class="pm-evidence">${history.map(({source,updated,value,scope},i)=>`
+      ${i?`<small>${t('history')} · ${date(updated)}</small><p>${esc(value)}${scope?` <span class="pm-scope">${esc(scope)}</span>`:''}</p>`:''}
       ${source?`<small>${t(source.type)} · ${date(source.time,true)}</small>
         <blockquote>${esc(source.quote)}</blockquote>
         ${source.type==='notes'?`<button type="button" data-mem="source" data-index="${i}">${t('original')}</button>`:''}`:
         `<small>${t('owner')} · ${date(updated)}</small>`}`).join('')}
+      ${mergedHTML}${similarHTML}
       <div class="pm-actions">${button('edit',review(selected)?'confirm':'edit')}${button('forget')}</div></div>`;
+  }
+
+  function conflicts(){
+    if(!state.conflicts?.length)return '';
+    return `<section class="pm-conflicts"><h2>${t('conflicts')}</h2><p>${t('conflictExplain')}</p>${state.conflicts.map(row=>`
+      <article class="pm-conflict" data-conflict="${row.id}">
+        <div class="pm-compare">
+          <div><small>${t('current')}</small><p>${esc(row.current.value)}${row.current.scope?` <span class="pm-scope">${esc(row.current.scope)}</span>`:''}</p></div>
+          <div><small>${t('proposed')}</small><p>${esc(row.value)}${row.scope?` <span class="pm-scope">${esc(row.scope)}</span>`:''}</p></div>
+        </div>
+        <small>${t(row.source.type)} · ${date(row.source.time,true)}</small>
+        <blockquote>${esc(row.source.quote)}</blockquote>
+        <div class="pm-actions">
+          <button type="button" class="pm-primary" data-mem="resolve-replace" data-id="${row.id}" data-revision="${row.revision}">${t('useNew')}</button>
+          <button type="button" data-mem="resolve-keep" data-id="${row.id}" data-revision="${row.revision}">${t('keepBoth')}</button>
+          <button type="button" data-mem="resolve-discard" data-id="${row.id}" data-revision="${row.revision}">${t('discard')}</button>
+        </div>
+      </article>`).join('')}</section>`;
   }
   function section(key){
     const rows=state.items.filter(row=>row.section===key);
@@ -78,11 +107,14 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     return `<section class="pm-list"><h2>${t(key)}</h2>${rows.map(row=>{
       const open=selected?.id===row.id;
       const owners=state.grants.filter(g=>g.selection.some(rule=>match(rule,row))).map(g=>esc(g.name));
-      const caption=[row.until?t('until')+' · '+date(row.until,true):date(row.updated),review(row)?t('private'):row.basis==='owner'?t('owner'):'',
+      const caption=[row.scope?esc(row.scope):'',row.until?t('until')+' · '+date(row.until,true):date(row.updated),review(row)?t('private'):row.basis==='owner'?t('owner'):'',
         owners.length?t('sharing')+' '+owners.join(', '):''].filter(Boolean).join(' · ');
+      const forgetPanel=`<div class="pm-panel"><p>${t('forgetAsk')}</p>
+        ${row.topic?`<label class="pm-check"><input type="checkbox" name="preventAgain"> ${t('forgetAgain')}</label>`:''}
+        <div class="pm-actions">${button('remove','forget')}${button('cancel')}</div></div>`;
       return `<article data-id="${row.id}"><button class="pm-row" type="button" data-mem="read" aria-expanded="${open}">
         <span>${esc(row.value)}<small>${caption}</small></span><span aria-hidden="true">›</span></button>
-        ${open?mode==='edit'?form():mode==='forget'?`<div class="pm-panel"><p>${t('forgetAsk')}</p><div class="pm-actions">${button('remove','forget')}${button('cancel')}</div></div>`:evidence():''}</article>`;
+        ${open?mode==='edit'?form():mode==='forget'?forgetPanel:evidence():''}</article>`;
     }).join('')}</section>`;
   }
   function render(){
@@ -97,6 +129,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${state.paused?`<p>${t('paused')}</p>`:''}
         ${state.jobs.queued||state.jobs.processing?`<p role="status">${t('processing')}</p>`:''}
         ${state.jobs.failed?button('retry'):''}
+        ${conflicts()}
         ${section('now')}${section('ongoing')}
         ${!state.items.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:''}
       `}</div></div>`;
@@ -107,7 +140,13 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const box=root.querySelector('[data-pm-error]');
     if(box)box.innerHTML=t('error')+' '+button('again');
   }
-  function reset(){selected=history=credential=undefined;mode='';error=false;serial++;}
+  function reset(){selected=history=credential=undefined;merged=[];similar=[];mode='';error=false;serial++;}
+  async function loadDetail(id,seq=serial){
+    const result=await request(null,'/'+id);
+    if(!live()||serial!==seq)return false;
+    history=result.history||[];merged=result.merged||[];similar=result.similar||[];
+    return true;
+  }
   function schedule(){
     clearTimeout(timer);
     if(!state||!live()||mode)return;
@@ -128,6 +167,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   }
   async function submit(body){
     if(!live()||busy)return;
+    const stay=body.action==='merge'||body.action==='split'?selected?.id:null;
     serial++;busy=true;
     const container=root.querySelector('.pm-body');
     container.inert=true;
@@ -136,7 +176,15 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       if(!live())return;
       reset();
       if(body.action==='grant'){mode='access';credential=next.token;}
-      else {state=next;if(body.action==='revoke')mode='access';}
+      else {
+        state=next;
+        if(body.action==='revoke')mode='access';
+        if(stay){
+          selected=state.items.find(row=>row.id===stay);
+          mode=selected?'read':'';
+          if(selected){try{await loadDetail(selected.id,serial);}catch{if(live())error=true;}}
+        }
+      }
       render();schedule();
     }catch{if(live())showError();}
     finally{busy=false;container.inert=false;}
@@ -162,7 +210,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     if(form.dataset.pm==='settings')return void submit({action:'settings',settings:{notes:fields.has('notes'),messages:fields.has('messages'),
       chat:fields.has('chat'),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}});
     if(form.dataset.pm==='save')return void submit({action:'save',...(selected?{id:selected.id,revision:selected.revision}:{}),
-      value:fields.get('value'),section:fields.get('section'),...(fields.get('section')==='now'?{until:new Date(fields.get('until')).toISOString()}:{})});
+      value:fields.get('value'),scope:fields.get('scope').trim(),section:fields.get('section'),...(fields.get('section')==='now'?{until:new Date(fields.get('until')).toISOString()}:{})});
     if(form.dataset.pm==='grant'){
       const selection=available().filter(r=>fields.getAll('item').includes(r.id))
         .map(({id,revision})=>({id,revision,follow:fields.getAll('follow').includes(id)}));
@@ -179,14 +227,20 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     }
     if(action==='retry')return submit({action:'retry'});
     if(action==='revoke')return submit({action:'revoke',id:control.closest('article').dataset.grant});
-    if(action==='remove')return submit({action:'forget',id:selected.id,revision:selected.revision});
+    if(action.startsWith('resolve-'))return submit({action:'resolve',id:control.dataset.id,revision:Number(control.dataset.revision),resolution:action.slice(8)});
+    if(action==='merge')return submit({action:'merge',id:control.dataset.id,revision:Number(control.dataset.revision),into:selected.id,into_revision:selected.revision});
+    if(action==='split')return submit({action:'split',id:control.dataset.id,revision:Number(control.dataset.revision)});
+    if(action==='remove'){
+      const preventAgain=!!control.closest('.pm-panel')?.querySelector('input[name=preventAgain]')?.checked;
+      return submit({action:'forget',id:selected.id,revision:selected.revision,...(preventAgain?{prevent_again:true}:{})});
+    }
     if(action==='export'){
       const picked=new FormData(control.form).getAll('item');
       const rows=available().filter(r=>picked.includes(r.id));
       if(!rows.length)return;
       const content=['# About me',...['now','ongoing'].flatMap(key=>{
         const items=rows.filter(row=>row.section===key);
-        return items.length?['## '+activeTranslator()('personal.'+key),...items.map(r=>'- '+r.value.replace(/\s+/gu,' ')+(r.until?' ('+r.until+')':''))]:[];
+        return items.length?['## '+activeTranslator()('personal.'+key),...items.map(r=>'- '+r.value.replace(/\s+/gu,' ')+(r.scope?' ['+r.scope+']':'')+(r.until?' ('+r.until+')':''))]:[];
       })].join('\n\n');
       const link=document.createElement('a');
       link.href=URL.createObjectURL(new Blob([content],{type:'text/markdown'}));link.download='ABOUT.md';link.click();
@@ -203,11 +257,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       selected=state.items.find(row=>row.id===id);
       const seq=serial;
       render();
-      try{
-        const result=await request(null,'/'+id);
-        if(!live()||serial!==seq)return;
-        history=result.history;
-      }catch{if(!live()||serial!==seq)return;error=true;}
+      try{await loadDetail(id,seq);}catch{if(!live()||serial!==seq)return;error=true;}
     }
     render();
   },{signal});
