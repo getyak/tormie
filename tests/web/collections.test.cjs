@@ -88,6 +88,7 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   await person.locator('button[type=submit]').click();
   await person.locator('dd').filter({hasText:'Saturday walks'}).waitFor();
   assert.equal(await p.locator('.cl-event').count(),2);
+  assert.equal(await person.locator('[data-contact=edit], [data-contact=undo]').count(),0);
   await shot('contact-saved');
   await action('contact').click();
   assert.equal(await person.locator('input[name=tags]').inputValue(),'Hiking, Fishing');

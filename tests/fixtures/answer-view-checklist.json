@@ -1,0 +1,74 @@
+{
+  "id": "facade00-0000-4000-8000-000000000007",
+  "role": "assistant",
+  "status": "complete",
+  "text": "A quiet weekend can start with three small steps.",
+  "created_at": "2026-12-31T08:00:00Z",
+  "citation_sources": [],
+  "answer_view": {
+    "version": 1,
+    "dates": {},
+    "refs": {},
+    "spec": {
+      "root": "plan",
+      "state": {
+        "step1": false,
+        "step2": false,
+        "step3": false
+      },
+      "elements": {
+        "plan": {
+          "type": "Stack",
+          "props": {},
+          "children": [
+            "title",
+            "intro",
+            "steps"
+          ]
+        },
+        "title": {
+          "type": "Heading",
+          "props": {
+            "text": "A quiet weekend",
+            "level": 1
+          }
+        },
+        "intro": {
+          "type": "Text",
+          "props": {
+            "text": "Three small steps, ticked only on this device."
+          }
+        },
+        "steps": {
+          "type": "Checklist",
+          "props": {
+            "label": "Try these in order",
+            "items": [
+              {
+                "id": "one",
+                "label": "Put the phone in another room",
+                "checked": {
+                  "$bindState": "/step1"
+                }
+              },
+              {
+                "id": "two",
+                "label": "Make a pot of tea",
+                "checked": {
+                  "$bindState": "/step2"
+                }
+              },
+              {
+                "id": "three",
+                "label": "Walk to the river",
+                "checked": {
+                  "$bindState": "/step3"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

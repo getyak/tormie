@@ -30,6 +30,10 @@ struct RecordReminder: Codable, Identifiable, Equatable, Sendable {
     self.phase = .preparing; self.sound = sound
   }
   var notificationID: String { "tormie.reminder." + id.uuidString.lowercased() }
+  func isScheduled(for cardID: UUID, account: SystemCaptureAccount, recordID: String, version: Int) -> Bool {
+    phase == .scheduled && id == cardID && self.account == account
+      && self.recordID == recordID.lowercased() && self.version == version
+  }
   func canAct(in context: SystemCaptureContext) -> Bool {
     account == context.account && generation == context.generation && phase == .scheduled && context.expiresAt > Date()
   }

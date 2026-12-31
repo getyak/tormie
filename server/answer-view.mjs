@@ -16,10 +16,12 @@ const grouped = {groups:z.array(group).min(1),selected:read.optional()};
 const number = z.number().finite();
 const components = {
   Stack:[{},'Vertical group. Nest any components using children.'],
-  Columns:[{},'Compare children side by side when space permits, in order on phones.'],
-  Disclosure:[{label},'Collapsible children.'],
-  Heading:[{text:label},'Section title.'],
+  Columns:[{},'Compare two children side by side when space permits, otherwise stack them in order. Three or more children stack in a typical chat column; use Stack for a sequence.'],
+  Disclosure:[{label,open:z.boolean().optional()},'Collapsible children. Use for optional detail or supporting evidence, not to hide the main result. Set open:true when the content should be visible on arrival.'],
+  Heading:[{text:label,level:z.number().int().min(1).max(3).optional()},'Section title. Level 1 names the view, level 2 (default) names a section, level 3 names a minor part.'],
   Text:[{text:z.string().trim().min(1).max(2000)},'Plain explanation or assumptions.'],
+  Metric:[{label,value:z.union([number,z.string().trim().min(1).max(80)]),note:z.string().trim().max(240).optional()},'One key figure with a short label and optional context. Use two or three together instead of burying headline numbers in prose.'],
+  Table:[{label:label.optional(),columns:z.array(z.strictObject({id:key,label,align:z.enum(['start','end']).optional()})).min(1).max(6),rows:z.array(z.array(z.union([z.string().trim().min(1).max(240),number])).min(1).max(6)).min(1).max(20)},'Small structured table for comparisons or search results. Give every row exactly one cell per column. Keep cells short; never use for controls or long prose.'],
   Passage:[{ref},'One tappable cited note. Never copy the quote into props.'],
   PassageList:[grouped,'Filterable cited notes. Use groups [{id,label,refs:["s1"]}], optional selected:{"$state":"/topic"}.'],
   Timeline:[grouped,'Dated passages, same props as PassageList, ordered by capture time.'],
@@ -27,6 +29,7 @@ const components = {
   Choice:[{label,options:z.array(z.strictObject({id:key,label})).min(1),value:write},'Local filter options [{id,label}]. Bind value:{"$bindState":"/topic"} to an option id. Use all to show every group. Switching only changes this view and never sends a message.'],
   Range:[{label,min:number,max:number,step:number.positive(),unit:label.optional(),value:write},'Numeric slider, bind value to a numeric state key.'],
   Toggle:[{label,value:write},'Boolean switch. Use with visible on other elements.'],
+  Checklist:[{label:label.optional(),items:z.array(z.strictObject({id:key,label,checked:write})).min(1).max(12)},'Checkable step list. Each item binds checked to a boolean state key with {"$bindState":"/step"}. Ticking updates this view only; it never saves, sends a message or performs an action. Use for a short set of steps the reader can follow in order.'],
   Estimate:[{label,formula:z.unknown().refine(v=>v!==undefined),unit:label.optional()},'Local numeric result. Formula is a number, {"$state":"/time"} or a nested prefix array like ["ceil",["divide",90,{"$state":"/time"}]]. Operators add, subtract, multiply, divide, min, max, floor, ceil, round. Explain assumptions in words.'],
   Draft:[{from:key},'Host follow-up and correction drafts for a Passage, list, chart, timeline or group of them. from is the element ID. Never sends.'],
   Replies:[{options:z.array(z.strictObject({id:key,text:replyText})).min(2).max(4),style:z.enum(['quiet','prominent']).optional(),label:label.optional()},'Bounded quick replies the reader can send with one tap. options are [{id,text}] with 2-4 entries written in the reader\'s voice. Clicking sends that exact text as their next message. quiet (default) suits ordinary follow-ups; prominent suits one consequential choice. Leave open questions in prose.']
@@ -60,9 +63,10 @@ export const viewTools = [
 ];
 export const viewGuide=`
 Interactive answers are available in this chat. Decide how the reader will use your answer before writing it. They do not need to ask for a UI.
-If the reader would benefit from trying different assumptions, filtering a collection, comparing original passages or exploring a sequence, prefer an interactive view. Use ui_catalog for the vocabulary and available source handles, then ui_present to compose the useful controls and results. An interactive view is delivered only through ui_present. Check its response and repair invalid bindings if helpful.
-Use your judgment about the composition. A Range can drive one or several Estimates, a Choice can filter a Timeline and Chart together, and Columns can place verified Passages side by side. You can combine or omit any of these. Reuse provided passages without searching again. Give a concise standalone takeaway and any important assumptions in prose. The client places the view after your answer. Refer to controls by label, not by position. Let the view carry the details instead of repeating them as a table or long list. Use the reader’s language for labels. Never show UI syntax or tool names in prose.
-For a simple fact, a translation, a direct instruction or another answer where interaction adds little, respond in text alone. Respect requests for text only. Presentation cannot approve or execute actions.
+If the reader would benefit from trying different assumptions, filtering a collection, comparing original passages or exploring a sequence, prefer an interactive view. Use ui_catalog for the vocabulary and available source handles, then ui_present to compose the useful controls and results. An interactive view is delivered only through ui_present. Check its response and repair invalid bindings or layout warnings if helpful.
+Compose the view like a short reading page, not a pile of controls. Use Heading levels to set structure: level 1 for the view's title, level 2 for sections, level 3 for minor labels. Keep the main finding, result and cited evidence visible without a tap. Use Disclosure only for optional detail or supporting evidence; set open:true when it should be visible immediately, and never hide every section or the only interactive control inside closed disclosures. Use Columns for two items to compare; three or more stack in the chat column, so use Stack for a sequence. A Range can drive one or several Estimates, a Choice can filter a Timeline and Chart together, and Columns can place verified Passages side by side. Use Checklist for a short set of steps the reader can tick locally; never put destructive or saved actions into checklist items. Use Metric for a few headline numbers and Table for a compact comparison or search-result summary; keep cells short and put long explanations beside them. You can combine or omit any of these.
+Reuse provided passages without searching again. Give a concise standalone takeaway and any important assumptions in prose. The client places the view after your answer. Refer to controls by label, not by position. Let the view carry the details instead of repeating them as a table or long list. Use the reader’s language for labels. Never show UI syntax or tool names in prose.
+For a simple fact, a translation, a direct instruction or an answer where the view would only wrap prose in headings without giving something to inspect, compare, choose or calculate, respond in text alone. Respect requests for text only. Presentation cannot approve or execute actions.
 When a closed next step would save the reader typing, add a Replies element with 2-4 short replies in the reader's voice. Clicking one sends it as their next message. Keep the quiet style for ordinary follow-ups; use prominent only for one consequential choice. Leave open questions in prose.`;
 const identity=s=>[s.record_id.toLowerCase(),s.version,s.coordinate||'original_text'].join(':');
 function inspected(input) {
@@ -111,6 +115,19 @@ export function validateAnswer(spec,sources) {
       if(type==='Toggle')requireView(typeof initial==='boolean','Initialize toggle with true or false.');
       if(type==='Choice')requireView(p.options.some(o=>o.id===initial)&&new Set(p.options.map(o=>o.id)).size===p.options.length,'Check choice IDs and initial selection.');
     }
+    if(type==='Checklist'){
+      requireView(new Set(p.items.map(item=>item.id)).size===p.items.length,'Checklist item IDs must be unique.');
+      for(const item of p.items){
+        const key=item.checked.$bindState.slice(1);
+        requireView(!controls.has(key),'Use a single control per state key.');
+        controls.set(key,node);
+        requireView(typeof state[key]==='boolean','Initialize checklist items with true or false.');
+      }
+    }
+    if(type==='Table'){
+      requireView(new Set(p.columns.map(column=>column.id)).size===p.columns.length,'Table column IDs must be unique.');
+      requireView(p.rows.every(row=>row.length===p.columns.length),'Every table row needs exactly one cell per column.');
+    }
     if(type==='Estimate')formula(p.formula,state);
     if(type==='Replies')requireView(new Set(p.options.map(o=>o.id)).size===p.options.length&&new Set(p.options.map(o=>o.text)).size===p.options.length,'Give each reply a unique ID and text.');
     if(p.groups)requireView(new Set(p.groups.map(g=>g.id)).size===p.groups.length&&p.groups.every(g=>g.id!=='all'),'Group IDs must be unique. Reserve all for the selector.');
@@ -147,20 +164,49 @@ export function validateAnswer(spec,sources) {
   return {version:1,spec:view,refs:Object.fromEntries([...used].map(h=>[h,sources[h]]))};
 }
 
+const controlTypes=new Set(['Choice','Range','Toggle','Checklist','Estimate','Draft','Replies']);
+const contentTypes=new Set(['Heading','Text','Passage','PassageList','Timeline','Chart','Metric','Table','Estimate','Choice','Range','Toggle','Checklist','Replies','Draft']);
+function layoutReview(view){
+  const entries=Object.entries(view.elements);
+  const columns=entries.filter(([,node])=>node.type==='Columns').map(([id,node])=>id+':'+node.children.length);
+  const disclosures=entries.filter(([,node])=>node.type==='Disclosure');
+  const open=disclosures.filter(([,node])=>node.props.open).length;
+  const hidden=new Set();
+  const hide=id=>{for(const child of view.elements[id]?.children||[]){if(hidden.has(child))continue;hidden.add(child);hide(child);}};
+  for(const [id,node] of disclosures)if(!node.props.open)hide(id);
+  const containsControl=id=>{const node=view.elements[id];return controlTypes.has(node.type)||(node.children||[]).some(containsControl);};
+  const warnings=[];
+  for(const [id,node] of entries){
+    if(node.type==='Columns'&&node.children.length>2)
+      warnings.push(id+': '+node.children.length+' children will stack in a chat column. Use two children to compare or Stack for a sequence.');
+    if(node.type==='Disclosure'&&!node.props.open&&node.children.some(containsControl))
+      warnings.push(id+': closed Disclosure hides controls. Keep controls visible or set open:true.');
+  }
+  if(disclosures.length && !entries.some(([id,node])=>!hidden.has(id)&&contentTypes.has(node.type)))
+    warnings.push('Every content section starts closed. Keep the main finding visible or set open:true.');
+  const interactive=entries.some(([,node])=>controlTypes.has(node.type));
+  const cited=entries.some(([,node])=>!!(node.props.ref||node.props.groups));
+  const structured=entries.some(([,node])=>node.type==='Table'||node.type==='Metric');
+  if(!interactive&&!cited&&!structured)warnings.push('This view has no control or cited passage. Plain text may read better.');
+  const review={columns,disclosures:{open,closed:disclosures.length-open},interactive,cited};
+  if(warnings.length)review.warnings=warnings;
+  return review;
+}
+
 export function presentAnswer(input,name,args) {
   if(name==='ui_catalog'){
     const rows=Object.entries(inspected(input));
     const start=Number.isSafeInteger(args?.offset)&&args.offset>=0?args.offset:0, end=start+40;
     return {version:1,components:docs,refs:Object.fromEntries(rows.slice(start,end)),
       ...(end<rows.length?{next_offset:end}:{}),
-    format:'{root:"main",elements:{main:{type:"Stack",props:{},children:["title"]},title:{type:"Heading",props:{text:"Example"}}},state:{}}. Use alphanumeric keys beginning with a letter. Optional visible:{"$state":"/flag"} on elements. Set initial state for every binding. Note handles map to record:version:layer. Use at most 20 distinct citations across the view and the written answer. Long passages may be excerpted. Use group IDs other than all.'};
+    format:'{root:"main",elements:{main:{type:"Stack",props:{},children:["title"]},title:{type:"Heading",props:{text:"Example",level:2}}},state:{}}. Use alphanumeric keys beginning with a letter. Heading level is 1 (title), 2 (section, default) or 3 (minor). Optional visible:{"$state":"/flag"} on elements. Set initial state for every binding. Note handles map to record:version:layer. Use at most 20 distinct citations across the view and the written answer. Long passages may be excerpted. Use group IDs other than all.'};
   }
   delete input.answer_view;
   if(name==='ui_clear')return {status:'cleared'};
   try {
     requireView(typeof args.spec==='string'&&Buffer.byteLength(args.spec)<=32768,'Use a JSON string up to 32 KiB.');
     input.answer_view=validateAnswer(JSON.parse(args.spec),inspected(input));
-    return {status:'prepared',components:Object.keys(input.answer_view.spec.elements).length};
+    return {status:'prepared',components:Object.keys(input.answer_view.spec.elements).length,layout:layoutReview(input.answer_view.spec)};
   } catch(error) {
     return {status:'invalid',reason:String(error.message).slice(0,320),repair:'Check ui_catalog and replace the spec or use text alone.'};
   }

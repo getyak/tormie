@@ -373,3 +373,16 @@ test('Memory only returns a dedicated profile credential on explicit grant creat
   await assert.rejects(issue());
  }
 });
+
+test('conversation card decisions use only their named POST endpoints',async()=>{
+ const f=fixture(),body={card_id:id},headers={'idempotency-key':'card-receipt'};
+ for(const [prefix,actions] of [['personal-memory/cards',['save','undo','dismiss']],['library/collections/cards',['save','undo','dismiss','refresh']],['library/contacts',['undo']]]){
+  for(const action of actions){
+   const path='/'+prefix+'/'+action;
+   await handleAccountAPI({...f,path,method:'POST',body,headers});
+   assert.deepEqual(f.calls.at(-1),{path:path.slice(1),options:{method:'POST',body,receipt:'card-receipt',chatTools:false},epoch:7});
+   await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+  }
+  await assert.rejects(handleAccountAPI({...f,path:'/'+prefix+'/unknown',method:'POST',body,headers}));
+ }
+});

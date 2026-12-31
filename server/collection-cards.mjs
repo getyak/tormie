@@ -8,8 +8,8 @@ const profile=z.strictObject({
   summary:z.string().trim().max(1000),
   fields:z.record(z.string(),z.unknown())
 });
-const save=z.strictObject({card_id:id,profile});
-const cardID=z.strictObject({card_id:id});
+const cardID=z.strictObject({card_id:id,expected_revision:z.number().int().positive().optional()});
+const save=cardID.extend({profile});
 const putTool=collectionTools.find(tool=>tool.action==='put');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -88,15 +88,24 @@ export class CollectionCards {
     for(const card of drafts||[])
       this.db.prepare('INSERT INTO collection_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));
   }
+  refresh(user,card){
+    if(card.state!=='saved'||!card.target?.id)return card;
+    if(card.source?.record_id&&this.collections.library.isExcluded(user,card.source.record_id))return null;
+    const entry=this.collections.entry(user,card.target.id);
+    if(!entry||entry.category!==card.category?.id)return null;
+    if(entry.revision<=card.target.revision)return card;
+    const snapshot=this.snapshotEntry(user,entry);
+    return snapshot?{...card,...snapshot,previous:null}:null;
+  }
   cards(user,message){
     return this.db.prepare('SELECT data FROM collection_cards WHERE user_id=? AND message_id=? ORDER BY rowid')
-      .all(user,message).map(row=>JSON.parse(row.data));
+      .all(user,message).map(row=>this.refresh(user,JSON.parse(row.data))).filter(Boolean);
   }
   recent(user,conversationId,limit=3){
     return this.db.prepare(`SELECT cc.data FROM collection_cards cc
       JOIN messages m ON m.id=cc.message_id AND m.user_id=cc.user_id
       WHERE cc.user_id=? AND m.conversation_id=? AND m.role='assistant'
-      ORDER BY cc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(row=>JSON.parse(row.data));
+      ORDER BY cc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(row=>this.refresh(user,JSON.parse(row.data))).filter(Boolean);
   }
   update(user,cardID,card){
     this.db.prepare('UPDATE collection_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(card),user,cardID);
@@ -110,11 +119,14 @@ export class CollectionCards {
     return this.collections.library.store.receipt(user,'collection-card:'+action,key,input,()=>{
       const row=this.db.prepare('SELECT * FROM collection_cards WHERE user_id=? AND id=?').get(user,input.card_id);
       if(!row)missing();
-      const card=JSON.parse(row.data);
+      const card=this.refresh(user,JSON.parse(row.data));
+      if(!card)missing();
+      if(!['refresh','dismiss'].includes(action)&&input.expected_revision!==card.target?.revision)changed();
       if(card.state==='dismissed'&&action==='dismiss')return card;
       if(action==='dismiss'){
-        card.state='dismissed';
-        return this.update(user,card.id,card);
+        const receipt={id:card.id,state:'dismissed',...(!card.category?.id?{}:{category:{id:card.category.id,name:card.category.name||''}}),
+          title:card.profile?.title||card.target?.title||''};
+        return this.update(user,card.id,receipt);
       }
       if(card.state==='dismissed')fail(409,'collection_card_changed','This card was dismissed.');
       const entry=this.collections.entry(user,card.target.id);

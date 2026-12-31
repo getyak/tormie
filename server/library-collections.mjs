@@ -108,6 +108,15 @@ export class LibraryCollections {
     }
     return {mode};
   }
+  entry(user,id){
+    const row=this.db.prepare(`SELECT e.* FROM collection_events e LEFT JOIN records r ON r.id=e.record_id AND r.user_id=e.user_id
+      WHERE e.user_id=? AND e.id=? AND ${visible}`).get(user,id);
+    if(!row)return null;
+    return {id:row.id,title:row.title,category:row.category,summary:row.summary,fields:JSON.parse(row.fields),
+      actor:row.actor,revision:row.revision,occurred_at:row.occurred_at,
+      ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
+      ...(row.template?{template:row.template}:{})};
+  }
   types(user){
     const map=new Map(defaults.map(t=>[t.id,t]));
     for(const row of this.db.prepare('SELECT spec FROM collection_types WHERE user_id=? ORDER BY rowid').all(user)){

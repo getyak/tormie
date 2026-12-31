@@ -315,6 +315,16 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   assert.equal(found('老码头', 'literal').length, 0);
 });
 
+test('related notes follow capture place metadata from a seed without widening unrelated places', t => {
+  const f = fixture(t);
+  const seed = f.add('今天散步很舒服。', { meta: { capture_context: { place_text: '老码头' } } });
+  const target = f.add('傍晚风很大。', { meta: { capture_context: { place_text: '老码头' } } });
+  const other = f.add('另一处风景。', { meta: { capture_context: { place_text: '山坡' } } });
+  const found = f.run('tormie_notes_related', { seeds: [ref(seed)], limit: 10 }, { budget: 10000 });
+  assert.ok(found.items.some(item => item.ref.record_id === target.id));
+  assert.equal(found.items.some(item => item.ref.record_id === other.id), false);
+});
+
 test('card search combines People aliases and relationships with capture place metadata', t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-place-'));
   const store = new Store(directory), library = new Library(store);

@@ -244,9 +244,57 @@ struct RecordSearchHit: Identifiable, Sendable {
     ("this morning", "today"), ("this afternoon", "today"), ("this evening", "today"),
   ]
 
-  static func localTimeClue(_ query: String, now: Date = Date(), calendar: Calendar = .current) -> (query: String, start: Date, end: Date)? {
+  static func explicitTimeClue(_ folded: String, calendar: Calendar) -> (query: String, start: Date, end: Date, explicit: Bool)? {
+    let patterns: [(String, String)] = [
+      ("(?<!\\d)(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?!\\d)", "day"),
+      ("(\\d{4})年(\\d{1,2})月(\\d{1,2})[日号號]?", "day"),
+      ("(\\d{4})年(\\d{1,2})月", "month"),
+    ]
+    var found: [(range: Range<String.Index>, start: Date, end: Date)] = []
+    for (pattern, kind) in patterns {
+      guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+      let ns = folded as NSString
+      for match in regex.matches(in: folded, range: NSRange(location: 0, length: ns.length)) {
+        guard let range = Range(match.range, in: folded) else { continue }
+        if found.contains(where: { $0.range.overlaps(range) }) { continue }
+        guard let yearRange = Range(match.range(at: 1), in: folded), let monthRange = Range(match.range(at: 2), in: folded),
+          let year = Int(folded[yearRange]), let month = Int(folded[monthRange]), year >= 1000, year <= 9999, month >= 1, month <= 12 else { continue }
+        var start: Date?
+        var end: Date?
+        if kind == "day" {
+          guard let dayRange = Range(match.range(at: 3), in: folded), let day = Int(folded[dayRange]), day >= 1, day <= 31 else { continue }
+          var components = DateComponents(); components.year = year; components.month = month; components.day = day
+          guard let date = calendar.date(from: components), let next = calendar.date(byAdding: .day, value: 1, to: date) else { continue }
+          let check = calendar.dateComponents([.year, .month, .day], from: date)
+          guard check.year == year, check.month == month, check.day == day else { continue }
+          start = date; end = next
+        } else {
+          var components = DateComponents(); components.year = year; components.month = month; components.day = 1
+          guard let date = calendar.date(from: components), let next = calendar.date(byAdding: .month, value: 1, to: date) else { continue }
+          start = date; end = next
+        }
+        if let start, let end { found.append((range, start, end)) }
+      }
+    }
+    guard !found.isEmpty else { return nil }
+    let sorted = found.sorted { folded.distance(from: $0.range.lowerBound, to: $0.range.upperBound) > folded.distance(from: $1.range.lowerBound, to: $1.range.upperBound) }
+    var chosen: [(range: Range<String.Index>, start: Date, end: Date)] = []
+    for item in sorted where !chosen.contains(where: { $0.range.overlaps(item.range) }) { chosen.append(item) }
+    let first = chosen[0]
+    guard chosen.allSatisfy({ $0.start == first.start && $0.end == first.end }) else { return nil }
+    let ordered = chosen.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    var residual = "", cursor = folded.startIndex
+    for item in ordered { residual += folded[cursor..<item.range.lowerBound]; cursor = item.range.upperBound }
+    residual += folded[cursor...]
+    let terms = residual.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。、；：,!?;:.")))
+    return (terms, first.start, first.end, true)
+  }
+
+  static func localTimeClue(_ query: String, now: Date = Date(), calendar: Calendar = .current) -> (query: String, start: Date, end: Date, explicit: Bool)? {
     let folded = fold(query)
     guard !folded.isEmpty else { return nil }
+    let explicit = explicitTimeClue(folded, calendar: calendar)
     var matches: [(range: Range<String.Index>, kind: String)] = []
     for (word, kind) in localTimeClues.sorted(by: { $0.0.count > $1.0.count }) {
       var searchStart = folded.startIndex
@@ -259,6 +307,10 @@ struct RecordSearchHit: Identifiable, Sendable {
         if matches.contains(where: { $0.range.overlaps(range) }) { continue }
         matches.append((range, kind))
       }
+    }
+    if let explicit {
+      if !matches.isEmpty { return nil }
+      return explicit
     }
     guard !matches.isEmpty else { return nil }
     let kinds = Set(matches.map(\.kind))
@@ -289,20 +341,22 @@ struct RecordSearchHit: Identifiable, Sendable {
     residual += folded[cursor...]
     let terms = residual.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。、；：,!?;:.")))
-    return (terms, start, end)
+    return (terms, start, end, false)
   }
 
   static func local(_ records: [ServiceRecord], query: String, filter: RecordSearchFilter,
     cutoff: Date?, excluding deleted: Set<String>, calendar: Calendar = .current, now: Date = Date()) -> [ServiceRecord] {
     let clue = localTimeClue(query, now: now, calendar: calendar)
-    let contentQuery = clue?.query ?? query
-    return records.filter { record in
-      guard !Task.isCancelled, !deleted.contains(record.id), filter.contains(record, cutoff: cutoff) else { return false }
-      if let clue {
+    let eligible = records.filter { !Task.isCancelled && !deleted.contains($0.id) && filter.contains($0, cutoff: cutoff) }
+    if let clue {
+      let ranged = eligible.filter { record in
         guard let captured = RecordTimestamp.date(record.capturedAt), captured >= clue.start, captured < clue.end else { return false }
+        return clue.query.isEmpty || matches(clue.query, in: record)
       }
-      return clue != nil && contentQuery.isEmpty ? true : matches(contentQuery, in: record)
+      if !ranged.isEmpty || !clue.explicit { return ranged }
+      return eligible.filter { matches(query, in: $0) }
     }
+    return eligible.filter { matches(query, in: $0) }
   }
 }
 
