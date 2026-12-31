@@ -1,0 +1,104 @@
+{
+  "id": "facade00-0000-4000-8000-000000000008",
+  "role": "assistant",
+  "status": "complete",
+  "text": "Three books come up most often in this year’s reading notes.",
+  "created_at": "2026-12-31T08:30:00Z",
+  "citation_sources": [],
+  "answer_view": {
+    "version": 1,
+    "dates": {},
+    "refs": {},
+    "spec": {
+      "root": "page",
+      "state": {},
+      "elements": {
+        "page": {
+          "type": "Stack",
+          "props": {},
+          "children": [
+            "title",
+            "metrics",
+            "books",
+            "note"
+          ]
+        },
+        "title": {
+          "type": "Heading",
+          "props": {
+            "text": "Reading notes, 2026",
+            "level": 1
+          }
+        },
+        "metrics": {
+          "type": "Columns",
+          "props": {},
+          "children": [
+            "mentioned",
+            "finished"
+          ]
+        },
+        "mentioned": {
+          "type": "Metric",
+          "props": {
+            "label": "Books mentioned",
+            "value": 12,
+            "note": "Across saved notes this year"
+          }
+        },
+        "finished": {
+          "type": "Metric",
+          "props": {
+            "label": "Finished",
+            "value": 8,
+            "note": "Two still in progress"
+          }
+        },
+        "books": {
+          "type": "Table",
+          "props": {
+            "label": "Books with the most mentions",
+            "columns": [
+              {
+                "id": "title",
+                "label": "Book"
+              },
+              {
+                "id": "mentions",
+                "label": "Mentions",
+                "align": "end"
+              },
+              {
+                "id": "status",
+                "label": "Status"
+              }
+            ],
+            "rows": [
+              [
+                "The Overstory",
+                6,
+                "Finished"
+              ],
+              [
+                "Piranesi",
+                4,
+                "Reading"
+              ],
+              [
+                "The Left Hand of Darkness",
+                3,
+                "Finished"
+              ]
+            ]
+          }
+        },
+        "note": {
+          "type": "Text",
+          "props": {
+            "text": "Counts describe these saved notes only."
+          }
+        }
+      }
+    }
+  }
+}

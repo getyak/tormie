@@ -315,6 +315,8 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   const peer = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } }, f.other.id);
   const photo = f.add('随手拍摄。', { kind: 'image', meta: { capture_context: { place_text: '老码头' } } });
   const audio = f.add('周会记录。', { kind: 'audio', meta: { capture_context: { selected_place: { id: 'osm:node/78', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'], latitude: 31.2, longitude: 121.4, precision: 'place' } } } });
+  const attachment = f.store.createAsset(f.user.id, { filename: '发票扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('synthetic') });
+  const fileNote = f.add('附件归档。', { kind: 'file', assets: [attachment], meta: { capture_context: { place_text: '老码头' } } });
   const found = (query, mode = 'auto') => f.run('tormie_notes_search', { query, mode }, { budget: 10000 }).items.map(item => item.ref.record_id);
   assert.ok(found('老码头').includes(typed.id));
   assert.ok(found('老码头 见闻').includes(typed.id));
@@ -326,7 +328,43 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   assert.ok(found('老码头 照片').includes(photo.id));
   assert.equal(found('老码头 照片').includes(typed.id), false);
   assert.ok(found('云栖公园 语音').includes(audio.id));
+  assert.ok(found('老码头 发票').includes(fileNote.id));
+  assert.equal(found('老码头 发票').includes(typed.id), false);
   assert.equal(found('老码头', 'literal').length, 0);
+});
+
+test('related notes follow capture place metadata from a seed without widening unrelated places', t => {
+  const f = fixture(t);
+  const seed = f.add('今天散步很舒服。', { meta: { capture_context: { place_text: '老码头' } } });
+  const target = f.add('傍晚风很大。', { meta: { capture_context: { place_text: '老码头' } } });
+  const other = f.add('另一处风景。', { meta: { capture_context: { place_text: '山坡' } } });
+  const found = f.run('tormie_notes_related', { seeds: [ref(seed)], limit: 10 }, { budget: 10000 });
+  assert.ok(found.items.some(item => item.ref.record_id === target.id));
+  assert.equal(found.items.some(item => item.ref.record_id === other.id), false);
+});
+
+test('card search combines People aliases and relationships with capture place metadata', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-place-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-place@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  let sequence = 0;
+  const add = (text, extra = {}) => store.createRecord(owner, { text, ...extra }, 'alias-place-' + (++sequence));
+  const found = (query, mode = 'auto') => tools.execute(owner, 'tormie_notes_search', { query, mode, limit: 10 }, { scope: { kind: 'library' }, budget: 10000 }).items;
+  const note = add('林晚秋推荐的散步路线。', { meta: { capture_context: { place_text: '老码头' } } });
+  const photo = add('林晚秋拍的傍晚。', { kind: 'image', meta: { capture_context: { place_text: '老码头' } } });
+  const other = add('林晚秋的会议记录。', { kind: 'audio', meta: { capture_context: { place_text: '老码头' } } });
+  library.collections.settings(owner, { mode: 'read' });
+  library.contacts.decide(owner, 'save', { profile: { name: '林晚秋', alias: '阿晚', relationship: '书友', tags: [], company: '', email: '', phone: '', notes: '' } }, randomUUID());
+  assert.ok(found('阿晚 老码头').some(item => item.ref.record_id === note.id));
+  assert.ok(found('书友 老码头').some(item => item.ref.record_id === note.id));
+  assert.ok(found('阿晚 老码头 照片').some(item => item.ref.record_id === photo.id));
+  assert.equal(found('阿晚 老码头 照片').some(item => item.ref.record_id === other.id), false);
+  assert.equal(found('阿晚 老码头', 'literal').length, 0);
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(found('阿晚 老码头').length, 0);
 });
 
 test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {

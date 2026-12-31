@@ -107,3 +107,102 @@ test('large inspected sets stay pageable and a view-only citation keeps its scop
     [last.refs.s41,last.refs.s41,randomUUID()+':1:original_text']);
   assert.deepEqual(result,[{...inspected[40],quote:'sample'}]);
 });
+
+test('Heading levels and Disclosure.open are typed and layout review warns before the reader sees a broken page',()=>{
+  const turn=input();
+  const heading=(props)=>({root:'root',elements:{root:{type:'Heading',props}}});
+  assert.ok(validateAnswer(heading({text:'Page',level:1}),{}));
+  assert.ok(validateAnswer(heading({text:'Page',level:3}),{}));
+  assert.ok(validateAnswer(heading({text:'Page'}),{}));
+  for(const level of [0,4,1.5,'1'])assert.throws(()=>validateAnswer(heading({text:'Page',level}),{}));
+  const disclosure=(props)=>({root:'root',elements:{root:{type:'Disclosure',props,children:['text']},text:{type:'Text',props:{text:'Detail'}}}});
+  assert.ok(validateAnswer(disclosure({label:'Detail',open:true}),{}));
+  assert.ok(validateAnswer(disclosure({label:'Detail'}),{}));
+  assert.throws(()=>validateAnswer(disclosure({label:'Detail',open:'yes'}),{}));
+  assert.ok(presentAnswer(turn,'ui_catalog',{}).components.Heading.props.includes('level?'));
+  assert.ok(presentAnswer(turn,'ui_catalog',{}).components.Disclosure.props.includes('open?'));
+});
+test('ui_present reports layout risks without blocking the view',()=>{
+  const turn=input();
+  const passage={type:'Passage',props:{ref:'s1'}};
+  const text=value=>({type:'Text',props:{text:value}});
+  const three=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['cols']},
+    cols:{type:'Columns',props:{},children:['a','b','c']},
+    a:{...text('A'),type:'Passage',props:{ref:'s1'}},b:text('B'),c:text('C')
+  }});
+  assert.equal(three.status,'prepared');
+  assert.deepEqual(three.layout.columns,['cols:3']);
+  assert.ok(three.layout.warnings.some(w=>w.includes('3 children will stack')));
+  assert.ok(!three.layout.warnings.some(w=>w.includes('Plain text')));
+  const hidden=prepare(turn,{root:'root',state:{topic:'all'},elements:{
+    root:{type:'Disclosure',props:{label:'Filter'},children:['pick']},
+    pick:{type:'Choice',props:{label:'Topic',options:[{id:'all',label:'All'}],value:{$bindState:'/topic'}}}
+  }});
+  assert.equal(hidden.status,'prepared');
+  assert.equal(hidden.layout.disclosures.closed,1);
+  assert.ok(hidden.layout.warnings.some(w=>w.includes('closed Disclosure hides controls')));
+  assert.ok(hidden.layout.warnings.some(w=>w.includes('Every content section starts closed')));
+  assert.ok(!hidden.layout.warnings.some(w=>w.includes('Plain text')));
+  const prose=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['title','body']},
+    title:{type:'Heading',props:{text:'Summary',level:1}},body:text('Plain words.')
+  }});
+  assert.equal(prose.layout.interactive,false);
+  assert.equal(prose.layout.cited,false);
+  assert.ok(prose.layout.warnings.some(w=>w.includes('Plain text may read better')));
+  const good=prepare(turn,{root:'root',state:{open:true},elements:{
+    root:{type:'Stack',props:{},children:['title','cols','detail']},
+    title:{type:'Heading',props:{text:'Page',level:1}},
+    cols:{type:'Columns',props:{},children:['a','b']},
+    a:{...passage},b:text('B'),
+    detail:{type:'Disclosure',props:{label:'How this works',open:true},children:['basis']},
+    basis:text('Visible basis.')
+  }});
+  assert.equal(good.status,'prepared');
+  assert.deepEqual(good.layout,{columns:['cols:2'],disclosures:{open:1,closed:0},interactive:false,cited:true});
+});
+
+test('the shared reading-page fixture uses visible hierarchy and validates',()=>{
+  const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-reading.json',import.meta.url),'utf8'));
+  const {dates,...candidate}=view;
+  assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
+  assert.equal(view.spec.elements.title.props.level,1);
+  assert.equal(view.spec.elements.detail.props.open,true);
+});
+
+test('Checklist binds unique boolean state keys and validates with the shared fixture',()=>{
+  const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-checklist.json',import.meta.url),'utf8'));
+  const {dates,...candidate}=view;
+  assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
+  const checklist=items=>({root:'root',state:{a:false,b:true},elements:{root:{type:'Checklist',props:{label:'Steps',items}}}});
+  assert.ok(validateAnswer(checklist([{id:'one',label:'One',checked:{$bindState:'/a'}}]),{}));
+  assert.throws(()=>validateAnswer(checklist([{id:'one',label:'One',checked:{$bindState:'/a'}},{id:'one',label:'Two',checked:{$bindState:'/b'}}]),{}));
+  assert.throws(()=>validateAnswer(checklist([{id:'one',label:'One',checked:{$bindState:'/a'}},{id:'two',label:'Two',checked:{$bindState:'/a'}}]),{}));
+  assert.throws(()=>validateAnswer(checklist([{id:'one',label:'One',checked:{$bindState:'/missing'}}]),{}));
+  assert.throws(()=>validateAnswer(checklist([{id:'one',label:'One',checked:{$bindState:'/n'}}]),{}));
+  assert.throws(()=>validateAnswer(checklist([]),{}));
+  const turn=input();
+  const prepared=presentAnswer(turn,'ui_present',{spec:JSON.stringify(checklist([{id:'one',label:'One',checked:{$bindState:'/a'}}]))});
+  assert.equal(prepared.status,'prepared');
+  assert.equal(prepared.layout.interactive,true);
+  assert.ok(!prepared.layout.warnings?.some(w=>w.includes('Plain text')));
+});
+
+test('Metric and Table validate structured cells and the shared fixture matches the catalog',()=>{
+  const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-table.json',import.meta.url),'utf8'));
+  const {dates,...candidate}=view;
+  assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
+  const table=props=>({root:'root',elements:{root:{type:'Table',props}}});
+  const columns=[{id:'name',label:'Name'},{id:'count',label:'Count',align:'end'}];
+  assert.ok(validateAnswer(table({columns,rows:[['A',1],['B',2]]}),{}));
+  assert.throws(()=>validateAnswer(table({columns:[{id:'name',label:'A'},{id:'name',label:'B'}],rows:[['x','y']]}),{}));
+  assert.throws(()=>validateAnswer(table({columns,rows:[['A',1,2]]}),{}));
+  assert.throws(()=>validateAnswer(table({columns,rows:[]}),{}));
+  const turn=input();
+  const prepared=presentAnswer(turn,'ui_present',{spec:JSON.stringify({root:'root',elements:{root:{type:'Metric',props:{label:'Books',value:12}}}})});
+  assert.equal(prepared.status,'prepared');
+  assert.equal(prepared.layout.interactive,false);
+  assert.equal(prepared.layout.cited,false);
+  assert.ok(!prepared.layout.warnings?.some(w=>w.includes('Plain text')));
+});

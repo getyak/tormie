@@ -2945,22 +2945,157 @@ test('context status uses the last model input and separates excerpts from usage
   assert.deepEqual(states,['History compression interrupted','Condensing history…','History condensed · 2 omitted','Context usage unavailable','Last input 91% · Near input limit']);
 });
 
-test('Main schedule cards open the reviewed id and follow task changes without interpreting reply text',async t=>{
+test('Main schedule cards open the reviewed task and follow external task changes without interpreting reply text',async t=>{
  const {page}=await fixture(t);
  await page.evaluate(async()=>{
   syntheticMessages[0].schedule_cards=[{id:ids.record,title:'Synthetic <em>task</em>',state:'draft',version:1,
     timezone:'UTC',rrule:'DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1',scheduled_at:'2099-12-01T09:00:00Z'}];
   await makeChat({onAgentSpace:detail=>{window.opened=detail;}}).open({});
  });
- const card=page.locator('.chat-schedule-card');
- await card.click({timeout:4500});
- assert.match(await card.innerText(),/Review and enable/);
+ const card=page.locator('.task-card');
+ await card.waitFor();
  assert.equal(await card.locator('em').count(),0);
- assert.deepEqual(await page.evaluate(()=>opened),{agentID:'tormie',tab:'tasks',taskID:await page.evaluate(()=>ids.record)});
+ assert.match(await card.innerText(),/Synthetic <em>task/);
+ assert.equal(await card.getAttribute('data-task-state'),'draft');
+ await card.locator('[data-task-action="open"]').click();
+ assert.deepEqual(await page.evaluate(()=>window.opened),{agentID:'tormie',tab:'tasks',taskID:await page.evaluate(()=>ids.record)});
  await page.evaluate(()=>chat.updateTaskCard({...syntheticMessages[0].schedule_cards[0],version:2,enabled:true}));
+ await page.waitForFunction(()=>document.querySelector('.task-card')?.dataset.taskState==='active');
  assert.match(await card.innerText(),/Enabled/);
  await page.evaluate(()=>chat.updateTaskCard({id:ids.record,version:2,archived:true}));
- assert.equal(await card.count(),0);
+ await page.waitForFunction(()=>!document.querySelector('.task-card'));
+});
+
+for(const inspect of [false,true])test('a changed task requires review before '+(inspect?'reading instructions':'enabling a schedule'),async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const draft={id:ids.record,title:'Original task',state:'draft',version:1,timezone:'UTC',
+   rrule:'DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1',scheduled_at:'2099-12-01T09:00:00Z'};
+  syntheticMessages[0].schedule_cards=[draft];
+  const original=window.request;
+  window.taskWrites=0;
+  window.request=async(path,options={})=>{
+   if(path!=='/agents/tormie/tasks/'+ids.record)return original(path,options);
+   if(options.method==='PUT')window.taskWrites++;
+   return {task:{...draft,title:'Revised task',version:2,prompt:'Different instructions.',pending_review:true}};
+  };
+  await makeChat({}).open({});
+ });
+ const card=page.locator('.task-card');
+ await card.locator(inspect?'details.task-card-instructions>summary':'[data-task-action="enable"]').click();
+ await card.locator('.task-card-conflict').waitFor();
+ assert.equal(await page.evaluate(()=>window.taskWrites),0);
+ assert.match(await card.innerText(),/Revised task/);
+});
+
+test('a schedule card can inspect, enable, pause and edit the task in place with its version checked',async t=>{
+ const {page}=await fixture(t);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.evaluate(async()=>{
+  window.taskCalls=[];window.opened=null;
+  window.taskState={id:ids.record,agent_id:'tormie',version:1,title:'Synthetic <em>task</em>',prompt:'Check the synthetic weather.',
+    timezone:'UTC',rrule:'DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1',enabled:false,pending_review:true,
+    scheduled_at:'2099-12-01T09:00:00Z',next_run_at:null};
+  const original=window.request;
+  window.request=async(path,options={})=>{
+   if(path==='/agents/tormie/tasks/'+ids.record){
+    window.taskCalls.push({method:options.method||'GET',body:options.body&&structuredClone(options.body)});
+    if(options.method==='PUT'){
+     const body=options.body;
+     if(body.expected_version!==window.taskState.version)
+      throw Object.assign(new Error('Task changed on another device.'),{status:409,code:'version_conflict'});
+     window.taskState={...window.taskState,version:window.taskState.version+1,title:body.title,prompt:body.prompt,
+      rrule:body.rrule,enabled:body.enabled===true,pending_review:false,
+      next_run_at:body.enabled?'2099-12-01T09:00:00Z':null};
+     return {task:{...window.taskState}};
+    }
+    return {task:{...window.taskState}};
+   }
+   return original(path,options);
+  };
+  syntheticMessages[0].schedule_cards=[{id:ids.record,title:window.taskState.title,state:'draft',version:1,
+    timezone:'UTC',rrule:window.taskState.rrule,scheduled_at:'2099-12-01T09:00:00Z'}];
+  await makeChat({onAgentSpace:detail=>{window.opened=detail;}}).open({});
+ });
+ const card=page.locator('.task-card');
+ await card.waitFor();
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});});
+ const state=()=>card.getAttribute('data-task-state');
+ const form=()=>card.locator('form.task-card-editor');
+ const summary=card.locator('details.task-card-instructions>summary');
+ assert.equal(await state(),'draft');
+ assert.match(await card.innerText(),/Synthetic <em>task/);
+ await summary.click();
+ await card.getByText('Check the synthetic weather.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='GET').length),1);
+ await card.locator('[data-task-action="enable"]').click();
+ await page.waitForFunction(()=>document.querySelector('.task-card')?.dataset.taskState==='active');
+ let last=await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').at(-1));
+ assert.equal(last.body.enabled,true);
+ assert.equal(last.body.expected_version,1);
+ assert.equal(last.body.prompt,'Check the synthetic weather.');
+ assert.equal(await page.evaluate(()=>chat.visibleReply().schedule_cards[0].state),'active');
+ await card.locator('[data-task-action="pause"]').click();
+ await page.waitForFunction(()=>document.querySelector('.task-card')?.dataset.taskState==='paused');
+ last=await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').at(-1));
+ assert.equal(last.body.enabled,false);
+ assert.equal(last.body.expected_version,2);
+ await card.locator('[data-task-action="enable"]').click();
+ await page.waitForFunction(()=>document.querySelector('.task-card')?.dataset.taskState==='active');
+ await card.locator('[data-task-action="edit"]').click();
+ await form().waitFor();
+ assert.equal(await form().locator('[name=title]').inputValue(),'Synthetic <em>task</em>');
+ assert.equal(await form().locator('[name=prompt]').inputValue(),'Check the synthetic weather.');
+ assert.equal(await form().locator('[name=rule_start]').inputValue(),'2099-12-01T09:00');
+ assert.equal(await form().locator('[name=rule_zone]').inputValue(),'UTC');
+ assert.equal(await form().locator('[name=rule_repeat]').inputValue(),'RRULE:FREQ=DAILY;COUNT=1');
+ const putsBeforeEscape=await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').length);
+ await form().locator('[name=title]').fill('Discarded local title');
+ await form().locator('[name=title]').press('Escape');
+ await form().waitFor({state:'detached'});
+ assert.equal(await state(),'active');
+ assert.match(await card.innerText(),/Synthetic <em>task/);
+ assert.doesNotMatch(await card.innerText(),/Discarded local title/);
+ assert.equal(await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').length),putsBeforeEscape);
+ assert.equal(await card.locator('[data-task-action="edit"]').evaluate(el=>el===document.activeElement),true);
+ await card.locator('[data-task-action="edit"]').click();
+ await form().waitFor();
+ assert.equal(await form().locator('[name=title]').inputValue(),'Synthetic <em>task</em>');
+ await form().locator('[name=title]').fill('Synthetic edited task');
+ await page.evaluate(()=>chat.updateTaskCard({...window.taskState,title:'Changed while editing'}));
+ await form().waitFor();
+ assert.equal(await form().locator('[name=title]').inputValue(),'Synthetic edited task');
+ await form().locator('[name=prompt]').fill('Summarize the synthetic morning.');
+ await form().locator('[name=rule_start]').fill('2099-12-02T10:30');
+ await form().locator('[name=rule_repeat]').selectOption('RRULE:FREQ=WEEKLY');
+ await form().locator('[name=prompt]').press('Control+Enter');
+ await form().waitFor({state:'detached'});
+ assert.equal(await state(),'active');
+ assert.match(await card.innerText(),/Synthetic edited task/);
+ assert.match(await card.innerText(),/Weekly/);
+ last=await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').at(-1));
+ assert.equal(last.body.rrule,'DTSTART:20991202T103000Z\nRRULE:FREQ=WEEKLY');
+ assert.equal(last.body.expected_version,4);
+ assert.equal(last.body.enabled,true);
+ assert.equal(await page.evaluate(()=>chat.visibleReply().schedule_cards[0].title),'Synthetic edited task');
+ // Another device edits the task. Saving my draft must not overwrite blindly.
+ await page.evaluate(()=>{window.taskState={...window.taskState,version:10,title:'Latest from Mac',prompt:'Latest instructions.'};});
+ await card.locator('[data-task-action="edit"]').click();
+ await form().waitFor();
+ await form().locator('[name=title]').fill('My local title');
+ await form().locator('[data-task-action="save"]').click();
+ await card.locator('.task-card-conflict').waitFor();
+ assert.match(await card.locator('.task-card-conflict').innerText(),/Latest from Mac/);
+ assert.equal(await form().locator('[name=title]').inputValue(),'My local title');
+ await card.locator('[data-task-action="keep-draft"]').click();
+ await card.locator('.task-card-conflict').waitFor({state:'detached'});
+ await form().locator('[data-task-action="save"]').click();
+ await form().waitFor({state:'detached'});
+ last=await page.evaluate(()=>window.taskCalls.filter(c=>c.method==='PUT').at(-1));
+ assert.equal(last.body.expected_version,10);
+ assert.equal(last.body.title,'My local title');
+ assert.match(await card.innerText(),/My local title/);
+ assert.deepEqual(errors,[]);
 });
 
 test('Draft chat keeps scan coverage distinct from citations and reports missing text in Chinese',async t=>{
@@ -2996,6 +3131,37 @@ test('Draft chat keeps scan coverage distinct from citations and reports missing
   await page.getByText('已检查 2638 / 2638 条笔记 · 其中 2 条没有可读文字',{exact:true}).waitFor({timeout:5000});
   assert.equal(await status.count(),0);
   if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'scan-complete-zh.png')});
+});
+
+test('place cards expand saved notes and open the exact cited version',async t=>{
+ const {page}=await fixture(t);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.evaluate(async()=>{
+  syntheticMessages=[{id:crypto.randomUUID(),role:'assistant',text:'Two notes in Kyoto.',status:'complete',created_at:'2026-12-31T03:00:00Z',
+   place_cards:[{id:'aaaaaaaa-1111-4111-8111-111111111111',state:'saved',places:[{id:'wikidata:Q34600',label:'Kyoto',category:'City',detail:'Kyoto Prefecture, Japan',count:2,notes:[
+    {id:'11111111-1111-4111-8111-111111111111',title:'A quiet morning in Kyoto.',captured_at:'2026-12-31T02:00:00Z',version:3,quote:'A quiet morning in Kyoto.'},
+    {id:'22222222-1111-4111-8111-111111111111',title:'Tea by the river.',captured_at:'2026-12-30T02:00:00Z',version:2,quote:'Tea by the river.'}]}]}]}];
+  await makeChat().open();
+ });
+ const card=page.locator('.place-card');
+ await card.waitFor({timeout:5000});
+ await card.locator('details.place-row summary').click();
+ await card.locator('.place-note').first().waitFor({timeout:5000});
+ assert.equal(await card.locator('.place-note').count(),2);
+ await card.locator('.place-note').first().click();
+ const source=await page.evaluate(()=>originals[0][0]);
+ assert.equal(source.record_id,'11111111-1111-4111-8111-111111111111');
+ assert.equal(source.version,3);
+ assert.equal(source.quote,'A quiet morning in Kyoto.');
+ await page.evaluate(async()=>{
+  syntheticMessages[0]={...syntheticMessages[0],text:syntheticMessages[0].text+' '};
+  syntheticMessages.push({id:crypto.randomUUID(),role:'assistant',text:'Another quiet note.',status:'complete',created_at:'2026-12-31T04:00:00Z'});
+  await chat.refresh();
+ });
+ await page.getByText('Another quiet note.',{exact:true}).waitFor({timeout:5000});
+ assert.equal(await card.locator('details.place-row[open]').count(),1);
+ assert.equal(await card.locator('.place-note').count(),2);
+ assert.deepEqual(errors,[]);
 });
 
 test('json-render conversation keeps notes quiet, filters locally and only appends a draft',async t=>{
@@ -3036,6 +3202,105 @@ test('json-render conversation keeps notes quiet, filters locally and only appen
   await root.locator('.av-reset').click();
   assert.equal(await root.locator('.av-bar').count(),2);
   assert.equal(await root.locator('output').innerText(),'8 evenings');
+  await root.getByText('Rehearsal',{exact:true}).first().click();
+  await root.locator('input[type=range]').press('ArrowRight');
+  assert.equal(await root.locator('.av-note').count(),1);
+  assert.equal(await root.locator('output').innerText(),'6 evenings');
+  await page.evaluate(async()=>{
+    syntheticMessages[0]={...syntheticMessages[0],text:syntheticMessages[0].text+' '};
+    await chat.refresh();
+  });
+  await root.waitFor({timeout:5000});
+  assert.equal(await root.locator('.av-note').count(),1);
+  assert.equal(await root.locator('output').innerText(),'6 evenings');
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('answer views compose like a readable page and stack unreadable columns',async t=>{
+  const {page}=await fixture(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width:720,height:960});
+  const sample=JSON.parse(await readFile(join(rootPath,'tests/fixtures/answer-view-reading.json'),'utf8'));
+  await page.evaluate(async sample=>{
+    syntheticMessages=[{...sample,id:crypto.randomUUID(),sources:sample.citation_sources}];
+    await makeChat().open();
+  },sample);
+  const root=page.locator('.answer-view');
+  await root.waitFor({timeout:5000});
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'answer-view-reading.png')});
+  assert.notEqual(await root.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+  assert.ok(parseFloat(await root.evaluate(el=>getComputedStyle(el).borderRadius))>=16);
+  const fontSize=async selector=>parseFloat(await root.locator(selector).evaluate(el=>getComputedStyle(el).fontSize));
+  const title=await fontSize('.av-heading[data-level="1"]');
+  const section=await fontSize('.av-heading[data-level="2"]');
+  const minor=await fontSize('.av-heading[data-level="3"]');
+  assert.ok(title>section&&section>minor,'headings step down in size');
+  const disclosure=root.locator('.av-disclosure');
+  assert.equal(await disclosure.first().evaluate(el=>el.open),true);
+  assert.equal(await disclosure.last().evaluate(el=>el.open),false);
+  const tracks=async selector=>root.locator(selector).evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  assert.equal(await tracks('.av-columns[data-count="2"]'),2);
+  assert.equal(await tracks('.av-columns[data-count="3"]'),1);
+  assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(await root.locator('.av-passagelist .av-note').count(),2);
+  await root.getByText('Rehearsal',{exact:true}).first().click();
+  assert.equal(await root.locator('.av-passagelist .av-note').count(),1);
+  assert.match(await root.locator('output').innerText(),/8 evenings/);
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('interactive answers let readers tick a local checklist and reset it',async t=>{
+  const {page}=await fixture(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width:390,height:860});
+  const sample=JSON.parse(await readFile(join(rootPath,'tests/fixtures/answer-view-checklist.json'),'utf8'));
+  await page.evaluate(async sample=>{
+    syntheticMessages=[{...sample,sources:[]}];
+    await makeChat().open();
+  },sample);
+  const root=page.locator('.answer-view');
+  await root.waitFor({timeout:5000});
+  const checks=root.locator('input[type=checkbox]');
+  assert.equal(await checks.count(),3);
+  assert.equal(await checks.nth(0).isChecked(),false);
+  await root.locator('.av-check').first().click();
+  assert.equal(await checks.nth(0).isChecked(),true);
+  assert.match(await root.locator('.av-check span').first().evaluate(el=>getComputedStyle(el).textDecorationLine),/line-through/);
+  assert.equal(await root.locator('.av-reset').isEnabled(),true);
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'answer-view-checklist.png')});
+  await root.locator('.av-reset').click();
+  assert.equal(await checks.nth(0).isChecked(),false);
+  assert.equal(await root.locator('.av-reset').isEnabled(),false);
+  assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('interactive answers present metrics and a compact structured table without horizontal overflow',async t=>{
+  const {page}=await fixture(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width:390,height:860});
+  const sample=JSON.parse(await readFile(join(rootPath,'tests/fixtures/answer-view-table.json'),'utf8'));
+  await page.evaluate(async sample=>{
+    syntheticMessages=[{...sample,sources:[]}];
+    await makeChat().open();
+  },sample);
+  const root=page.locator('.answer-view');
+  await root.waitFor({timeout:5000});
+  assert.equal(await root.locator('.av-metric').count(),2);
+  assert.deepEqual(await root.locator('.av-metric-value').allInnerTexts(),['12','8']);
+  assert.equal(await root.locator('.av-table th').count(),3);
+  assert.equal(await root.locator('.av-table tbody tr').count(),3);
+  assert.equal(await root.locator('.av-table td').count(),9);
+  assert.equal(await root.locator('.av-table td').nth(1).evaluate(el=>getComputedStyle(el).textAlign),'end');
+  assert.equal(await root.locator('.av-tablewrap').evaluate(el=>getComputedStyle(el).overflowX),'auto');
+  assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'answer-view-table.png')});
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
   assert.deepEqual(errors,[]);
 });

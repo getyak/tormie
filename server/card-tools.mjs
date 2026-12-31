@@ -583,7 +583,7 @@ export class CardTools {
     const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
     const defaultTimeZone = typeof extra.contextTimeZone === 'string' && validTimeZone(extra.contextTimeZone) ? extra.contextTimeZone : 'UTC';
     const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : defaultTimeZone;
-    const timeClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
+    const timeClue = !extra.words && !extra.seedRefs && !extra.ignoreTimeClue && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
     const queryText = timeClue ? timeClue.query : rawQuery;
@@ -761,16 +761,22 @@ export class CardTools {
       if (!placeTerm || !placeMatched) return null;
       return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
-    const matchPlaceClues = (text, tags, placeText, mixedMatched = false) => {
-      if (!['auto', 'hybrid'].includes(mode) || !placeText || extra.words || extra.seedRefs || mediaKind || mixedPlace || combined) return null;
+    const matchPlaceClues = (text, tags, placeText, mixedMatched = false, assetText = '') => {
+      const relatedLookup = Array.isArray(extra.words) && extra.words.length > 0 && extra.any === true;
+      if ((!['auto', 'hybrid'].includes(mode) && !relatedLookup) || !placeText || (extra.seedRefs && !extra.words) || mediaKind || mixedPlace || combined) return null;
       if (mixedMedia && !mixedMatched) return null;
       const place = fold(placeText);
       if (!place) return null;
-      const haystack = [fold(text), ...tags.map(tag => fold(tag)), place].join('\n');
-      const termsMatch = terms => terms?.length && terms.every(term => haystack.includes(term));
-      const terms = mixedMedia
-        ? termsMatch(mixedMedia.terms) ? mixedMedia.terms : null
-        : termsMatch(plan.literal) ? plan.literal : plan.segmented && termsMatch(plan.terms) ? plan.terms : null;
+      const haystack = [fold(text), ...tags.map(tag => fold(tag)), fold(assetText), place].join('\n');
+      const termsMatch = terms => terms?.length && (extra.any === true ? terms.some(term => haystack.includes(term)) : terms.every(term => haystack.includes(term)));
+      const mediaFree = terms => terms?.filter(term => mediaQueryKind(term) === null);
+      const matchPlan = candidate => {
+        const literal = mediaFree(candidate?.literal);
+        if (termsMatch(literal)) return literal;
+        const segmented = candidate?.segmented ? mediaFree(candidate.terms) : null;
+        return termsMatch(segmented) ? segmented : null;
+      };
+      const terms = matchPlan(plan) || matchPlan(aliasPlan);
       if (!terms) return null;
       const placeTerm = terms.find(term => place.includes(term));
       if (!placeTerm) return null;
@@ -836,7 +842,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched, assetText);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -983,18 +989,36 @@ export class CardTools {
   search(user, args, scope, budget, excludedSources, contextTimeZone) {
     const mode = args.mode;
     const auto = mode === undefined || mode === 'auto';
+    let result;
     if (auto && args.cursor != null) {
-      try { return this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
+      try { result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
       catch (error) {
         if (error.code !== 'invalid_card_cursor') throw error;
-        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
+        try { result = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
         catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
       }
+    } else {
+      result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
+      if (auto && !result.items.length && args.cursor == null && String(args.query ?? args.q ?? '').trim()) {
+        const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
+        if (fallback.items.length) result = { ...fallback, fallback_from: 'auto' };
+      }
     }
-    const result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
-    if (!auto || result.items.length || args.cursor != null || !String(args.query ?? args.q ?? '').trim()) return result;
-    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
-    return fallback.items.length ? { ...fallback, fallback_from: 'auto' } : result;
+    if (result.items.length || args.cursor != null || !['auto', 'hybrid'].includes(mode ?? 'auto')) return result;
+    const raw = String(args.query ?? args.q ?? '').trim();
+    const filtersInput = args.filters && typeof args.filters === 'object' && !Array.isArray(args.filters) ? args.filters : null;
+    const explicitDates = Boolean(filtersInput && ['captured_at','created_at','updated_at','relative'].some(key => filtersInput[key] !== undefined));
+    if (!raw || explicitDates) return result;
+    const timeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone
+      : typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC';
+    if (!parseRelativeTimeQuery(raw, { timeZone })?.explicit) return result;
+    const contentOptions = { excludedSources, contextTimeZone, ignoreTimeClue: true };
+    let content = this.query(user, args, scope, budget, contentOptions);
+    if (auto && !content.items.length) {
+      const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, contentOptions);
+      if (fallback.items.length) content = { ...fallback, fallback_from: 'auto' };
+    }
+    return content.items.length ? { ...content, time_clue_fallback: 'content_date' } : result;
   }
   onDate(user, args, scope, budget, excludedSources, contextTimeZone) {
     const timezone = args.timezone ?? args.filters?.timezone ?? (typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC'), formatter = timezoneFormatter(timezone);
@@ -1155,6 +1179,9 @@ export class CardTools {
     if (!words.length) {
       const directory = this.contactDirectory(user, scope);
       const personWords = [...new Set(sources.flatMap(({ text }) => seedPersonTerms(text, directory)))];
+      const placeStatement = this.store.db.prepare(`SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=?`);
+      const placeWords = [...new Set(sources.flatMap(({ record }) =>
+        String(placeStatement.get(record.id, user)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
       const bySource = sources.map(({ text, record }) => {
         const topics = relatedNoteTerms(text);
         const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
@@ -1162,7 +1189,7 @@ export class CardTools {
       });
       // Each selected version contributes before deeper terms from a long seed.
       const byRank = Array.from({ length: 11 }, (_, rank) => bySource.flatMap(terms => terms[rank] ? [terms[rank]] : []));
-      words = [...new Set([...personWords, ...byRank.flat()])].slice(0, 10);
+      words = [...new Set([...personWords, ...placeWords, ...byRank.flat()])].slice(0, 10);
     }
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };
