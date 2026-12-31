@@ -72,7 +72,7 @@ try {
     const round = value => Math.round(value * 10000) / 10000;
     return { hit, total, returned, extra, positive, complete, negatives, negative_clean: negativeClean,
       recall: round(hit / Math.max(1, total)), precision: round(returned ? hit / returned : 1),
-      complete_rate: round(complete / Math.max(1, positive)), negative_clean_rate: round(negativeClean / Math.max(1, negatives)) };
+      complete_rate: round(complete / Math.max(1, positive)), negative_clean_rate: negatives ? round(negativeClean / negatives) : 1 };
   }
   function percentile(values, p) {
     if (!values.length) return null;
@@ -185,6 +185,8 @@ try {
     { id: 'o2', text: '材料', assets: [{ id: 'oa1', filename: '预算报告.pdf' }, { id: 'oa2', filename: '旅行清单.txt', derived_text: '海风与日落' }] },
     { id: 'o3', text: '随手记', kind: 'audio', meta: { text_layer: 'original_text', transcript: { text: '季度预算复盘', derived: true, provider: 'doubao' } } },
     { id: 'o4', text: '周末', kind: 'image', assets: [{ id: 'oa4', filename: '发票照片.jpg' }] },
+    { id: 'o5', text: '傍晚绕着水岸走了一圈，风很大。', meta: { capture_context: { selected_place: { id: 'osm:node/5', label: '月牙湾公园', detail: '南岸步道', category: 'park', aliases: ['月牙湾绿地'] } } } },
+    { id: 'o6', text: '出差整理材料。', meta: { capture_context: { place: { city: '临川', district: '东湖区' } } } },
   ];
   const offlineCases = [
     { query: '预算报告', expected: ['o2'] },
@@ -193,6 +195,12 @@ try {
     { query: '语音 budgeting', expected: ['o3'] },
     { query: '照片 发票', expected: ['o4'] },
     { query: 'budgeting coffee', expected: [] },
+    { query: '月牙湾绿地 傍晚', expected: ['o5'] },
+    { query: '南岸步道', expected: ['o5'] },
+    { query: '临川 出差', expected: ['o6'] },
+    { query: '预算 复盘', expected: ['o3'] },
+    { query: '语音 季度 复盘', expected: ['o3'] },
+    { query: '临川 预算', expected: [] },
   ];
   const macOffline = lane('mac.offline', offlineCases, row => searchRecords(offlineRecords, { query: row.query }).map(record => record.id), row => row.expected);
   const timeRange = lane('conversations.time_window', [{ query: 'budgeting', expected: ['u1'] }], row => {

@@ -18,6 +18,8 @@ test('holdout-style retrieval benchmark keeps automatic recall and clean negativ
   assert.equal(score.memory.recall, 1);
   assert.equal(score.localConversations.recall, 1);
   assert.equal(score.macOffline.recall, 1);
+  assert.equal(score.macOffline.extra, 0);
+  assert.equal(score.macOffline.negative_clean_rate, 1);
   assert.equal(score.timeRange.recall, 1);
   assert.equal(score.ambiguousAliasResolved, null);
 });

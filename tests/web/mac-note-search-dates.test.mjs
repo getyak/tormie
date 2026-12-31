@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchRecords,searchHit,highlightedParts} from '../../apps/web/mac-note-search-model.mjs';
+import {searchRecords,searchHit,highlightedParts,recordPlaceTexts} from '../../apps/web/mac-note-search-model.mjs';
 const from='2026-10-30T00:00:00.000Z',before='2026-10-31T00:00:00.000Z';
 const notes=[
  {id:'old',text:'Synthetic match',createdAt:'2026-10-29T23:59:59Z'},
@@ -68,4 +68,33 @@ test('Mac search falls back to shared concepts only when direct and mixed matche
  assert.equal(hit.title,'年度清单');
  assert.match(hit.excerpt,/预算/);
  assert.deepEqual(highlightedParts('整理房租、预算和押金清单。','budgeting'),{before:'整理房租、',match:'预算',after:'和押金清单。'});
+});
+
+test('Mac search combines multi-term clues and matches capture place metadata',()=>{
+ const records=[
+  {id:'place',text:'傍晚风很大',meta:{capture_context:{selected_place:{id:'osm:node/1',label:'云栖公园',detail:'湖畔步道',category:'park',aliases:['云栖绿地']}}}},
+  {id:'city',text:'出差记录',meta:{capture_context:{place:{city:'杭州',district:'西湖区'}}}},
+  {id:'typed',text:'随手记',meta:{capture_context:{place_text:'老码头'}}},
+  {id:'edited',text:'旧文字',meta:{capture_context:{place_text:'旧地点'}},pendingEdit:{status:'pending',capturePlace:{place_text:'新地点'}}},
+  {id:'cleared',text:'旧文字',meta:{capture_context:{place_text:'已清除地点'}},pendingEdit:{status:'pending',capturePlace:null}},
+  {id:'multi',text:'周末去海边捡贝壳'},
+  {id:'partial',text:'海边'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'云栖公园'}).map(record=>record.id),['place']);
+ assert.deepEqual(searchRecords(records,{query:'云栖绿地 傍晚'}).map(record=>record.id),['place']);
+ assert.deepEqual(searchRecords(records,{query:'湖畔步道'}).map(record=>record.id),['place']);
+ assert.deepEqual(searchRecords(records,{query:'杭州 出差'}).map(record=>record.id),['city']);
+ assert.deepEqual(searchRecords(records,{query:'西湖区'}).map(record=>record.id),['city']);
+ assert.deepEqual(searchRecords(records,{query:'老码头'}).map(record=>record.id),['typed']);
+ assert.deepEqual(searchRecords(records,{query:'新地点'}).map(record=>record.id),['edited']);
+ assert.deepEqual(searchRecords(records,{query:'旧地点'}),[]);
+ assert.deepEqual(searchRecords(records,{query:'已清除地点'}),[]);
+ assert.deepEqual(searchRecords(records,{query:'海边 贝壳'}).map(record=>record.id),['multi']);
+ assert.deepEqual(searchRecords(records,{query:'贝壳 山'}),[]);
+ const audio={id:'audio',text:'随手记',kind:'audio',meta:{text_layer:'original_text',transcript:{text:'季度预算复盘',derived:true,provider:'doubao'}}};
+ assert.deepEqual(searchRecords([...records,audio],{query:'语音 季度 复盘'}).map(record=>record.id),['audio']);
+ const hit=searchHit(records[0],'云栖绿地');
+ assert.equal(hit.title,'傍晚风很大');
+ assert.match(hit.excerpt,/云栖绿地/);
+ assert.deepEqual(recordPlaceTexts({meta:{capture_context:{place_text:'老码头',selected_place:{label:'老码头',aliases:['老码头','Older Pier']}}}}),['老码头','Older Pier']);
 });

@@ -1,5 +1,5 @@
 export {foldCardText,noteFilterTerms,mediaQueryKind,matchesMedia,mixedMediaQuery} from './note-filter-terms.mjs';
-import {foldCardText,mediaQueryKind,matchesMedia,mixedMediaQuery} from './note-filter-terms.mjs';
+import {foldCardText,noteFilterTerms,mediaQueryKind,matchesMedia,mixedMediaQuery} from './note-filter-terms.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 import {conceptQuery,conceptTextMatches,aliasPattern} from './retrieval-concepts.mjs';
@@ -17,14 +17,25 @@ export const recordAssetTexts = record => (Array.isArray(record.assets) ? record
   asset && typeof asset === 'object'
     ? [asset.filename, asset.derived_text, asset.derivedText, asset.text].filter(value => typeof value === 'string' && value)
     : []);
-const searchFieldTexts = record => [record.text, attachedTranscript(record), ...tagsFor(record), ...recordAssetTexts(record)];
+export const recordPlaceTexts = record => {
+  const pending = record?.pendingEdit;
+  const context = pending && typeof pending === 'object' && Object.hasOwn(pending, 'capturePlace')
+    ? pending.capturePlace : record?.meta?.capture_context;
+  if (!context || typeof context !== 'object') return [];
+  const selected = context.selected_place && typeof context.selected_place === 'object' ? context.selected_place : {};
+  return [...new Set([context.place_text, selected.label, selected.detail, selected.category,
+    ...(Array.isArray(selected.aliases) ? selected.aliases : []), context.place?.city, context.place?.district]
+    .filter(value => typeof value === 'string' && value))];
+};
+const searchFieldTexts = record => [record.text, attachedTranscript(record), ...tagsFor(record), ...recordAssetTexts(record), ...recordPlaceTexts(record)];
 const conceptHighlightPatterns = concept => concept ? [
   ...concept.groups.flat().map(alias => [alias, aliasPattern(alias, 'iu')]),
   ...concept.primary.map(term => [term, searchPattern(term)]),
 ].sort((left, right) => right[0].length - left[0].length).map(([, pattern]) => pattern) : [];
 const queryPatterns = query => {
   const mixed = query ? mixedMediaQuery(query) : null;
-  const direct = [query, ...(mixed ? [mixed.terms.join(' ')] : [])]
+  const terms = query ? [...noteFilterTerms(query)].sort((left, right) => right.length - left.length) : [];
+  const direct = [query, ...(mixed ? [mixed.terms.join(' ')] : []), ...terms]
     .filter((value, index, list) => value && list.indexOf(value) === index).map(searchPattern);
   const concept = query ? conceptQuery(mixed ? mixed.terms.join(' ') : query) : null;
   return [...direct, ...conceptHighlightPatterns(concept)];
@@ -46,7 +57,7 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
   const pattern = query && searchPattern(query);
   const mediaKind = query ? mediaQueryKind(query) : null;
   const mixed = query ? mixedMediaQuery(query) : null;
-  const mixedPattern = mixed ? searchPattern(mixed.terms.join(' ')) : null;
+  const terms = query ? noteFilterTerms(query) : [];
   const eligible = records.filter(record=>{
     if (kind && noteKind(record) !== kind &&
         !record.assets?.some(asset=>mediaTypes[kind] && assetType(asset).startsWith(mediaTypes[kind]))) return false;
@@ -62,9 +73,11 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
   if (serverScoped || !pattern) return eligible;
   const direct = eligible.filter(record=>{
     const searchable=searchFieldTexts(record);
+    const folded=searchable.map(text=>foldCardText(text || ''));
     if (searchable.some(text=>pattern.test(text || ''))) return true;
+    if (!mixed && terms.length && terms.every(term=>folded.some(field=>field.includes(term)))) return true;
     if (mediaKind && matchesMedia(record.kind, record.assets || [], mediaKind)) return true;
-    return Boolean(mixedPattern && matchesMedia(record.kind, record.assets || [], mixed.mediaKind) && searchable.some(text=>mixedPattern.test(text || '')));
+    return Boolean(mixed && matchesMedia(record.kind, record.assets || [], mixed.mediaKind) && mixed.terms.every(term=>folded.some(field=>field.includes(term))));
   });
   if (direct.length) return direct;
   const concept = conceptQuery(mixed ? mixed.terms.join(' ') : query);
@@ -82,7 +95,8 @@ export function searchHit(record,query) {
   const patterns=queryPatterns(query);
   const transcript = attachedTranscript(record);
   const assetFields = recordAssetTexts(record).map(value => [value, false]);
-  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true],...assetFields]) {
+  const placeFields = recordPlaceTexts(record).map(value => [value, false]);
+  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true],...assetFields,...placeFields]) {
     pattern.lastIndex=0;
     const match = pattern.exec(text || '');
     if (!match) continue;

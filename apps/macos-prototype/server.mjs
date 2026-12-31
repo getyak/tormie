@@ -70,7 +70,7 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts, recordPlaceTexts } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
@@ -975,17 +975,17 @@ async function route(method, path, input, query, context) {
       if(tag&&!cachedRecordHasTag(record,tag))return false;
       return true;
     });
-    const fieldsFor=record=>[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[]),...recordAssetTexts(record)].map(value=>foldCardText(value??''));
+    const fieldsFor=record=>[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[]),...recordAssetTexts(record),...recordPlaceTexts(record)].map(value=>foldCardText(value??''));
     let list;
     if(!terms)list=eligible.filter(record=>record.text.toLowerCase().includes(text));
     else{
       const direct=eligible.filter(record=>{
         const fields=fieldsFor(record);
-        if(terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind)))return true;
+        if(!mixed&&terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind)))return true;
         return Boolean(mixed&&matchesMedia(record.kind,record.assets||[],mixed.mediaKind)&&mixed.terms.every(term=>fields.some(field=>field.includes(term))));
       });
-      const concept=direct.length?null:conceptQuery(searchText);
-      list=concept?eligible.filter(record=>conceptTextMatches(fieldsFor(record).join('\n'),[],concept)):direct;
+      const concept=direct.length?null:conceptQuery(mixed?mixed.terms.join(' '):searchText);
+      list=concept?eligible.filter(record=>(!mixed||matchesMedia(record.kind,record.assets||[],mixed.mediaKind))&&conceptTextMatches(fieldsFor(record).join('\n'),[],concept)):direct;
     }
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
     return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,
