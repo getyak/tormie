@@ -1,6 +1,6 @@
 'use strict';
 const{test}=require('node:test');const assert=require('node:assert/strict');const{createServer}=require('node:http');const{mkdtemp,rm}=require('node:fs/promises');const{tmpdir}=require('node:os');const{join}=require('node:path');const{chromium,webkit}=require('playwright');
-async function fixture(t,{firstVisit=false,syntheticAI=false,provider}={}){
+async function fixture(t,{firstVisit=false,syntheticAI=false,provider,hasTouch=false}={}){
  const[{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'tormie-primary-guide-'));
  const serviceConfig=configuration({TORMIE_DATA_DIR:directory,...(syntheticAI?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})});
@@ -11,7 +11,7 @@ async function fixture(t,{firstVisit=false,syntheticAI=false,provider}={}){
  })}:{})});
  const preview=createPreviewServer({application:app});const requests=[];
  const server=createServer((req,res)=>{if(req.url.startsWith('/api/v1/'))requests.push({path:new URL(req.url,'http://synthetic').pathname,method:req.method,owner:req.headers['x-tormie-user-id']});preview.emit('request',req,res);});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
+ const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},hasTouch,serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
  const page=await context.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  const progress=async()=>{const response=await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}});assert.equal(response.status(),200);return(await response.json()).onboarding;};
  await page.goto(origin);if(!firstVisit)await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,syntheticAI);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
@@ -516,4 +516,24 @@ test('a large journal pauses between confirmed batches and resumes without sendi
  await page.getByText('Imported 101 · Already saved 0').waitFor();
  assert.deepEqual(batches,[100,1]);
  noAutomaticProcessing(app,user,requests);
+});
+
+test('schedule dialog keeps 44px touch controls on a narrow phone', async t => {
+ const {app,page,user}=await fixture(t,{firstVisit:true,hasTouch:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ const owner=user.id,{randomUUID}=require('node:crypto'),mode=app.store.proactive;
+ const record=app.store.createRecord(owner,{text:'Synthetic touch schedule',meta:{source:'web'}},randomUUID());
+ const start=new Date(Date.now()+86400000);start.setHours(15,0,0,0);
+ app.store.transaction(()=>{mode.enroll(owner,record,0);mode.agenda.put(owner,{record_id:record.id,version:1},{title:'Synthetic touch schedule',start:start.toISOString(),end:null},false);});
+ await page.setViewportSize({width:390,height:844});
+ if(!(await page.locator('[data-month-schedule]').isVisible())){await page.locator('#sidebar-toggle').click();await page.waitForTimeout(250);}
+ await page.locator('[data-month-schedule]').click();
+ const dialog=page.locator('dialog.tm-agenda');
+ await dialog.locator('.tm-plan').click();
+ await dialog.locator('[data-title]').waitFor();
+ const small=await dialog.evaluate(node=>[...node.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled&&(r.width<44||r.height<44);}).map(e=>({label:(e.getAttribute('aria-label')||e.textContent||'').trim().slice(0,20),width:Math.round(e.getBoundingClientRect().width),height:Math.round(e.getBoundingClientRect().height)})));
+ assert.deepEqual(small,[]);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ const close=await dialog.locator('[data-close]').boundingBox();
+ assert.ok(close.width>=44&&close.height>=44,'close target is 44px: '+JSON.stringify(close));
 });
