@@ -329,6 +329,25 @@ test('Desktop inputs share readable placeholder ink in both appearances', async 
   assert.equal(dark.color, 'rgb(170, 182, 170)');
   assert.equal(dark.opacity, '1');
 });
+test('Chat MCP review dialog follows desktop theme tokens', async t => {
+  const { page } = await desktop(t, { count: 1 });
+  await page.addStyleTag({ url: '/account-conversation.css' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const colors = await page.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'chat-mcp-review';
+    dialog.innerHTML = '<h2>Review connection</h2><section><label>Server URL<input type="text" placeholder="https://example.test/mcp"></label><p>Review the tools this server requests.</p><button type="button">Connect</button></section>';
+    document.body.append(dialog);
+    const style = getComputedStyle(dialog);
+    const input = getComputedStyle(dialog.querySelector('input'));
+    return { bg: style.backgroundColor, ink: style.color, inputBg: input.backgroundColor, inputInk: input.color };
+  });
+  assert.equal(colors.bg, 'rgb(32, 40, 33)');
+  assert.equal(colors.ink, 'rgb(238, 242, 234)');
+  assert.equal(colors.inputBg, 'rgb(27, 34, 28)');
+  assert.equal(colors.inputInk, 'rgb(238, 242, 234)');
+});
+
 test('People cards follow desktop paper tokens in dark appearance', async t => {
   const { page } = await desktop(t, { count: 1 });
   await page.addStyleTag({ url: '/contact-card.css' });

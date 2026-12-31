@@ -2059,15 +2059,25 @@
 .chat-permissions pre {white-space:pre-wrap;font-size:12px;overflow-wrap:anywhere}
 
 .chat-mcp-review {
-  color: inherit; background: Canvas; border: 1px solid #8885; border-radius: 18px;
+  color: var(--tormie-text, var(--mac-ink, #232b25));
+  background: var(--tormie-surface-raised, var(--mac-paper, #fffefa));
+  border: 1px solid var(--tormie-line, var(--mac-line, #e2e6de));
+  border-radius: 18px;
   width: min(420px, 86vw); max-height: 80dvh; padding: 24px; overflow: auto;
   overflow-wrap: anywhere; box-shadow: 0 14px 48px #0002;
 }
 .chat-mcp-review::backdrop { background: #101a1726; }
+@media (prefers-color-scheme: dark) {
+  .chat-mcp-review { box-shadow: 0 14px 48px #00000073; }
+  .chat-mcp-review::backdrop { background: #000a; }
+}
 .chat-mcp-review h2 { margin: 0 0 16px; font-size: 1.15rem; }
-.chat-mcp-review label, .chat-mcp-review small { display: block; margin-block: 8px; }
+.chat-mcp-review label, .chat-mcp-review small { display: block; margin-block: 8px; line-height: 1.5; }
 .chat-mcp-review :is(input:not([type=checkbox]),select) {
   display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 8px;
+  margin-top: 4px;
+  border: 1px solid var(--tormie-line, var(--mac-line, #e2e6de)); border-radius: 8px;
+  background: var(--tormie-surface, #f7f8f4); color: inherit;
 }
 .chat-mcp-review input[type=checkbox] { margin-inline: 8px; }
 .chat-mcp-review :is(button,a) { display: inline-block; margin: 4px 8px 4px 0; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
