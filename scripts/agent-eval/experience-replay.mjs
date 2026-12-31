@@ -41,7 +41,9 @@ try {
   add('film-view','Spirited Away 看过了，配乐很喜欢。');
   add('expense','弄坏了陶瓷盖子，花了三百五。');
   add('ordinary','我朋友说下次想一起跑步。');
-  const invoiceAsset=store.createAsset(owner,{filename:'2026年发票-扫描.pdf',mimeType:'application/pdf',bytes:Buffer.from('synthetic')});
+  const pdfText='BT /F1 12 Tf (Synthetic mangrove invoice) Tj ET';
+  const pdfBytes=Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length '+Buffer.byteLength(pdfText)+' >>\nstream\n'+pdfText+'\nendstream\nendobj\n%%EOF');
+  const invoiceAsset=store.createAsset(owner,{filename:'2026年发票-扫描.pdf',mimeType:'application/pdf',bytes:pdfBytes});
   const memoAsset=store.createAsset(owner,{filename:'票据说明.txt',mimeType:'text/plain',bytes:Buffer.from('票据备注：青柠罗勒意面午餐。')});
   add('invoice','票据归档图片',{kind:'image',assets:[invoiceAsset,memoAsset]});
   const placeOnly=add('place-only','今天散步很舒服。');
@@ -292,6 +294,7 @@ try {
     ['文件名词项','发票 扫描',['invoice']],
     ['文件全名','扫描.pdf',['invoice']],
     ['附件正文','青柠罗勒',['invoice']],
+    ['PDF正文','mangrove',['invoice']],
     ['无此附件','报销材料',[]]
   ];
   const attachmentResults=attachmentCases.map(([type,query,expected])=>{
