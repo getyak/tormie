@@ -66,7 +66,7 @@ export class ContactCards {
     return c.browse(user,{...input,category:'person'},c.types(user),'owner');
   }
   identities(user){
-    return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
+    return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias,json_extract(fields,'$.relationship') AS relationship FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
   }
   personIdentity(user,title){
     const row=this.db.prepare(`SELECT id,title,fields FROM collection_events
@@ -216,17 +216,35 @@ export class ContactCards {
   attach(user,message,drafts){
     for(const card of drafts||[])this.db.prepare('INSERT INTO contact_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));
   }
+  refresh(user,card){
+    if(card.state!=='saved'||!card.target?.id)return card;
+    const row=this.db.prepare("SELECT title,revision,fields FROM collection_events WHERE user_id=? AND id=? AND actor='contact'")
+      .get(user,card.target.id);
+    if(!row)return null;
+    if(row.revision<=card.target.revision)return card;
+    return {...card,profile:JSON.parse(row.fields),target:{id:card.target.id,revision:row.revision,title:row.title},previous:null};
+  }
   cards(user,message){
     return this.db.prepare('SELECT data FROM contact_cards WHERE user_id=? AND message_id=? ORDER BY rowid')
-      .all(user,message).map(r=>JSON.parse(r.data));
+      .all(user,message).map(r=>this.refresh(user,JSON.parse(r.data))).filter(Boolean);
+  }
+  recent(user,conversationId,limit=3){
+    return this.db.prepare(`SELECT cc.data FROM contact_cards cc
+      JOIN messages m ON m.id=cc.message_id AND m.user_id=cc.user_id
+      WHERE cc.user_id=? AND m.conversation_id=? AND m.role='assistant'
+      ORDER BY cc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(r=>this.refresh(user,JSON.parse(r.data))).filter(Boolean);
   }
   decide(user,action,value,key){
-    const input=parse(action==='dismiss'?dismiss:save,value);
+    const input=parse(action==='save'?save:dismiss,value);
     return this.library.store.receipt(user,'contacts:'+action,key,input,()=>{
       const row=input.card_id&&this.db.prepare('SELECT * FROM contact_cards WHERE user_id=? AND id=?').get(user,input.card_id);
       if(input.card_id&&!row)missing();
       const card=row&&JSON.parse(row.data);
-      if(card&&card.state!=='pending')changed();
+      if(card){
+        if(action==='dismiss'&&card.state!=='pending')changed();
+        if(action==='save'&&!['pending','saved'].includes(card.state))changed();
+        if(action==='undo'&&card.state!=='saved')changed();
+      }
       if(card&&input.target)invalid();
       let result={id:input.card_id,state:'dismissed'};
       if(action==='save'){
@@ -251,7 +269,26 @@ export class ContactCards {
         }
         const saved=this.current(user,p.name);
         if(saved)this.recordHistory(user,saved.id,saved.revision,saved.title,p,card?'chat':'people');
-        result={id:input.card_id||saved.id,state:'saved',profile:p,target:identity(saved)};
+        result={id:input.card_id||saved.id,state:'saved',profile:p,target:identity(saved),
+          ...(old?.contact?{previous:{...old.contact}}:{})};
+      }
+      if(action==='undo'){
+        if(!card?.previous)fail(409,'contact_unchanged','There is no earlier contact version to restore.');
+        if(this.library.collections.settings(user).mode==='off')fail(403,'collections_denied','Check Agent access in Collections.');
+        const expected=card.target,old=expected&&this.current(user,expected.title);
+        if(!old?.contact||!matches(old,expected))changed();
+        const p={...card.previous,tags:[...new Set(card.previous.tags||[])]};
+        if(!p.name||anonymousPerson(p.name))invalid();
+        if(libraryNameKey(p.name)!==libraryNameKey(old.title)&&this.current(user,p.name))changed();
+        if((!old.contact||old.count>1)&&libraryNameKey(p.name)!==libraryNameKey(old.title))
+          fail(409,'contact_group','Keep the timeline name and add another name under Alias.');
+        this.recordHistory(user,old.id,old.revision,old.title,old.contact,'earlier',null);
+        const updated=this.db.prepare("UPDATE collection_events SET title=?,title_key=?,summary=?,fields=?,revision=revision+1 WHERE user_id=? AND id=? AND revision=? AND actor='contact'")
+          .run(p.name,libraryNameKey(p.name),summary(p),JSON.stringify(p),user,old.id,old.revision);
+        if(!updated.changes)changed();
+        const saved=this.current(user,p.name);
+        if(saved)this.recordHistory(user,saved.id,saved.revision,saved.title,p,'chat');
+        result={id:card.id,state:'saved',profile:p,target:identity(saved),previous:null};
       }
       if(row)this.db.prepare('UPDATE contact_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(result),user,row.id);
       return result;

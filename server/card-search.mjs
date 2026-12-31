@@ -231,10 +231,11 @@ function normalizedAliasText(value) {
 // Substitute owner-saved People aliases only on whole word-segment boundaries.
 // Ambiguous aliases (shared by two people or colliding with a name) are left
 // alone so search never silently chooses the wrong person.
+const genericRelations = new Set(['朋友','好友','同事','同学','家人','亲人','亲戚','客户','联系人','老板','领导','上级','下属','老师','学生','熟人','伴侣','对象','爱人','老公','老婆','丈夫','妻子','爸爸','妈妈','父母','哥哥','姐姐','弟弟','妹妹','儿子','女儿','男朋友','女朋友','friend','friends','colleague','colleagues','coworker','coworkers','classmate','classmates','family','relative','relatives','client','clients','boss','manager','teacher','student','partner']);
 export function aliasQueryPlan(query, directory = []) {
   const text = normalizedAliasText(query);
   if (!text) return null;
-  const surfaces = new Map(), aliases = new Map(), people = [];
+  const surfaces = new Map(), aliases = new Map(), relations = new Map(), people = [];
   const addSurface = (key, name) => {
     if (!surfaces.has(key)) surfaces.set(key, new Set());
     surfaces.get(key).add(name);
@@ -246,6 +247,11 @@ export function aliasQueryPlan(query, directory = []) {
     const rawAlias = String(entry?.alias ?? '').trim(), alias = normalizedAliasText(rawAlias);
     const person = { name, canonical, alias: alias && alias !== canonical ? rawAlias : null, aliasKey: alias && alias !== canonical ? alias : null };
     people.push(person);
+    const rawRelationship = String(entry?.relationship ?? '').trim(), relationship = normalizedAliasText(rawRelationship);
+    if (relationship && relationship !== canonical && !genericRelations.has(relationship)) {
+      if (!relations.has(relationship)) relations.set(relationship, { display: rawRelationship, names: new Set() });
+      relations.get(relationship).names.add(name);
+    }
     if (!person.aliasKey) continue;
     addSurface(person.aliasKey, name);
     if (!aliases.has(person.aliasKey)) aliases.set(person.aliasKey, { display: rawAlias, names: new Set() });
@@ -258,6 +264,10 @@ export function aliasQueryPlan(query, directory = []) {
   // direction, so a note that only uses the nickname remains reachable.
   for (const person of people) if (person.aliasKey && surfaces.get(person.canonical)?.size === 1 && surfaces.get(person.aliasKey)?.size === 1)
     candidates.push({ key: person.canonical, name: person.alias, display: person.name });
+  // A distinctive owner-confirmed relationship expands toward the person's name.
+  // Generic or ambiguous relationship words stay ordinary query terms.
+  for (const [key, entry] of relations) if (entry.names.size === 1 && !surfaces.has(key))
+    candidates.push({ key, name: [...entry.names][0], display: entry.display || key });
   candidates.sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
   if (!candidates.length) return null;
   const boundaries = new Set([0]);

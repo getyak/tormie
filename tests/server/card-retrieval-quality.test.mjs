@@ -636,3 +636,34 @@ test('hybrid retrieval keeps the named place and both concepts when searching a 
   }
   assert.equal(run('tormie_notes_search',{mode:'literal',query:'青岛轮渡晚点'}).items.length,0);
 });
+
+test('a unique distinctive relationship resolves to a saved person while generic, ambiguous and literal cases do not', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-relationship-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('relationship-owner@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = text => store.createRecord(owner, { text }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias, relationship) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship, company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋', '跑友');
+  savePerson('陈默', '', '同事');
+  savePerson('周予安', '', '邻居');
+  const tea = add('林知秋喜欢桂花茶。');
+  add('周予安送了我陶瓷盖子。');
+  const found = run({ query: '跑友 桂花茶', mode: 'hybrid' });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [tea.id]);
+  assert.deepEqual(found.resolved_aliases, [{ term: '跑友', name: '林知秋' }]);
+  assert.ok(found.items.every(item => item.match_kind === 'alias'));
+  assert.deepEqual(run({ query: '跑友', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.equal(run({ query: '同事 陶瓷盖子', mode: 'hybrid' }).items.length, 0);
+  assert.equal(run({ query: '跑友 桂花茶', mode: 'literal' }).items.length, 0);
+  savePerson('另一位邻居', '', '邻居');
+  assert.equal(run({ query: '邻居 陶瓷盖子', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run({ query: '跑友 桂花茶', mode: 'hybrid' }).items.length, 0);
+});
