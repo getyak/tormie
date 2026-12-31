@@ -405,6 +405,11 @@ test('desktop search exposes its full query and suppresses empty results during 
  release();
  await feed.getByRole('status').filter({hasText:'No notes match “'+query+'”.'}).waitFor();
  assert.equal(await feed.getAttribute('aria-busy'),'false');
+ const emptyVisual=await feed.locator('.no-records').evaluate(node=>{const title=node.querySelector('[role=status]'),mark=node.querySelector('.no-records-mark');const t=getComputedStyle(title),m=getComputedStyle(mark);return{font:t.fontFamily,size:t.fontSize,mark:m.width,markBg:m.backgroundColor};});
+ assert.match(emptyVisual.font,/ui-serif|Georgia|serif/i);
+ assert.equal(emptyVisual.size,'24px');
+ assert.equal(emptyVisual.mark,'43px');
+ assert.notEqual(emptyVisual.markBg,'rgba(0, 0, 0, 0)');
  await search.press('Escape');
  await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
  assert.equal(await search.inputValue(),'');
