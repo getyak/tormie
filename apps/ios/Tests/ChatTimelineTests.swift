@@ -72,6 +72,14 @@ import Foundation
       check(schema.count == 4 && schema.first?.key == "status" && film.target?.revision == 4 && film.source?.recordId.isEmpty == false, "Collection card keeps its schema, target revision and source")
       check(cards.last?.state == "dismissed" && cards.last?.profile == nil && cards.last?.title == "Piranesi", "Dismissed collection card decodes as a minimal receipt")
     } else { check(false, "The collection card fixture must decode") }
+    let profileJSON = try! JSONEncoder().encode(CollectionCardProfile(title: "Spirited Away", summary: "A train across the water.",
+      fields: ["status": .string("Watched"), "stars": .number(4)]))
+    if let object = try? JSONSerialization.jsonObject(with: profileJSON) as? [String: Any],
+       let fields = object["fields"] as? [String: Any] {
+      check(object["title"] as? String == "Spirited Away" && object["summary"] as? String == "A train across the water."
+        && fields["status"] as? String == "Watched" && (fields["stars"] as? NSNumber)?.doubleValue == 4,
+        "Collection profile encodes typed schema fields for saving")
+    } else { check(false, "The collection profile must encode") }
     let reminderFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/chat-reminder-cards.json")
     let reminderMessage = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: reminderFixture))
     if let cards = reminderMessage.reminderCards, let reminder = cards.first {
