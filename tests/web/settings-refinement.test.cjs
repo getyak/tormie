@@ -196,3 +196,30 @@ test('a late DELETE acknowledgement cannot sign out the replacement account',asy
  await page.waitForFunction(()=>!document.querySelector('[data-account-delete-form]'));
  assert.equal(await page.evaluate(()=>signedOut),0);
 });
+
+test('touch Settings keep every section control at 44px on a narrow screen', async t => {
+ const {page}=await settingsFixture(t,chromium,{privacy:true,device:true,hasTouch:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.evaluate(()=>{
+  const row={id:'20000000-0000-4000-8000-000000000001',client:'macos',platform:'macOS',browser:null,current:true,status:'online',sign_in_method:'email',created_at:'2026-11-11T01:12:00Z',last_seen_at:'2026-11-12T02:23:00Z',ended_at:null,expires_at:'2027-12-11T01:12:00Z'};
+  window.deviceData={user_id:identity.userId,server_time:'2026-11-12T02:23:30Z',devices:[row],recent_sign_ins:[row]};
+  window.devicesRequest=async()=>structuredClone(window.deviceData);
+ });
+ const small=()=>page.evaluate(()=>{
+  const root=document.querySelector('.desktop-workspace-dialog[open]'); if(!root)return ['no dialog'];
+  return [...root.querySelectorAll('button,summary,select,textarea,input:not([type=checkbox]):not([type=radio])')].map(node=>{
+   const rect=node.getBoundingClientRect(); if(rect.width<=0||rect.height<=0)return null;
+   const style=getComputedStyle(node); if(style.display==='none'||style.visibility==='hidden'||node.disabled)return null;
+   return rect.width<44||rect.height<44?{label:(node.getAttribute('aria-label')||node.textContent||node.tagName).trim().slice(0,22),width:Math.round(rect.width),height:Math.round(rect.height)}:null;
+  }).filter(Boolean);
+ });
+ for(const name of ['Account','General','Security','Automations','Devices','Privacy','Saved permissions','Library','Developer access','Advanced']){
+  const button=page.locator('.desktop-workspace-dialog[open] button').filter({hasText:new RegExp('^'+name+'$')}).first();
+  if(await button.count()){await button.click();await page.waitForTimeout(250);}
+  assert.deepEqual(await small(),[],'Settings '+name+' keeps 44px touch controls');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow in '+name);
+ }
+ await page.locator('.desktop-workspace-dialog[open] button').filter({hasText:/^Privacy$/}).first().click();
+ const switches=await page.locator('.account-settings .as-switch-control').evaluateAll(nodes=>nodes.map(node=>{const rect=node.getBoundingClientRect();return [Math.round(rect.width),Math.round(rect.height)];}));
+ assert.ok(switches.length>0 && switches.every(([width,height])=>width>=44&&height>=44),'switch labels stay 44px targets: '+JSON.stringify(switches));
+});

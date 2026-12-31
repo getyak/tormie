@@ -1,5 +1,5 @@
 const {createServer}=require('node:http');const {readFile}=require('node:fs/promises');const {resolve}=require('node:path');
-async function settingsFixture(t,engine,{device=false,timeout=5000,privacy=false,unavailablePaths=[]}={}){
+async function settingsFixture(t,engine,{device=false,timeout=5000,privacy=false,unavailablePaths=[],hasTouch=false,viewport={width:1100,height:820}}={}){
  const server=createServer(async(req,res)=>{const path=new URL(req.url,'http://local').pathname;if(path==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html><head><style>html{font-size:14px}</style><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic quiet settings</title></head><body><button id="entry">Open settings</button></body></html>');try{const bytes=await readFile(resolve(__dirname,'../../../apps/web',path.slice(1)));res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}).end(bytes);}catch{res.writeHead(404).end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const errors=[];
  let browser;
@@ -12,7 +12,7 @@ async function settingsFixture(t,engine,{device=false,timeout=5000,privacy=false
   require('node:assert/strict').deepEqual(errors,[]);
  });
  browser=await engine.launch({headless:true});
- const page=await browser.newPage({viewport:{width:1100,height:820}});
+ const page=await browser.newPage({viewport,hasTouch});
  page.on('pageerror',error=>errors.push(error.message));
  page.setDefaultTimeout(timeout);
  await page.goto('http://127.0.0.1:'+server.address().port);
