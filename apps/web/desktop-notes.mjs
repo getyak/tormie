@@ -1165,7 +1165,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?t('notes.noTag',{tag:state.tag}):null;
   const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
   const emptyMarkup=state.loading||state.error||state.nextSearchStage==='spelling'?'':state.query.trim()
-   ?`<div class="no-records"><p role="status">${esc(t('notes.noMatch',{query:state.query.trim()}))}</p><p>${esc(t('notes.retry'))}</p><button type="button" data-empty-clear aria-label="${esc(t('notes.clearThis'))}">${esc(t('notes.clear'))}</button></div>`
+   ?`<div class="no-records"><span class="no-records-mark" aria-hidden="true">${icon('search',24)}</span><p role="status">${esc(t('notes.noMatch',{query:state.query.trim()}))}</p><p>${esc(t('notes.retry'))}</p><button type="button" data-empty-clear aria-label="${esc(t('notes.clearThis'))}">${esc(t('notes.clear'))}</button></div>`
    :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?t('notes.empty'):t('notes.first')))+'</p>';
   // A reveal request wins, then a new note that belongs at the very top, then the
   // position this scope had before its cards were rebuilt.
