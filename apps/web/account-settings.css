@@ -612,3 +612,6 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .as-nav button { min-height:44px; }
   .ad-confirm button { min-height:44px; }
 }
+@media (pointer: coarse) {
+  .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .ac-palette button { width: 44px; height: 44px; }
+}

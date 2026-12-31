@@ -213,6 +213,12 @@ test('touch Settings keep every section control at 44px on a narrow screen', asy
    return rect.width<44||rect.height<44?{label:(node.getAttribute('aria-label')||node.textContent||node.tagName).trim().slice(0,22),width:Math.round(rect.width),height:Math.round(rect.height)}:null;
   }).filter(Boolean);
  });
+  await page.locator('.account-settings button').filter({hasText:/^Edit profile$/}).first().click();
+ await page.locator('.ac-editor[open]').waitFor();
+ await page.waitForFunction(()=>document.querySelector('.ac-editor .ac-palette button')?.getBoundingClientRect().width>=44);
+ const palette=await page.locator('.ac-editor .ac-palette button').evaluateAll(nodes=>nodes.map(node=>{const rect=node.getBoundingClientRect();return [Math.round(rect.width),Math.round(rect.height)];}));
+ assert.ok(palette.length>=5&&palette.every(([width,height])=>width>=44&&height>=44),'profile tone choices stay 44px: '+JSON.stringify(palette));
+ await page.locator('.ac-editor button').filter({hasText:/^Cancel$/}).click();
  for(const name of ['Account','General','Security','Automations','Devices','Privacy','Saved permissions','Library','Developer access','Advanced']){
   const button=page.locator('.desktop-workspace-dialog[open] button').filter({hasText:new RegExp('^'+name+'$')}).first();
   if(await button.count()){await button.click();await page.waitForTimeout(250);}

@@ -242,3 +242,7 @@ button.web-support-corner {
 @media (max-width: 699px) {
   .auth-screen .web-support-corner span { display: none; }
 }
+
+@media (pointer: coarse) {
+  #accountDialog #closeDialog { min-width: 44px; min-height: 44px; }
+}

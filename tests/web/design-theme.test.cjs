@@ -416,3 +416,13 @@ test('narrow touch dialogs keep 44px controls for originals and annotations', as
   assert.ok(icon.width >= 44 && icon.height >= 44, 'annotation media buttons are 44px');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
+
+test('touch help dialog keeps its close control at 44px', async t => {
+  const { page } = await desktop(t, { count: 2, viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.locator('#sidebar-toggle').click();
+  await page.locator('button[data-web-support]:visible').first().click();
+  await page.locator('#accountDialog[open] .web-support-content').waitFor();
+  await page.locator('#accountDialog[open]').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const close = await page.locator('#closeDialog').boundingBox();
+  assert.ok(close.width >= 44 && close.height >= 44, 'help close target is 44px: ' + JSON.stringify(close));
+});
