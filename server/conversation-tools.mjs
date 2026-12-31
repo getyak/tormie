@@ -1,4 +1,4 @@
-import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,messagePreview,pageContext,preview} from '../packages/conversation-tools/contract.mjs';
+import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,historyRangeBounds,messagePreview,pageContext,preview,withinHistoryRange} from '../packages/conversation-tools/contract.mjs';
 import {aliasQueryPlan} from './card-search.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
@@ -96,6 +96,8 @@ export class ConversationTools {
   const {op,result,append,after}=page;
   const plans=this.historyQueryPlans(user,args.query||'');
   const matchQuery=text=>this.historyQueryMatch(text,plans);
+  const bounds=historyRangeBounds(args), dated=bounds.since!==null||bounds.until!==null;
+  const inRange=timestamp=>withinHistoryRange(timestamp,bounds);
   // Advance over rejected rows too so a sparse archive cannot monopolize a request.
   let remaining=128,lastScanned;
   function canScan(phase,seq) {
@@ -109,7 +111,7 @@ export class ConversationTools {
     WHERE c.user_id=? AND c.rowid<? ORDER BY c.rowid DESC`);
    for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER)){
     if(!canScan(0,row.seq))return result;
-    if(row.kind==='feedback'||args.query&&!matchQuery(row.title)||context?.excluded_conversations?.includes(row.id))continue;
+    if(dated||row.kind==='feedback'||args.query&&!matchQuery(row.title)||context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
@@ -127,12 +129,13 @@ export class ConversationTools {
   const rows=this.db.prepare(`SELECT m.*,x.kind AS conversation_kind,m.rowid seq FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
   for(const row of rows.iterate(...params)){
    if(!canScan(1,row.seq))return result;
-   let matchPosition;
+   if(dated&&!inRange(row.created_at))continue;
+   let matchPosition=0;
    if(args.query){
     const match=matchQuery(row.text);
     if(!match||row.status!=='complete'||row.conversation_kind==='feedback')continue;
     matchPosition=match.position;
-   }
+   } else if(row.status!=='complete'||row.conversation_kind==='feedback')continue;
    if(context?.excluded_conversations?.includes(row.conversation_id))continue;
    const evidence=this.evidence.inspect(user,row,scopes,context);
    if(op==='search'&&evidence.state!=='eligible')continue;

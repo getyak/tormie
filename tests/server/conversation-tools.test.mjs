@@ -186,3 +186,25 @@ test('chat search resolves an unambiguous People alias and respects Collections 
  assert.equal(call('search',{query:'小秋 桂花茶'}).matches.length,0);
  assert.ok(call('search',{query:'林知秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
 });
+
+test('conversation search bounds messages by an ISO time window and supports range-only search',t=>{
+ const {store,send,call}=fixture(t);
+ const old=send('Synthetic January planning note.'), recent=send('Synthetic February planning note.');
+ store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run('2026-01-15T12:00:00Z',old.id);
+ store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run('2026-02-15T12:00:00Z',recent.id);
+ const january={since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'};
+ const matched=call('search',{query:'planning',...january}).matches;
+ assert.ok(matched.some(row=>row.message_id===old.id));
+ assert.ok(!matched.some(row=>row.message_id===recent.id));
+ const only=call('search',january).matches;
+ assert.ok(only.some(row=>row.message_id===old.id));
+ assert.ok(!only.some(row=>row.message_id===recent.id));
+ assert.ok(only.every(row=>!row.title_hash));
+ assert.ok(call('search',{query:'planning',since:'2026-02-01T00:00:00Z'}).matches.some(row=>row.message_id===recent.id));
+ assert.equal(call('search',{query:'planning',until:'2026-01-01T00:00:00Z'}).matches.length,0);
+ assert.ok(call('search',{query:'planning',since:'2026-01-15T12:00:00Z',until:'2026-01-15T12:00:01Z'}).matches.some(row=>row.message_id===old.id));
+ assert.equal(call('search',{query:'planning',since:'2026-01-01T00:00:00Z',until:'2026-01-15T12:00:00Z'}).matches.length,0);
+ assert.throws(()=>call('search',{query:'planning',since:'2026-01-01'}),{code:'invalid_history_arguments'});
+ assert.throws(()=>call('search',{since:'2026-02-01T00:00:00Z',until:'2026-01-01T00:00:00Z'}),{code:'invalid_history_arguments'});
+ assert.throws(()=>call('search',{}),{code:'invalid_history_arguments'});
+});

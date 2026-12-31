@@ -348,6 +348,8 @@ try {
   const chatMessage=store.createMessage(owner,{conversation_id:chat.id,text:'我们下周讨论预算方案和发布时间。'},randomUUID());
   const aliasMessage=store.createMessage(owner,{conversation_id:chat.id,text:'林知秋周五会带桂花茶和相册。'},randomUUID());
   const reverseAliasMessage=store.createMessage(owner,{conversation_id:chat.id,text:'小秋说明天顺路取书。'},randomUUID());
+  const oldChatMessage=store.createMessage(owner,{conversation_id:chat.id,text:'较早的露营路线讨论。'},randomUUID());
+  store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run('2026-01-15T08:00:00Z',oldChatMessage.id);
   store.createMessage(owner,{conversation_id:chat.id,text:'无关的测试记录。'},randomUUID());
   runs.conversationTools.library=store.library;
   const conversationCases=[
@@ -358,12 +360,15 @@ try {
     ['标题','季度 复盘',['title']],
     ['别名','小秋 桂花茶',['alias-message']],
     ['别名反向','林知秋 取书',['alias-reverse']],
+    ['时间范围','露营',['old-message'],{since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'}],
+    ['时间范围外','露营',[],{since:'2026-02-01T00:00:00Z',until:'2026-03-01T00:00:00Z'}],
+    ['仅时间范围',undefined,['old-message'],{since:'2026-01-01T00:00:00Z',until:'2026-02-01T00:00:00Z'}],
     ['无此记录','预算 咖啡',[]]
   ];
-  const conversationResults=conversationCases.map(([type,query,expected])=>{
+  const conversationResults=conversationCases.map(([type,query,expected,options={}])=>{
     const started=performance.now();
-    const rows=runs.conversationTools.execute(owner,'tormie_conversations_search',{query},{scopes:['messages:read']}).matches;
-    const found=rows.map(row=>row.message_id?(row.message_id===chatMessage.id?'message':row.message_id===aliasMessage.id?'alias-message':row.message_id===reverseAliasMessage.id?'alias-reverse':'other-message'):
+    const rows=runs.conversationTools.execute(owner,'tormie_conversations_search',{...(query!==undefined?{query}:{}),...options},{scopes:['messages:read']}).matches;
+    const found=rows.map(row=>row.message_id?(row.message_id===chatMessage.id?'message':row.message_id===aliasMessage.id?'alias-message':row.message_id===reverseAliasMessage.id?'alias-reverse':row.message_id===oldChatMessage.id?'old-message':'other-message'):
       row.title_hash?(row.conversation_id===chat.id?'title':'other-title'):'other');
     return {type,query,expected,found,ms:Math.round((performance.now()-started)*100)/100};
   });
