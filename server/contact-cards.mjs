@@ -57,6 +57,9 @@ export class ContactCards {
     const c=this.library.collections;
     return c.browse(user,{...input,category:'person'},c.types(user),'owner');
   }
+  identities(user){
+    return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
+  }
   search(user,input){
     const page=this.people(user,parse(lookup,input));
     return {items:page.items.map(row=>({target:identity(row),profile:row.contact||{...blank,name:row.title},

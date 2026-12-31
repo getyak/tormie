@@ -13,14 +13,16 @@ function noteChoice(setup) {
  const binding=setup.connections.find(c=>c.id==='tormie-cards');
  return binding?.tools.length?canonicalJSON({tools:[...new Set(binding.tools)].sort(),scope:binding.scope??'selected',allowCollectionSave:binding.allowCollectionSave===true}):null;
 }
-// This first-party search update changes documentation only. Its accepted
-// argument shape and source authority remain identical to the reviewed schema.
-const previousNoteSearchSchema = '24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c';
+// First-party search schema updates change documentation only. Accepted
+// arguments and source authority remain identical to each reviewed schema.
+const previousNoteSearchSchemas = new Set([
+ '24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c',
+ 'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5',
+]);
 const currentNoteSearchSchema = hash(cardToolDefinitions.find(tool => tool.name === 'tormie_notes_search'));
 function refreshNoteSearchSchema(setup) {
  const card = setup.connections.find(connection => connection.id === 'tormie-cards');
- if(currentNoteSearchSchema === 'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5' &&
-   card?.schemaHashes?.tormie_notes_search === previousNoteSearchSchema)
+ if(card?.schemaHashes?.tormie_notes_search && previousNoteSearchSchemas.has(card.schemaHashes.tormie_notes_search))
   card.schemaHashes.tormie_notes_search = currentNoteSearchSchema;
  return setup;
 }

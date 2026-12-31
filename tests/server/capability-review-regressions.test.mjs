@@ -36,10 +36,12 @@ test('previously reviewed first-party searches survive a documentation-only sche
  f.library.saveWorkspace(f.user,{expected_revision:0,setup:current});
  f.library.saveAgent(f.user,'tormie',{mode:'workspace',expected_revision:0,expected_workspace_revision:1});
  const previous=structuredClone(current);
- previous.connections[0].schemaHashes.tormie_notes_search='24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c';
- f.store.db.prepare('UPDATE workspace_capability_setup SET setup=? WHERE user_id=?').run(JSON.stringify(previous),f.user);
- assert.equal(f.library.getAgent(f.user,'tormie').manifest.connections[0].tools[0].name,'tormie_notes_search');
- assert.deepEqual(f.library.getWorkspace(f.user).setup.connections[0].schemaHashes,current.connections[0].schemaHashes);
+ for (const prior of ['24ed892cfff10d603d974f283403b9728f9a1a97540776cf43293c4511ce274c', 'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5']) {
+  previous.connections[0].schemaHashes.tormie_notes_search=prior;
+  f.store.db.prepare('UPDATE workspace_capability_setup SET setup=? WHERE user_id=?').run(JSON.stringify(previous),f.user);
+  assert.equal(f.library.getAgent(f.user,'tormie').manifest.connections[0].tools[0].name,'tormie_notes_search');
+  assert.deepEqual(f.library.getWorkspace(f.user).setup.connections[0].schemaHashes,current.connections[0].schemaHashes);
+ }
  previous.connections[0].schemaHashes.tormie_notes_search='a'.repeat(64);
  f.store.db.prepare('UPDATE workspace_capability_setup SET setup=? WHERE user_id=?').run(JSON.stringify(previous),f.user);
  assert.deepEqual(f.library.getAgent(f.user,'tormie').manifest.connections[0].tools,[]);

@@ -74,3 +74,23 @@ Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue w
 - Divide the three capture workers' observed usage by unique checked cards, including silent outcomes. Exclude tuning runs, model grading, blind comparisons and separately replayed retries from the single-user estimate. Show input, output and costs by stage.
 - For dialogues, divide model usage by completed user turns, including all tool calls. Show short and long conversations separately. Give a daily and monthly example with explicit activity and cache assumptions. Historical note dates measure activity, not the dates of API calls.
 - Preserve one private comparison page across versions. Keep per-run results separate and accessible from the index. Use the source identifier and exact revision, not the note body alone, when joining records.
+
+## Offline retrieval comparison
+
+Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, and separate counts of note searches and directory lookups. The saved-link checks cover both directions, restricted scope, an edited target and removal.
+
+Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
+
+Hybrid library search resolves an owner-saved People alias to its canonical name when collection read access is enabled, the alias maps to one person and the occurrence aligns with whole word segments. It does not expand in literal mode, selected scopes, ambiguous aliases or substrings inside longer words.
+
+On 2026-12-31 the synthetic fixture produced these deterministic counts (13 queries, 14 expected source records, 10 positive and 3 negative queries):
+
+| Lane | Hits / expected | Complete positive queries | Extra returned records | Searches | Directory lookups |
+| --- | --- | --- | --- | --- | --- |
+| Literal | 5/14 | 3/10 | 0 | 13 | 0 |
+| Hybrid before alias resolution | 7/14 | 5/10 | 0 | 13 | 0 |
+| Hybrid with saved People aliases | 12/14 | 8/10 | 0 | 13 | 0 |
+| Manual clue appended (assisted) | 13/14 | 9/10 | 6 | 20 | 0 |
+| Verified directory/title clue (assisted) | 13/14 | 9/10 | 0 | 18 | 13 |
+
+The remaining hybrid misses are a zero-term-overlap paraphrase (`替换餐具的开销`) and the second language title for `千与千寻` (`Spirited Away`). The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.

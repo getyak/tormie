@@ -213,6 +213,67 @@ export function matchConceptLayer(text, tags, concept) {
   return { kind: 'concept', matches: [...matches, ...anchorHits], score: 3000 + matches.length * 100 + anchorHits.length * 150 };
 }
 
+const aliasBoundary = new Intl.Segmenter('zh', { granularity: 'word' });
+function normalizedAliasText(value) {
+  return foldCardText(value).replace(/\s+/gu, ' ').trim();
+}
+// Substitute owner-saved People aliases only on whole word-segment boundaries.
+// Ambiguous aliases (shared by two people or colliding with a name) are left
+// alone so search never silently chooses the wrong person.
+export function aliasQueryPlan(query, directory = []) {
+  const text = normalizedAliasText(query);
+  if (!text) return null;
+  const surfaces = new Map(), aliases = new Map();
+  for (const entry of directory) {
+    const name = String(entry?.name ?? '').trim();
+    const canonical = normalizedAliasText(name);
+    if (!canonical) continue;
+    if (!surfaces.has(canonical)) surfaces.set(canonical, new Set());
+    surfaces.get(canonical).add(name);
+    const alias = normalizedAliasText(entry.alias ?? '');
+    if (!alias || alias === canonical) continue;
+    if (!surfaces.has(alias)) surfaces.set(alias, new Set());
+    surfaces.get(alias).add(name);
+    if (!aliases.has(alias)) aliases.set(alias, { display: String(entry.alias).trim(), names: new Set() });
+    aliases.get(alias).names.add(name);
+  }
+  const candidates = [...aliases.entries()]
+    .filter(([key, entry]) => entry.names.size === 1 && surfaces.get(key)?.size === 1)
+    .map(([key, entry]) => ({ key, name: [...entry.names][0], display: entry.display || key }))
+    .sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key));
+  if (!candidates.length) return null;
+  const boundaries = new Set([0]);
+  for (const { index, segment } of aliasBoundary.segment(text)) boundaries.add(index + segment.length);
+  const replacements = [];
+  for (const candidate of candidates) {
+    const latinEdge = /[a-z0-9]/iu.test(candidate.key);
+    for (let from = 0; ;) {
+      const start = text.indexOf(candidate.key, from);
+      if (start < 0) break;
+      const end = start + candidate.key.length;
+      from = Math.max(start + 1, end);
+      if (!boundaries.has(start) || !boundaries.has(end)) continue;
+      const before = start > 0 ? text[start - 1] : '', after = end < text.length ? text[end] : '';
+      if (latinEdge && (/[\p{L}\p{N}]/u.test(before) || /[\p{L}\p{N}]/u.test(after))) continue;
+      if (replacements.some(range => start < range.end && end > range.start)) continue;
+      replacements.push({ start, end, name: candidate.name, term: candidate.display });
+    }
+  }
+  if (!replacements.length) return null;
+  replacements.sort((a, b) => a.start - b.start);
+  let alternate = '', position = 0;
+  for (const replacement of replacements) {
+    alternate += text.slice(position, replacement.start) + replacement.name;
+    position = replacement.end;
+  }
+  alternate += text.slice(position);
+  if (alternate === text) return null;
+  const literal = [...new Set(alternate.trim().split(/\s+/u).filter(Boolean))];
+  const terms = noteFilterTerms(alternate);
+  const resolved = [...new Map(replacements.map(({ term, name }) => [term + '\u0000' + name, { term, name }])).values()];
+  return { query: alternate, alternate, literal: literal.length ? literal : terms, terms: terms.length ? terms : literal, fuzzy: false, segmented: true, resolved };
+}
+
 export function rankCardMatch(match, plan, text) {
   if (!match) return null;
   const hits = match.matches.filter(hit => hit.field === 'text');

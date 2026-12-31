@@ -6,7 +6,7 @@ import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
-import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance } from './card-search.mjs';
+import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance, aliasQueryPlan } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
@@ -469,6 +469,12 @@ export class CardTools {
     }
     return requireFits(result,budget);
   }
+  aliasDirectory(user, scope, mode, extra) {
+    if (scope.kind !== 'library' || mode !== 'hybrid' || extra.words || extra.seedRefs) return [];
+    const library = this.store.library;
+    if (!library?.contacts || library.collections?.settings?.(user)?.mode === 'off') return [];
+    return library.contacts.identities(user);
+  }
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
     if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
@@ -489,6 +495,7 @@ export class CardTools {
       plan.terms = noteFilterTerms(rawQuery);
     }
     if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
+    const aliasPlan = aliasQueryPlan(rawQuery, this.aliasDirectory(user, scope, mode, extra));
     const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
@@ -497,6 +504,7 @@ export class CardTools {
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
     const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed,
+      ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
     let after;
     if (args.cursor != null) {
@@ -509,10 +517,16 @@ export class CardTools {
       (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
     const partialTerms = relaxed ? partialCardQueryTerms(rawQuery, plan.terms) : [];
     const partialPlan = { literal: partialTerms, segmented: false };
+    const matchAlias = (text, tags) => {
+      if (!aliasPlan) return null;
+      const match = matchCardLayer(text, tags, aliasPlan, extra.any === true);
+      return match ? { ...match, kind: 'alias', score: 7000 + Math.min(match.matches.length, 20) * 100 } : null;
+    };
     const matchLayer = (text, tags) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
-      const expanded = lexical ? null : matchConceptLayer(text, tags, concept);
-      const partial = !lexical && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
+      const alias = lexical ? null : matchAlias(text, tags);
+      const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
+      const partial = !lexical && !alias && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
       const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
       if(extra.automaticSeed && lexical){
         // Filter before comparing text layers so an incidental overlap in a
@@ -521,13 +535,19 @@ export class CardTools {
         if(!matches.length)return null;
         return rankCardMatch({...lexical,matches,score:lexical.score-100*(lexical.matches.length-matches.length)},plan,text);
       }
-      return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
+      return rankCardMatch(lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
     const lexicalBranches = extra.any ? lexicalPlans.flatMap(terms => terms.map(term => [term])) : lexicalPlans;
     // A concept branch is an OR of candidate aliases. Exact matching of all
     // concept/entity groups runs against an individual frozen layer below.
     if (relaxed) lexicalBranches.push(...partialTerms.map(term => [term]));
+    if (aliasPlan) {
+      const known = new Set(lexicalBranches.map(branch => JSON.stringify(branch)));
+      for (const branch of [aliasPlan.literal, aliasPlan.terms]) if (!known.has(JSON.stringify(branch))) {
+        known.add(JSON.stringify(branch)); lexicalBranches.push(branch);
+      }
+    }
     if (concept) lexicalBranches.push(...concept.groups[0].map(alias => [alias]));
     const useIndex = scope.kind === 'library' && (!plan.fuzzy || !plan.terms.some(supportsSpellingTolerance));
     const indexMatch = useIndex ? noteIndexMatch(user, lexicalBranches) : null;
@@ -587,7 +607,7 @@ export class CardTools {
     const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
-      ...(observation?{expanded_terms:observation.groups[0]}:{}),
+      ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(aliasPlan ? { resolved_aliases: aliasPlan.resolved } : {}),
       ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     const originals=[];

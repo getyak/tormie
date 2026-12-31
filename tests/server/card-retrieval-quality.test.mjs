@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
 import { CardTools, cardToolDefinitions } from '../../server/card-tools.mjs';
+import { Library } from '../../server/library.mjs';
 import { z } from 'zod';
 
 const ref = record => ({ record_id: record.id, version: record.version });
@@ -264,6 +266,62 @@ test('hybrid reranks exact wording before bilingual concepts and returns exact s
     assert.deepEqual(f.run('tormie_notes_search', { query, mode: 'hybrid' }).items.map(item => item.ref.record_id), [rollout.id]);
   const long = 'Could you please search everything that I might have written at various moments over a number of years and find what I need about career change?';
   assert.doesNotThrow(() => f.run('tormie_notes_search', { query: long, mode: 'hybrid' }));
+});
+
+test('hybrid resolves saved People aliases by word segment without widening scope or guessing namesakes', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-search-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-owner@example.invalid', 'synthetic-password').id;
+  const peer = store.createUser('alias-peer@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const add = (text, extra = {}, user = owner) => store.createRecord(user, { text, ...extra }, randomUUID());
+  const run = (args, options = {}) => tools.execute(owner, 'tormie_notes_search', { limit: 10, ...args }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const savePerson = (name, alias) => library.contacts.decide(owner, 'save', {
+    profile: { name, alias, tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const runNote = add('林知秋第一次和我在松柏桥晨跑。');
+  const tea = add('林知秋喜欢桂花茶，跑完常去桥头那家茶馆。');
+  const voice = add('周六录音', { kind: 'audio', meta: { text_layer: 'original_text', transcript: { text: '下次给林知秋带合照，记得洗两张。', derived: true, provider: 'doubao' } } });
+  const other = add('林秋喜欢红茶，不喜欢桂花茶。');
+  const decoy = add('林知秋千的笔记。');
+  add('林知秋 隔壁账号', {}, peer);
+  // Without People access an alias is only an ordinary literal term.
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'read' });
+  savePerson('林知秋', '小秋');
+  const found = run({ query: '小秋', mode: 'hybrid' });
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([runNote.id, tea.id, voice.id, decoy.id]));
+  assert.equal(found.effective_mode, 'hybrid');
+  assert.deepEqual(found.resolved_aliases, [{ term: '小秋', name: '林知秋' }]);
+  assert.ok(found.items.every(item => item.match_kind === 'alias'));
+  assert.equal(found.items.find(item => item.ref.record_id === voice.id).coordinate, 'derived_transcript');
+  assert.equal(found.items.some(item => item.ref.record_id === other.id), false);
+  // Literal mode stays exact and selected scopes do not consult People.
+  assert.equal(run({ query: '小秋', mode: 'literal' }).items.length, 0);
+  const selected = { kind: 'selected', refs: [{ record_id: tea.id, version: 1 }] };
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }, { scope: selected }).items.length, 0);
+  // Other terms still require a match, and aliases also resolve inside a phrase.
+  assert.deepEqual(run({ query: '小秋 桂花茶', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.deepEqual(run({ query: '小秋的桂花茶', mode: 'hybrid' }).items.map(item => item.ref.record_id), [tea.id]);
+  assert.equal(run({ query: '小秋 咖啡', mode: 'hybrid' }).items.length, 0);
+  // An alias prefix inside an unrelated longer word is not substituted.
+  assert.equal(run({ query: '小秋千', mode: 'hybrid' }).items.length, 0);
+  // Latin multi-word aliases resolve on token boundaries.
+  savePerson('陈默', 'Xiao Qiu');
+  const latinNote = add('陈默 sent photos from the trip.');
+  const latin = run({ query: 'Xiao Qiu photos', mode: 'hybrid' });
+  assert.deepEqual(latin.items.map(item => item.ref.record_id), [latinNote.id]);
+  assert.deepEqual(latin.resolved_aliases, [{ term: 'Xiao Qiu', name: '陈默' }]);
+  // Turning People access off removes expansion; cached results follow the setting.
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
+  library.collections.settings(owner, { mode: 'read' });
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 4);
+  // A second person sharing the alias makes it ambiguous; search never guesses.
+  savePerson('林秋', '小秋');
+  assert.equal(run({ query: '小秋', mode: 'hybrid' }).items.length, 0);
 });
 
 test('Chinese why questions retrieve both dated approval decisions with exact sources', t => {
