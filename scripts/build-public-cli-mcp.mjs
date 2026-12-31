@@ -13,6 +13,9 @@ const allowedInputs = new Set([
   'packages/knowledge/library-tools.mjs',
   'packages/knowledge/page-tools.mjs',
   'packages/conversation-tools/contract.mjs',
+  'apps/web/retrieval-concepts.mjs',
+  'apps/web/retrieval-simplified.mjs',
+  'apps/web/retrieval-time.mjs',
   'packages/mcp/budget.mjs',
   'packages/mcp/knowledge-tools.mjs',
   'packages/mcp/reading-tools.mjs',
@@ -33,6 +36,7 @@ export async function buildPublicMcp(stage) {
     target: 'node22',
     metafile: true,
     legalComments: 'eof',
+    footer: {js: '// Includes modified OpenCC dictionary data from opencc-data via opencc-js (Apache-2.0). See LICENSE.'},
     sourcemap: false,
   });
   for (const path of Object.keys(metafile.inputs)) {

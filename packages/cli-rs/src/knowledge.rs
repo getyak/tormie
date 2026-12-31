@@ -1210,12 +1210,13 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     let mut pages_fetched = 0usize;
     let mut page_cursors: Vec<Value> = Vec::new();
     let (found, truncated_refs, stop_reason) = loop {
-        page_cursors.push(
-            search_args
-                .get("cursor")
-                .cloned()
-                .unwrap_or(Value::Null),
-        );
+        // The first page always replays recovery.input unchanged, including
+        // any caller-supplied cursor. Store only subsequent cursor overrides.
+        page_cursors.push(if pages_fetched == 0 {
+            Value::Null
+        } else {
+            search_args["cursor"].clone()
+        });
         let page = card_call(api, "tormie_notes_search", &search_args, agent, false)?;
         for item in page["items"].as_array().ok_or_else(invalid_result)? {
             let reference = item
@@ -1255,20 +1256,11 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     let refs_collected = refs.len();
     let refs_submitted = refs_collected.min(MAX_CONTEXT_REFS);
     refs.truncate(refs_submitted);
-    let pack = card_call(
-        api,
-        "tormie_context_build",
-        &json!({
-            "task": task, "refs": refs, "byte_budget": (byte_budget - 1024).min(4000)
-        }),
-        agent,
-        false,
-    )?;
     if let Some(agent) = agent {
         args["agent"] = json!(agent);
     }
     let mut result = json!({
-        "schema_version": 1, "kind": "tormie_context", "context": pack,
+        "schema_version": 1, "kind": "tormie_context", "context": {},
         "search": {
             "coverage": found["coverage"], "next_cursor": found["next_cursor"],
             "pages_fetched": pages_fetched, "requested_pages": pages,
@@ -1302,6 +1294,18 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
             "More search pages remain; continue with the returned cursor or rerun with a higher --pages (maximum 5)."
         ));
     }
+    // Reserve the actual envelope and the writer's trailing newline. A
+    // multi-page response may still switch to cursor replay below.
+    let available = byte_budget.saturating_sub(json_len(&result) - 2 + 1);
+    result["context"] = card_call(
+        api,
+        "tormie_context_build",
+        &json!({
+            "task": task, "refs": refs, "byte_budget": available.clamp(512, 4000)
+        }),
+        agent,
+        false,
+    )?;
     if include_memory {
         result["memory"] = memory::execute(api, "search", agent, &json!({"limit":8}))?;
         while json_len(&result) >= byte_budget {

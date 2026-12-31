@@ -509,6 +509,39 @@ fn context_pages_respect_the_reference_limit_and_keep_page_recovery() {
 }
 
 #[test]
+fn context_replays_initial_cursor_once_and_budgets_the_actual_envelope() {
+    let start = "a".repeat(211);
+    let next = "b".repeat(211);
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{
+            "items":[{"ref":{"record_id":ACCOUNT,"version":1}}],
+            "next_cursor":next, "effective_mode":"literal", "semantic_available":false,
+            "coverage":{"eligible_revisions":30,"filtered_revisions":30,
+                "matched_revisions":20,"indexed_revisions":30,"exhaustive":false}
+        }})),
+        (200, json!({"result":{"evidence":[{"text":"x".repeat(560)}]}})),
+    ]);
+    let result = invoke(
+        &origin,
+        &["context", "Synthetic", "--limit", "1", "--cursor", &start, "--byte-budget", "2048"],
+        "",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    assert_eq!(requests[2].body["arguments"]["cursor"], start);
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["search"]["next_cursor"], next);
+    assert_eq!(output["search"]["recovery"]["input"]["cursor"], start);
+    assert_eq!(output["search"]["recovery"]["cursors"], json!([null]));
+    let pack_budget = requests[3].body["arguments"]["byte_budget"].as_u64().unwrap() as usize;
+    let pack_len = serde_json::to_vec(&output["context"]).unwrap().len();
+    assert!(pack_budget >= 512 && pack_budget + result.stdout.len() - pack_len <= 2048);
+    assert!(result.stdout.len() <= 2048);
+}
+
+#[test]
 fn context_pages_omit_long_recovery_cursors_when_the_budget_is_tight() {
     let long_cursor = "c".repeat(900);
     let mut responses = vec![
