@@ -802,4 +802,12 @@ test('dark appearance keeps agent notices and schedule links readable', async t 
  assert.equal(colors.note.color,'rgb(170, 182, 170)');
  assert.equal(colors.small.color,'rgb(170, 182, 170)');
  assert.equal(colors.link.border,'rgb(52, 63, 55)');
+ await page.evaluate(()=>{document.querySelector('#root').innerHTML='<section class="agent-workspace"><section class="proactive-mode"><label><span>Proactive Mode</span><input type="checkbox" role="switch" data-mode="enabled" checked></label></section></section>';});
+ const toggle=await page.locator('.proactive-mode input[role=switch]').evaluate(node=>{const s=getComputedStyle(node);const p=getComputedStyle(node,'::before');return {appearance:s.appearance,width:s.width,height:s.height,background:s.backgroundColor,knob:p.backgroundColor,transform:p.transform};});
+ assert.equal(toggle.appearance,'none');
+ assert.equal(toggle.width,'38px');
+ assert.equal(toggle.height,'22px');
+ assert.equal(toggle.background,'rgb(127, 184, 148)');
+ assert.equal(toggle.knob,'rgb(16, 36, 26)');
+ assert.match(toggle.transform,/matrix\(1, 0, 0, 1, 16, 0\)/);
 });
