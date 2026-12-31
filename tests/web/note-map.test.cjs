@@ -131,7 +131,15 @@ for(const engine of [chromium,webkit]) test(engine.name()+': explore a citation,
  assert.equal(await map.locator('.nm-trail li').count(),2);
  await page.keyboard.press('Escape');
  await map.locator('.nm-sheet').waitFor({state:'detached'});
- assert.equal(await map.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+ const bounds=await map.evaluate(el=>({
+  width:el.clientWidth,scroll:el.scrollWidth,
+  outside:[...el.querySelectorAll('.nm-top button,.nm-foot button')].filter(button=>{
+   const box=button.getBoundingClientRect();
+   return box.width&&(box.left < -1 || box.right > el.clientWidth+1);
+  }).map(button=>button.dataset.nm||button.dataset.filter)
+ }));
+ assert.ok(bounds.scroll<=bounds.width,JSON.stringify(bounds));
+ assert.deepEqual(bounds.outside,[]);
  await link.click();
  await map.locator('.nm-results button').filter({hasText:a.text}).click();
  await map.locator('.nm-sheet p button').click();

@@ -178,11 +178,15 @@ dialog.note-map {
   .nm-shell:has(.nm-pages:not(:empty)) .nm-message {bottom:137px}
 }
 @media (max-width:420px) {
+  .nm-name {min-width:0;overflow:hidden}
+  .nm-name strong {overflow:hidden;text-overflow:ellipsis}
   .nm-name svg {display:none}
   .nm-top {gap:3px;padding:0 8px}
   .nm-legend button {padding:5px;gap:4px}
   .nm-legend button:not(:first-child):before {display:none}
   .nm-camera button {min-width:44px}
+  .nm-foot {flex-wrap:wrap;justify-content:space-evenly;min-height:62px;height:auto;padding-block:4px}
+  .nm-shell:has(.nm-caption) .nm-foot {height:auto;min-height:76px}
   .nm-camera button:last-child {width:44px}
 }
 @media (max-width:365px) {

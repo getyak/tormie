@@ -1024,6 +1024,9 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
   if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
+  // WebKit can leave focus on the tag. A focused row is deliberately
+  // pinned outside the virtual window, while readThrough checks contiguous rows.
+  await search.focus();
   assert.deepEqual(await readThrough(page,26),filler.map(record=>record.id));
   assert.ok(pages.includes(200),'the continuation was read successfully');
   await open();
