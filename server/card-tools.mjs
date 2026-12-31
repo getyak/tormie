@@ -760,12 +760,13 @@ export class CardTools {
       return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
     const matchPlaceClues = (text, tags, placeText, mixedMatched = false, assetText = '') => {
-      if (!['auto', 'hybrid'].includes(mode) || !placeText || extra.words || extra.seedRefs || mediaKind || mixedPlace || combined) return null;
+      const relatedLookup = Array.isArray(extra.words) && extra.words.length > 0 && extra.any === true;
+      if ((!['auto', 'hybrid'].includes(mode) && !relatedLookup) || !placeText || (extra.seedRefs && !extra.words) || mediaKind || mixedPlace || combined) return null;
       if (mixedMedia && !mixedMatched) return null;
       const place = fold(placeText);
       if (!place) return null;
       const haystack = [fold(text), ...tags.map(tag => fold(tag)), fold(assetText), place].join('\n');
-      const termsMatch = terms => terms?.length && terms.every(term => haystack.includes(term));
+      const termsMatch = terms => terms?.length && (extra.any === true ? terms.some(term => haystack.includes(term)) : terms.every(term => haystack.includes(term)));
       const mediaFree = terms => terms?.filter(term => mediaQueryKind(term) === null);
       const matchPlan = candidate => {
         const literal = mediaFree(candidate?.literal);
@@ -1176,6 +1177,9 @@ export class CardTools {
     if (!words.length) {
       const directory = this.contactDirectory(user, scope);
       const personWords = [...new Set(sources.flatMap(({ text }) => seedPersonTerms(text, directory)))];
+      const placeStatement = this.store.db.prepare(`SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=?`);
+      const placeWords = [...new Set(sources.flatMap(({ record }) =>
+        String(placeStatement.get(record.id, user)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
       const bySource = sources.map(({ text, record }) => {
         const topics = relatedNoteTerms(text);
         const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
@@ -1183,7 +1187,7 @@ export class CardTools {
       });
       // Each selected version contributes before deeper terms from a long seed.
       const byRank = Array.from({ length: 11 }, (_, rank) => bySource.flatMap(terms => terms[rank] ? [terms[rank]] : []));
-      words = [...new Set([...personWords, ...byRank.flat()])].slice(0, 10);
+      words = [...new Set([...personWords, ...placeWords, ...byRank.flat()])].slice(0, 10);
     }
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };
