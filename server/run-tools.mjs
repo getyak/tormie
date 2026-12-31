@@ -397,19 +397,31 @@ export class RunTools {
     return this.input.contact_cards && this.row.kind==='conversation' && !this.input.proactive &&
       this.collectionDefinitions().length ? contactDefinitions : [];
   }
+  noteCardScope(summary=false) {
+    const {input,service,row}=this;
+    if(!input.card_tool_grant?.enabled||!service.cardTools)return null;
+    try{
+      const policy=summary
+        ? service.cardTools.scopedResearchReadPolicy(row.user_id,input.agent_id,input.card_tool_grant)
+        : service.cardTools.toolPolicy(row.user_id,input.agent_id,'tormie_notes_read',input.card_tool_grant);
+      return policy.scope;
+    }catch{return null;}
+  }
   placeCardDefinitions() {
     const {input,service}=this;
     if(!service.store.recordPlaces?.cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
       input.builtin_tools_only||input.capability_manifest?.mode==='none'||!this.localActor()||input.agent_id!=='tormie'||
       input.note_research_scope||this.row.kind!=='conversation')return [];
-    return placeCardDefinitions;
+    // A summary aggregates live place assignments across the entire library.
+    return this.noteCardScope(true)?.kind==='library'?placeCardDefinitions:[];
   }
   reminderCardDefinitions() {
     const {input,service}=this;
     if(!service.store.reminderCards||!input.reminder_cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
       input.builtin_tools_only||input.capability_manifest?.mode==='none'||!this.localActor()||input.agent_id!=='tormie'||
       input.note_research_scope||this.row.kind!=='conversation')return [];
-    return reminderCardDefinitions;
+    const scope=this.noteCardScope();
+    return scope?.kind==='library'||scope?.refs?.length?reminderCardDefinitions:[];
   }
   memoryCardDefinitions() {
     const {input,service}=this;
@@ -1262,7 +1274,7 @@ export class RunTools {
     const reminderCard=reminderCardTools.find(item=>item.name===name);
     if(reminderCard){
       if(!this.reminderCardDefinitions().some(t=>t.function.name===name))fail(403,'reminders_denied','Check Reminder access.');
-      const result=this.service.store.reminderCards.propose(this.row.user_id,this.state,args);
+      const result=this.service.store.reminderCards.propose(this.row.user_id,this.state,args,this.noteCardScope());
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }

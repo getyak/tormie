@@ -51,6 +51,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
   const draftFrom=()=>({title:current.profile.title,summary:current.profile.summary,fields:copy(current.profile.fields||{})});
 
   async function post(action,payload){
+    if(current.state==='saved'&&current.target)payload.expected_revision=current.target.revision;
     const result=await request('/library/collections/cards/'+action,
       {method:'POST',body:payload,idempotencyKey:crypto.randomUUID()});
     if(!result?.id)throw new Error(t('contact.error'));

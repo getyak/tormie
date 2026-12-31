@@ -96,3 +96,16 @@ test('a reset lease socket uses one fresh check and honors an explicit denial',a
  await assert.rejects(check(),{status:403});
  assert.equal(checks,3);
 });
+
+test('reminder cards are advertised only for interactive chat messages',async t=>{
+ const advertised=[];
+ const server=http.createServer((req,res)=>{
+  advertised.push(req.headers['x-tormie-reminder-cards']);
+  res.writeHead(200,{'Content-Type':'application/json'});res.end('{}');
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
+ for(const [path,chatTools] of [['messages',true],['messages',false],['messages/message-only',true]]){
+  await serviceRequest('http://127.0.0.1:'+server.address().port,path,{method:'POST',body:{},chatTools});
+ }
+ assert.deepEqual(advertised,['1',undefined,undefined]);
+});

@@ -263,6 +263,10 @@ export class RunService {
       if(thinking)input.chat_thinking=thinking;
     }
     if(dshClient?.voiceCall===true && kind==='conversation' && !messageOnly && tools_authorized && tool_session_hash)input.voice_call=true;
+    if(typeof dshClient?.timeZone==='string' && dshClient.timeZone.length<=80){
+      try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
+      catch{input.dsh_timezone='UTC';}
+    }
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
       if(dshClient.answerView && tools_authorized && tool_session_hash && kind==='conversation' &&
@@ -271,10 +275,6 @@ export class RunService {
       if(dshClient.schedule && tools_authorized && tool_session_hash)input.schedule_cards=true;
       if(input.dsh_interactive && dshClient.goal && kind==='conversation' && !terminal_read_tools)
         input.goal=newGoal();
-      if(typeof dshClient.timeZone==='string' && dshClient.timeZone.length<=80){
-        try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
-        catch{input.dsh_timezone='UTC';}
-      }
     }
     if (kind === 'conversation' && note_research) {
       input.note_research = true;
@@ -671,14 +671,31 @@ export class RunService {
   }
   // Give the model the latest owner edits from conversation cards without
   // widening current grants. The envelope is owner data, never instructions.
-  conversationCardStates(row,input,budget=3200){
+  conversationCardStates(row,input,budget=3200,history=[],personalMemory){
     if(row.kind!=='conversation'||!row.conversation_id||input.proactive||input.task_trigger||
        input.note_research||input.note_research_scope||input.note_research_session||budget<120)return [];
     const clip=(value,max)=>typeof value==='string'&&value.length>max?value.slice(0,max)+'…':value;
+    if(input.agent_id!=='tormie'||!input.tools_authorized||input.terminal_read_tools||input.builtin_tools_only||
+       input.capability_manifest?.mode==='none'||input.history_sources_authorized===false)return [];
+    // The caller already restricted these messages to the frozen turn and
+    // revalidated their sources. Never look up newer messages in the topic.
+    const messages=history.filter(m=>m.role==='assistant'&&m.id).slice(-30).reverse();
+    if(!messages.length)return [];
+    const sources=new Map();
+    const recent=repository=>{
+      const cards=[];
+      for(const message of messages){
+        for(const card of repository.cards(row.user_id,message.id)){
+          sources.set(card.id,message.id);cards.push(card);
+          if(cards.length===4)return cards;
+        }
+      }
+      return cards;
+    };
     const groups=[];
-    if(input.collection_access&&input.capability_manifest?.mode!=='none'&&this.library){
+    if(input.collection_access&&this.library&&this.library.collections.settings(row.user_id).mode!=='off'){
       const target=cards=>cards.filter((card,index,list)=>!card.target?.id||list.findIndex(item=>item.target?.id===card.target.id)===index);
-      const contacts=target(this.library.contacts.recent(row.user_id,row.conversation_id,4)).slice(0,3).map(card=>{
+      const contacts=target(recent(this.library.contacts)).slice(0,3).map(card=>{
         if(card.state==='dismissed')return {kind:'contact',card_id:card.id,state:'dismissed'};
         const p=card.profile||{};
         return {kind:'contact',card_id:card.id,state:card.state,target:card.target||null,
@@ -686,7 +703,7 @@ export class RunService {
             company:clip(p.company||'',160),phone:clip(p.phone||'',80),email:clip(p.email||'',160),
             tags:Array.isArray(p.tags)?p.tags.slice(0,24):[],memory:clip(p.notes||'',1200)}};
       });
-      const collections=target(this.library.collectionCards.recent(row.user_id,row.conversation_id,4)).slice(0,3)
+      const collections=target(recent(this.library.collectionCards)).slice(0,3)
         .filter(card=>!card.source?.record_id||!this.library.isExcluded(row.user_id,card.source.record_id))
         .map(card=>{
           if(card.state==='dismissed')return {kind:'collection',card_id:card.id,state:'dismissed'};
@@ -700,11 +717,12 @@ export class RunService {
         });
       groups.push(contacts,collections);
     }
-    if(input.capability_manifest?.mode!=='none'&&this.store.personalMemory?.cards){
-      const memories=this.store.personalMemory.cards.recent(row.user_id,row.conversation_id,4)
+    if(input.personal_memory_allowed&&personalMemory?.length&&this.store.personalMemory?.cards){
+      const memories=recent(this.store.personalMemory.cards)
+        .filter(card=>card.state==='saved'&&personalMemory.some(item=>item.value===card.profile.value&&item.section===card.profile.section&&
+          (item.scope||'')===(card.profile.scope||'')&&(item.until||'')===(card.profile.until||'')))
         .filter((card,index,list)=>!card.target?.id||list.findIndex(item=>item.target?.id===card.target.id)===index)
         .slice(0,3).map(card=>{
-          if(card.state==='dismissed')return {kind:'memory',card_id:card.id,state:'dismissed'};
           const p=card.profile||{};
           return {kind:'memory',card_id:card.id,state:card.state,
             target:card.target?{id:card.target.id,revision:card.target.revision}:null,
@@ -714,17 +732,21 @@ export class RunService {
         });
       groups.push(memories);
     }
-    if(input.capability_manifest?.mode!=='none'&&Array.isArray(input.reminder_card_states)&&input.reminder_card_states.length){
-      groups.push(input.reminder_card_states.slice(0,3));
+    if(input.reminder_cards&&input.reminder_card_states?.length&&this.store.reminderCards){
+      const scope=new RunTools(this,row,input).noteCardScope();
+      if(scope){
+        const visible=recent(this.store.reminderCards);
+        groups.push(input.reminder_card_states.filter(item=>visible.some(card=>card.id===item.card_id&&
+          (scope.kind==='library'||scope.refs.some(ref=>ref.record_id===card.source.record_id&&ref.version===card.source.version)))).slice(0,3));
+      }
     }
     if(input.schedule_cards&&this.tasks){
-      const messages=this.store.db.prepare("SELECT id FROM messages WHERE user_id=? AND conversation_id=? AND role='assistant' ORDER BY rowid DESC LIMIT 30")
-        .all(row.user_id,row.conversation_id);
       const seen=new Set(),schedules=[];
       for(const message of messages){
         if(schedules.length>=3)break;
         for(const card of this.tasks.messageCards(row.user_id,message.id)){
           if(seen.has(card.id))continue;seen.add(card.id);
+          sources.set(card.id,message.id);
           schedules.push({kind:'schedule',card_id:card.id,state:card.state,title:clip(card.title,160),
             rrule:card.rrule,timezone:card.timezone,scheduled_at:card.scheduled_at,version:card.version});
           if(schedules.length>=3)break;
@@ -738,7 +760,7 @@ export class RunService {
         if(!group.length)continue;
         const item=group.shift();
         const bytes=Buffer.byteLength(JSON.stringify(item))+1;
-        if(used+bytes<=budget){result.push(item);used+=bytes;}
+        if(used+bytes<=budget){result.push({...item,message_id:sources.get(item.card_id)});used+=bytes;}
       }
     }
     return result;
@@ -1103,7 +1125,7 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const budget=Math.min(this.inputBudget(input),row.kind==='feedback'?8000:Infinity)-reservedInput;
-    const cardStates=this.conversationCardStates(row,input,Math.min(3200,Math.max(0,Math.floor(budget/10))));
+    const cardStates=this.conversationCardStates(row,input,Math.min(3200,Math.max(0,Math.floor(budget/10))),history,personalMemory);
     const workspaceBudget = Math.min(6000, Math.max(0, Math.floor(budget * (row.kind === 'feedback' ? 0.16 : 0.18))));
     // Search may discover the workspace without preloading its private
     // files, Main history, profile or memory into the search evidence.

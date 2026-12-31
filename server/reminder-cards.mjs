@@ -8,9 +8,11 @@ export const reminderCardTools=[{name:'tormie_reminder_propose',input,
 const excerptOf=value=>[...String(value||'').replace(/\s+/g,' ').trim()].slice(0,280).join('');
 export class ReminderCards{
  constructor(store){this.store=store;this.db=store.db;this.db.exec(`CREATE TABLE IF NOT EXISTS reminder_cards(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,data TEXT NOT NULL);CREATE INDEX IF NOT EXISTS reminder_card_message ON reminder_cards(user_id,message_id);`);}
- propose(user,state,args){
+ propose(user,state,args,scope){
   const parsed=input.safeParse(args??{});
   if(!parsed.success)return {error:'Check the reminder fields. Include the saved note ID and an optional future ISO time.'};
+  if(scope?.kind!=='library' && !scope?.refs?.some(ref=>ref.record_id===parsed.data.record_id&&ref.version===parsed.data.version))
+   return {error:'Choose a saved note version in the current selection.'};
   let resolved;
   try{resolved=this.store.readAgentSourceRevision(user,parsed.data.record_id,parsed.data.version);}
   catch(error){return {error:error.message||'Choose an available saved note version.'};}

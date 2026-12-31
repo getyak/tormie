@@ -1650,7 +1650,6 @@ struct ChatMemoryCard: View {
   @State private var editing: Bool
   @State private var value: String
   @State private var section: String
-  @State private var hasUntil: Bool
   @State private var until: Date
   @State private var busy = false
   @State private var failure: String?
@@ -1668,7 +1667,6 @@ struct ChatMemoryCard: View {
     _value = State(initialValue: profile?.value ?? "")
     _section = State(initialValue: profile?.section == "now" ? "now" : "ongoing")
     let parsed = profile?.until.flatMap { RecordTimestamp.date($0) }
-    _hasUntil = State(initialValue: parsed != nil)
     _until = State(initialValue: parsed.map { max($0, Date().addingTimeInterval(60)) } ?? Date().addingTimeInterval(3600))
   }
   private var current: MemoryCard { receipt ?? card }
@@ -1677,7 +1675,6 @@ struct ChatMemoryCard: View {
     value = profile?.value ?? ""
     section = profile?.section == "now" ? "now" : "ongoing"
     let parsed = profile?.until.flatMap { RecordTimestamp.date($0) }
-    hasUntil = parsed != nil
     until = parsed.map { max($0, Date().addingTimeInterval(60)) } ?? Date().addingTimeInterval(3600)
   }
   private func meta(_ profile: MemoryCardProfile) -> String {
@@ -1714,12 +1711,8 @@ struct ChatMemoryCard: View {
             Text(language.text(.personalNow)).tag("now")
           }.pickerStyle(.segmented).accessibilityIdentifier("memory-card-section")
           if section == "now" {
-            Toggle(language.text(.personalUntil), isOn: $hasUntil)
-              .font(.subheadline).accessibilityIdentifier("memory-card-until-toggle")
-            if hasUntil {
-              DatePicker(language.text(.personalUntil), selection: $until, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                .font(.subheadline).accessibilityIdentifier("memory-card-until")
-            }
+            DatePicker(language.text(.personalUntil), selection: $until, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+              .font(.subheadline).accessibilityIdentifier("memory-card-until")
           }
           if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
           ViewThatFits(in: .horizontal) {
@@ -1739,7 +1732,6 @@ struct ChatMemoryCard: View {
       .disabled(busy).tint(liveGreen)
       .onChange(of: value) { key = UUID() }
       .onChange(of: section) { key = UUID() }
-      .onChange(of: hasUntil) { key = UUID() }
       .onChange(of: until) { key = UUID() }
       .onChange(of: card) { _, next in
         guard !busy, !editing else { return }
@@ -1760,7 +1752,7 @@ struct ChatMemoryCard: View {
     }
     Button(language.text(.personalSave)) { Task { await save() } }
       .buttonStyle(.borderedProminent).accessibilityIdentifier("memory-card-save")
-      .disabled(trimmed.isEmpty || trimmed.utf16.count > 500 || (section == "now" && hasUntil && until <= Date()))
+      .disabled(trimmed.isEmpty || trimmed.utf16.count > 500 || (section == "now" && until <= Date()))
   }
   @ViewBuilder private func savedActions(_ current: MemoryCard) -> some View {
     if current.previous != nil {
@@ -1791,7 +1783,7 @@ struct ChatMemoryCard: View {
       failure = language.text(.personalError)
       return nil
     }
-    if section == "now" && hasUntil {
+    if section == "now" {
       guard until > Date() else { failure = language.text(.personalError); return nil }
       return MemoryCardProfile(value: trimmed, section: section, scope: current.profile?.scope, until: Self.iso.string(from: until))
     }

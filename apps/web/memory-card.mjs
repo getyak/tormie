@@ -21,6 +21,7 @@ export function renderMemoryCard(card,{request,onUpdate}={}){
     ...(target.scope?{scope:target.scope}:{}),...(target.until?{until:target.until}:{})});
   let draft=profileOf(current.profile);
   async function post(action,payload){
+    if(current.state==='saved'&&current.target)payload.expected_revision=current.target.revision;
     const result=await request('/personal-memory/cards/'+action,{method:'POST',body:payload,idempotencyKey:crypto.randomUUID()});
     if(!result?.id)throw new Error(t('contact.error'));
     current=copy(result);onUpdate?.(copy(current));return current;
@@ -71,7 +72,7 @@ export function renderMemoryCard(card,{request,onUpdate}={}){
     const section=form.querySelector('[data-memory-field="section"]').value;
     const untilInput=form.querySelector('[data-memory-field="until"]');
     const until=section==='now'&&untilInput?.value?localIso(untilInput.value):undefined;
-    if(section==='now'&&untilInput?.value&&!until)throw new Error(t('personal.until'));
+    if(section==='now'&&(!until||Date.parse(until)<=Date.now()))throw new Error(t('personal.until'));
     return {value,section,...(current.profile.scope?{scope:current.profile.scope}:{}),...(until?{until}:{})};
   }
   async function act(operation){
