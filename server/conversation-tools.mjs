@@ -1,4 +1,5 @@
 import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,messagePreview,pageContext,preview} from '../packages/conversation-tools/contract.mjs';
+import {aliasQueryPlan} from './card-search.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
 
@@ -22,11 +23,30 @@ export function resultReferences(result){
   {location:'account',conversation_id:row.conversation_id,title_hash:row.title_hash});
 }
 export class ConversationTools {
- constructor(store,agents){
-  this.store=store;this.db=store.db;this.agents=agents;this.evidence=new ConversationEvidence(store,agents);
+ constructor(store,agents,library=null){
+  this.store=store;this.db=store.db;this.agents=agents;this.library=library;this.evidence=new ConversationEvidence(store,agents);
   // A single-column index includes rowid as its tie-breaker for bounded owner scans.
   this.db.exec('CREATE INDEX IF NOT EXISTS history_message_scan ON messages(user_id); CREATE INDEX IF NOT EXISTS history_title_scan ON conversations(user_id)');
   this.db.exec('CREATE TABLE IF NOT EXISTS agent_conversation_tool_policies(user_id TEXT NOT NULL REFERENCES users(id),agent_id TEXT NOT NULL,generation INTEGER NOT NULL,policy TEXT NOT NULL,PRIMARY KEY(user_id,agent_id))');
+ }
+ historyQueryPlans(user,query){
+  const plans=[historyQueryPlan(query)];
+  const library=this.library??this.store.library;
+  if(!query||!library?.contacts||!library?.collections||library.collections.settings(user)?.mode==='off')return plans;
+  const directory=library.contacts.identities(user);
+  const alias=directory.length?aliasQueryPlan(query,directory):null;
+  if(!alias?.query)return plans;
+  const alternate=historyQueryPlan(alias.query);
+  if(alternate.literal&&alternate.literal!==plans[0].literal)plans.push(alternate);
+  return plans;
+ }
+ historyQueryMatch(text,plans){
+  let best=null;
+  for(const plan of plans){
+   const match=historyTextMatch(text,plan);
+   if(match&&(!best||match.position<best.position))best=match;
+  }
+  return best;
  }
  snapshot(user,agent='tormie'){
   this.agents.resolve(user,agent);
@@ -74,7 +94,8 @@ export class ConversationTools {
   try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision]));}
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
-  const plan=historyQueryPlan(args.query||'');
+  const plans=this.historyQueryPlans(user,args.query||'');
+  const matchQuery=text=>this.historyQueryMatch(text,plans);
   // Advance over rejected rows too so a sparse archive cannot monopolize a request.
   let remaining=128,lastScanned;
   function canScan(phase,seq) {
@@ -88,7 +109,7 @@ export class ConversationTools {
     WHERE c.user_id=? AND c.rowid<? ORDER BY c.rowid DESC`);
    for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER)){
     if(!canScan(0,row.seq))return result;
-    if(row.kind==='feedback'||args.query&&!historyTextMatch(row.title,plan)||context?.excluded_conversations?.includes(row.id))continue;
+    if(row.kind==='feedback'||args.query&&!matchQuery(row.title)||context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
@@ -108,7 +129,7 @@ export class ConversationTools {
    if(!canScan(1,row.seq))return result;
    let matchPosition;
    if(args.query){
-    const match=historyTextMatch(row.text,plan);
+    const match=matchQuery(row.text);
     if(!match||row.status!=='complete'||row.conversation_kind==='feedback')continue;
     matchPosition=match.position;
    }

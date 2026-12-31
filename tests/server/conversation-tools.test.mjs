@@ -169,3 +169,20 @@ test('search falls back to all meaningful terms when no literal phrase matches',
  const titleHit=call('search',{query:'季度 复盘'}).matches;
  assert.ok(titleHit.some(row=>row.conversation_id===titled.id&&row.title_hash&&row.message_id===undefined));
 });
+
+test('chat search resolves an unambiguous People alias and respects Collections access',t=>{
+ const {service,send,call}=fixture(t);
+ const canonical=send('林知秋周五会带桂花茶和相册。');
+ const aliasMessage=send('小秋说明天顺路取书。');
+ send('无关的测试记录。');
+ service.conversationTools.library={
+  collections:{settings:()=>({mode:'read'})},
+  contacts:{identities:()=>[{name:'林知秋',alias:'小秋'}]}
+ };
+ assert.ok(call('search',{query:'小秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
+ assert.ok(call('search',{query:'林知秋 取书'}).matches.some(row=>row.message_id===aliasMessage.id));
+ assert.equal(call('search',{query:'小秋 咖啡'}).matches.length,0);
+ service.conversationTools.library.collections.settings=()=>({mode:'off'});
+ assert.equal(call('search',{query:'小秋 桂花茶'}).matches.length,0);
+ assert.ok(call('search',{query:'林知秋 桂花茶'}).matches.some(row=>row.message_id===canonical.id));
+});

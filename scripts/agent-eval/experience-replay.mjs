@@ -346,19 +346,24 @@ try {
   const runs=new RunService({store,config:{ai:{}}});
   const chat=runs.agents.contexts.topic(owner,'tormie',{title:'季度复盘计划'});
   const chatMessage=store.createMessage(owner,{conversation_id:chat.id,text:'我们下周讨论预算方案和发布时间。'},randomUUID());
+  const aliasMessage=store.createMessage(owner,{conversation_id:chat.id,text:'林知秋周五会带桂花茶和相册。'},randomUUID());
+  const reverseAliasMessage=store.createMessage(owner,{conversation_id:chat.id,text:'小秋说明天顺路取书。'},randomUUID());
   store.createMessage(owner,{conversation_id:chat.id,text:'无关的测试记录。'},randomUUID());
+  runs.conversationTools.library=store.library;
   const conversationCases=[
     ['原词','讨论预算',['message']],
     ['多词','预算 发布',['message']],
     ['标点','预算方案？',['message']],
     ['口语','上次说的 预算 发布',['message']],
     ['标题','季度 复盘',['title']],
+    ['别名','小秋 桂花茶',['alias-message']],
+    ['别名反向','林知秋 取书',['alias-reverse']],
     ['无此记录','预算 咖啡',[]]
   ];
   const conversationResults=conversationCases.map(([type,query,expected])=>{
     const started=performance.now();
     const rows=runs.conversationTools.execute(owner,'tormie_conversations_search',{query},{scopes:['messages:read']}).matches;
-    const found=rows.map(row=>row.message_id?(row.message_id===chatMessage.id?'message':'other-message'):
+    const found=rows.map(row=>row.message_id?(row.message_id===chatMessage.id?'message':row.message_id===aliasMessage.id?'alias-message':row.message_id===reverseAliasMessage.id?'alias-reverse':'other-message'):
       row.title_hash?(row.conversation_id===chat.id?'title':'other-title'):'other');
     return {type,query,expected,found,ms:Math.round((performance.now()-started)*100)/100};
   });

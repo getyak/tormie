@@ -154,7 +154,7 @@ function assembleApplication({
   const onboarding = new OnboardingStore(store);
   const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
   library.words = cardTools.executor;
-  const conversationTools=new ConversationTools(store,agents);
+  const conversationTools=new ConversationTools(store,agents,library);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
   const sqlTools=createSqlTools({store,capabilities,directory:config.directory,roots:config.sql_source_roots});
