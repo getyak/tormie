@@ -858,6 +858,25 @@ test('retired memories stay visible, can be restored, and can be forgotten indiv
   assert.ok(!memory.rows(user).some(item=>item.value==='Travel stories start with the route.'));
 });
 
+test('duplicate suggestions and merges stay within the same review state',async t=>{
+  const {setup,change,memory,user}=await fixture(t);
+  await setup();
+  const owner=memory.add(user,{section:'ongoing',basis:'owner',value:'Start travel stories with the route.'});
+  const stated=memory.add(user,{section:'ongoing',basis:'stated',value:'Travel stories start with the route.'});
+  const draft=memory.add(user,{section:'ongoing',basis:'tentative',value:'Start travel stories with the route.'});
+  const page=await memory.detail(user,stated);
+  assert.deepEqual(page.similar.map(row=>row.id),[owner]);
+  assert.deepEqual(memory.similar(user,memory.rows(user).find(row=>row.id===draft)),[]);
+  const refused=await change({action:'merge',id:draft,revision:1,into:owner,into_revision:1});
+  assert.equal(refused.status,409);
+  assert.equal(refused.error.code,'memory_incompatible');
+  assert.equal(memory.rows(user).filter(row=>['owner','stated'].includes(row.basis)).length,2);
+  assert.ok(memory.rows(user).some(row=>row.id===draft));
+  const merged=await change({action:'merge',id:stated,revision:1,into:owner,into_revision:1});
+  assert.equal(merged.status,200,JSON.stringify(merged));
+  assert.ok(memory.rows(user).some(row=>row.id===draft));
+});
+
 test('retired current items keep their deadline and refuse reopening after expiry',async t=>{
   const {setup,req,change,memory,user,choose}=await fixture(t);
   await setup();

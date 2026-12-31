@@ -286,7 +286,8 @@ export class PersonalMemory {
     const rows=this.db.prepare(`SELECT id,revision,value,basis,section,until,updated,scope,topic FROM personal_items
       WHERE user_id=? AND status='active' AND id<>? AND (until IS NULL OR until>?)`).all(user,target.id,now);
     return rows.filter(row=>row.section===target.section&&normalize(row.scope||'')===normalize(target.scope||'')
-      &&(row.section!=='now'||row.until===target.until))
+      &&(row.section!=='now'||row.until===target.until)
+      &&['owner','stated'].includes(row.basis)===['owner','stated'].includes(target.basis))
       .map(row=>({row,score:similarity(row,target)}))
       .filter(({score})=>score>=0.5)
       .sort((a,b)=>b.score-a.score||String(b.row.updated).localeCompare(String(a.row.updated))||a.row.id.localeCompare(b.row.id))
@@ -422,8 +423,9 @@ export class PersonalMemory {
       fail(409,'memory_changed','Refresh Memory before merging.');
     const now=new Date().toISOString();
     if(source.until&&source.until<=now||target.until&&target.until<=now||source.section!==target.section
-      ||normalize(source.scope||'')!==normalize(target.scope||'')||source.until!==target.until)
-      fail(409,'memory_incompatible','Merge memories with the same section, scope and timing.');
+      ||normalize(source.scope||'')!==normalize(target.scope||'')||source.until!==target.until
+      ||['owner','stated'].includes(source.basis)!==['owner','stated'].includes(target.basis))
+      fail(409,'memory_incompatible','Merge memories with the same review state, section, scope and timing.');
     this.db.prepare("UPDATE personal_items SET status='merged',merged_into=? WHERE user_id=? AND id=? AND status='active'")
       .run(target.id,user,source.id);
   }
