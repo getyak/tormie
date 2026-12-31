@@ -104,6 +104,19 @@ import Foundation
     precondition(RecordSearchHit(traditional, query: "记忆卡").excerpt?.contains("記憶卡") == true)
     precondition(RecordSearchHit.local([placeNote], query: "老碼頭 見聞", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
     precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老碼頭 語音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
+    var localCalendar = Calendar(identifier: .gregorian)
+    localCalendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let localNow = RecordTimestamp.date("2026-12-31T04:00:00Z")!
+    let todayRecord = ServiceRecord(id: "today", text: "预算记录", kind: "text", capturedAt: "2026-12-31T02:00:00Z", version: 1)
+    let yesterdayRecord = ServiceRecord(id: "yesterday", text: "预算记录", kind: "text", capturedAt: "2026-12-30T02:00:00Z", version: 1)
+    let oldRecord = ServiceRecord(id: "old-time", text: "预算记录", kind: "text", capturedAt: "2026-12-23T02:00:00Z", version: 1)
+    let timed = [todayRecord, yesterdayRecord, oldRecord]
+    precondition(RecordSearchHit.local(timed, query: "昨天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["yesterday"])
+    precondition(RecordSearchHit.local(timed, query: "今天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["today"])
+    precondition(RecordSearchHit.local(timed, query: "最近7天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id).sorted() == ["today", "yesterday"])
+    precondition(RecordSearchHit.local(timed, query: "上周 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["old-time"])
+    precondition(RecordSearchHit.local(timed, query: "今天 咖啡", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).isEmpty)
+    precondition(RecordSearchHit.local(timed, query: "yesterday budgeting", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).isEmpty)
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 

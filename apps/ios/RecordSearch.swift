@@ -229,11 +229,79 @@ struct RecordSearchHit: Identifiable, Sendable {
       + (end == text.endIndex ? "" : "…")
   }
 
+  static let localTimeClues: [(String, String)] = [
+    ("大前天", "day-3"), ("大前日", "day-3"), ("前天", "day-2"), ("前日", "day-2"),
+    ("昨天", "yesterday"), ("昨日", "yesterday"), ("昨晚", "yesterday"),
+    ("今天", "today"), ("今日", "today"), ("今晚", "today"), ("今早", "today"),
+    ("最近7天", "last7"), ("最近七天", "last7"), ("近7天", "last7"), ("近七天", "last7"), ("过去7天", "last7"), ("过去七天", "last7"),
+    ("最近30天", "last30"), ("最近三十天", "last30"), ("近30天", "last30"), ("过去30天", "last30"),
+    ("上周", "lastWeek"), ("上週", "lastWeek"), ("本周", "thisWeek"), ("本週", "thisWeek"), ("这周", "thisWeek"), ("這周", "thisWeek"),
+    ("上个月", "lastMonth"), ("上個月", "lastMonth"), ("上月", "lastMonth"), ("这个月", "thisMonth"), ("這個月", "thisMonth"), ("本月", "thisMonth"),
+    ("今年", "thisYear"), ("去年", "lastYear"),
+    ("last 7 days", "last7"), ("last seven days", "last7"), ("last 30 days", "last30"), ("last thirty days", "last30"),
+    ("last week", "lastWeek"), ("this week", "thisWeek"), ("last month", "lastMonth"), ("this month", "thisMonth"),
+    ("last night", "yesterday"), ("yesterday", "yesterday"), ("today", "today"),
+    ("this morning", "today"), ("this afternoon", "today"), ("this evening", "today"),
+  ]
+
+  static func localTimeClue(_ query: String, now: Date = Date(), calendar: Calendar = .current) -> (query: String, start: Date, end: Date)? {
+    let folded = fold(query)
+    guard !folded.isEmpty else { return nil }
+    var matches: [(range: Range<String.Index>, kind: String)] = []
+    for (word, kind) in localTimeClues.sorted(by: { $0.0.count > $1.0.count }) {
+      var searchStart = folded.startIndex
+      while searchStart < folded.endIndex, let range = folded.range(of: word, range: searchStart..<folded.endIndex) {
+        let next = folded.index(after: range.lowerBound)
+        searchStart = next
+        if word == "上周" || word == "上週" || word == "本周" || word == "本週" || word == "这周" || word == "這周" {
+          if range.upperBound < folded.endIndex, "一二三四五六日天".contains(folded[range.upperBound]) { continue }
+        }
+        if matches.contains(where: { $0.range.overlaps(range) }) { continue }
+        matches.append((range, kind))
+      }
+    }
+    guard !matches.isEmpty else { return nil }
+    let kinds = Set(matches.map(\.kind))
+    guard kinds.count == 1, let kind = kinds.first else { return nil }
+    let today = calendar.startOfDay(for: now)
+    let weekday = calendar.component(.weekday, from: today)
+    let monday = calendar.date(byAdding: .day, value: -((weekday + 5) % 7), to: today)!
+    let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: today))!
+    let yearStart = calendar.date(from: calendar.dateComponents([.year], from: today))!
+    let start: Date, end: Date
+    switch kind {
+    case "day-3": start = calendar.date(byAdding: .day, value: -3, to: today)!; end = calendar.date(byAdding: .day, value: 1, to: start)!
+    case "day-2": start = calendar.date(byAdding: .day, value: -2, to: today)!; end = calendar.date(byAdding: .day, value: 1, to: start)!
+    case "yesterday": start = calendar.date(byAdding: .day, value: -1, to: today)!; end = today
+    case "today": start = today; end = calendar.date(byAdding: .day, value: 1, to: today)!
+    case "last7": start = calendar.date(byAdding: .day, value: -6, to: today)!; end = calendar.date(byAdding: .day, value: 1, to: today)!
+    case "last30": start = calendar.date(byAdding: .day, value: -29, to: today)!; end = calendar.date(byAdding: .day, value: 1, to: today)!
+    case "thisWeek": start = monday; end = calendar.date(byAdding: .day, value: 7, to: monday)!
+    case "lastWeek": start = calendar.date(byAdding: .day, value: -7, to: monday)!; end = monday
+    case "thisMonth": start = monthStart; end = calendar.date(byAdding: .month, value: 1, to: monthStart)!
+    case "lastMonth": end = monthStart; start = calendar.date(byAdding: .month, value: -1, to: monthStart)!
+    case "lastYear": end = yearStart; start = calendar.date(byAdding: .year, value: -1, to: yearStart)!
+    default: start = yearStart; end = calendar.date(byAdding: .year, value: 1, to: yearStart)!
+    }
+    let chosen = matches.sorted { $0.range.lowerBound < $1.range.lowerBound }
+    var residual = "", cursor = folded.startIndex
+    for item in chosen { residual += folded[cursor..<item.range.lowerBound]; cursor = item.range.upperBound }
+    residual += folded[cursor...]
+    let terms = residual.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。、；：,!?;:.")))
+    return (terms, start, end)
+  }
+
   static func local(_ records: [ServiceRecord], query: String, filter: RecordSearchFilter,
-    cutoff: Date?, excluding deleted: Set<String>) -> [ServiceRecord] {
-    records.filter { record in
+    cutoff: Date?, excluding deleted: Set<String>, calendar: Calendar = .current, now: Date = Date()) -> [ServiceRecord] {
+    let clue = localTimeClue(query, now: now, calendar: calendar)
+    let contentQuery = clue?.query ?? query
+    return records.filter { record in
       guard !Task.isCancelled, !deleted.contains(record.id), filter.contains(record, cutoff: cutoff) else { return false }
-      return matches(query, in: record)
+      if let clue {
+        guard let captured = RecordTimestamp.date(record.capturedAt), captured >= clue.start, captured < clue.end else { return false }
+      }
+      return clue != nil && contentQuery.isEmpty ? true : matches(contentQuery, in: record)
     }
   }
 }
