@@ -75,6 +75,12 @@ export function resolveRelativeTimeRange(range, timeZone = 'UTC', acceptedAt = D
 const dayPeriod = '(?:早上|上午|中午|下午|晚上|夜里|半夜|凌晨|白天|傍晚)?';
 const weekdayIndex = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 };
 const dayCluePattern = /(上个星期|上個星期|上星期|这个星期|這個星期|这星期|本周|本週|这周|這周|上周|上週)(?:周|週|星期)?([一二三四五六日天])/gu;
+const explicitDateRules = [
+  { kind: 'day', pattern: /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/gu },
+  { kind: 'day', pattern: /(\d{4})年(\d{1,2})月(\d{1,2})[日号號]?(?!\d)/gu },
+  { kind: 'month', pattern: /(\d{4})年(\d{1,2})月(?!\d)/gu },
+];
+const pad2 = value => String(value).padStart(2, '0');
 const clueRules = [
   { range: 'last_30_days', pattern: /(?:最近|近|过去|過去)(?:(?:30|三十)天|一个月|一個月)[内內]?/gu },
   { range: 'last_7_days', pattern: /(?:最近|近|过去|過去)(?:(?:7|七)天|一周|一週)[内內]?/gu },
@@ -119,6 +125,29 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
       matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
     }
   }
+  const explicitMatches = [];
+  for (const { kind, pattern } of explicitDateRules) for (const match of normalized.matchAll(pattern)) if (match[0]) explicitMatches.push({ kind, match });
+  if (explicitMatches.length) {
+    const formatter = formatterFor(timeZone);
+    for (const { kind, match } of explicitMatches) {
+      const year = Number(match[1]), month = Number(match[2]);
+      if (year < 1000 || year > 9999 || month < 1 || month > 12) continue;
+      if (kind === 'day') {
+        const day = Number(match[3]);
+        if (day < 1 || day > 31) continue;
+        const date = year + '-' + pad2(month) + '-' + pad2(day);
+        const parsed = Date.parse(date + 'T00:00:00Z');
+        if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== date) continue;
+        const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
+        matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
+      } else {
+        const first = year + '-' + pad2(month) + '-01';
+        const next = month === 12 ? (year + 1) + '-01-01' : year + '-' + pad2(month + 1) + '-01';
+        const bounds = { gte: dateBoundary(first, formatter), lt: dateBoundary(next, formatter) };
+        matches.push({ range: 'month', month: year + '-' + pad2(month), bounds, start: match.index, end: match.index + match[0].length });
+      }
+    }
+  }
   if (!matches.length) return null;
   const chosen = [];
   for (const candidate of [...matches].sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.start - right.start)) {
@@ -126,13 +155,13 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     chosen.push(candidate);
   }
   chosen.sort((left, right) => left.start - right.start);
-  const keys = new Set(chosen.map(item => item.day ? 'day:' + item.day : item.range));
+  const keys = new Set(chosen.map(item => item.day ? 'day:' + item.day : item.month ? 'month:' + item.month : item.range));
   if (keys.size !== 1) return null;
-  const first = chosen[0], range = first.day ? 'day' : first.range;
+  const first = chosen[0], range = first.day ? 'day' : first.month ? 'month' : first.range;
   let residual = '', cursor = 0;
   for (const item of chosen) { residual += normalized.slice(cursor, item.start) + ' '; cursor = item.end; }
   residual += normalized.slice(cursor);
   residual = residual.replace(/\s+/gu, ' ').trim().replace(/^[，。、；：,!?;:.]+|[，。、；：,!?;:.]+$/gu, '').trim();
-  const bounds = first.day ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
-  return { query: residual, range, ...(first.day ? { date: first.day } : {}), timeZone, ...bounds };
+  const bounds = first.day || first.month ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
+  return { query: residual, range, ...(first.day ? { date: first.day } : {}), ...(first.month ? { month: first.month } : {}), timeZone, ...bounds };
 }

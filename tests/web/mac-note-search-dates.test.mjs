@@ -113,6 +113,7 @@ test('Mac search resolves relative time clues and strips them from content match
  assert.deepEqual(searchRecords(records,{query:'上周 budgeting',timeZone:'UTC',now}).map(record=>record.id),['recent-budget']);
  assert.deepEqual(searchRecords(records,{query:'昨天',timeZone:'UTC',now}).map(record=>record.id),['yesterday']);
  assert.deepEqual(searchRecords(records,{query:'最近7天 海边',timeZone:'UTC',now}).map(record=>record.id),['recent-sea']);
+ assert.deepEqual(searchRecords(records,{query:'2026-12-25 海边',timeZone:'UTC',now}).map(record=>record.id),['recent-sea']);
  assert.deepEqual(searchRecords(records,{query:'上周 海边',from:'2026-11-01T00:00:00Z',before:'2027-01-01T00:00:00Z',timeZone:'UTC',now}).map(record=>record.id),[]);
  assert.deepEqual(searchRecords(records,{query:'上周六 爬山',timeZone:'UTC',now}).map(record=>record.id),['saturday']);
  assert.deepEqual(searchRecords(records,{query:'今天',timeZone:'Asia/Shanghai',now}).map(record=>record.id),[]);

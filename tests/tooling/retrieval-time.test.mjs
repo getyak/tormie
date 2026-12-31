@@ -59,6 +59,17 @@ test('relative time query parser handles Chinese, traditional Chinese and Englis
   assert.equal(parse('上周六 爬山', 'Asia/Shanghai').gte, '2026-12-25T16:00:00.000Z');
   assert.equal(parse('上周六 本周一 爬山'), null);
   assert.equal(parse('上个月底 复盘'), null);
+  assert.deepEqual(parse('2026-12-25 预算'), { query: '预算', range: 'day', date: '2026-12-25', timeZone: 'UTC', gte: '2026-12-25T00:00:00.000Z', lt: '2026-12-26T00:00:00.000Z' });
+  assert.equal(parse('2026年12月25日 聚餐').date, '2026-12-25');
+  assert.equal(parse('2026年12月25号 聚餐').date, '2026-12-25');
+  assert.equal(parse('2026/12/25 预算').date, '2026-12-25');
+  assert.deepEqual(parse('2026年12月 预算'), { query: '预算', range: 'month', month: '2026-12', timeZone: 'UTC', gte: '2026-12-01T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.equal(parse('2026-12-25 预算', 'Asia/Shanghai').gte, '2026-12-24T16:00:00.000Z');
+  assert.equal(parse('2026年12月 预算', 'Asia/Shanghai').gte, '2026-11-30T16:00:00.000Z');
+  assert.equal(parse('2026-02-30 预算'), null);
+  assert.equal(parse('2026年13月 预算'), null);
+  assert.equal(parse('2026-12-25 2026-12-26 预算'), null);
+  assert.equal(parse('2026-12-25 昨天 预算'), null);
   assert.equal(parse('昨天 今天 海边'), null);
   assert.equal(parse('没有时间线索的海边'), null);
   assert.equal(parse(''), null);
