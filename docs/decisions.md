@@ -1,5 +1,8 @@
 # Decisions
 
+## 2027-01-01 — Shared action-card contract and one mount registry
+
+Editable conversation cards now share one contract instead of per-card glue. `server/card-contract.mjs` owns the standard card table, owner/message scoped persistence helpers and idempotent action receipt; `apps/web/card-contract.mjs` owns the root element, UUID guard, Escape and Cmd/Ctrl+Enter convention, form submit forwarding, status line, conflict text and queued background updater; `apps/web/chat-card-mount.mjs` lists all six card kinds in one registry used by `account-conversation.mjs`. Existing payloads, receipt scopes and behavior remain unchanged; a new card kind adds one registry entry and follows the contract instead of copying keyboard/status/refresh branches. Full iOS system typecheck now passes; simulator rendering remains open because no iOS simulator runtime is installed on this machine. See the [quality record](generative-ui-quality-2026-12-31.md) and the [generative UI spec](superpowers/specs/2026-12-21-generative-ui.md#action-card-contract-update--1-january-2027).
 ## 2026-12-31 — Local reminder states join the next-turn context
 
 Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone sends the same bounded states using its local reminder store and per-account dismissed flags. See the [quality record](generative-ui-quality-2026-12-31.md).

@@ -1,6 +1,6 @@
 # Interactive answer quality pass — 31 December 2026
 
-Status: implemented on the Web/Mac renderer and server catalog; SwiftUI source is updated and its shared fixture decoder test passes. Subjective quality, real-model repair behaviour and an iPhone build/run remain open.
+Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. A two-reviewer blind internal comparison found the composed reading view not yet clearly better than prose (mean 72.5 vs 73); real end-user ratings and real-model repair behaviour remain open.
 
 ## Why this pass exists
 
@@ -332,3 +332,55 @@ Checks: the browser place test now expands a place, opens a note, then mutates a
 Interactive answer views previously reset local Choice filters, Range values and Checklist ticks whenever their message row rebuilt for an unrelated signature change. The conversation now stores the answer-view payload, citation-source signature and answered flag on the mounted panel and reuses it when all three match; otherwise it renders as before. This keeps presentation-only local state stable without persisting any values or widening writes.
 
 Checks: the json-render browser test now sets a topic filter and range after Reset, forces a row rebuild by changing message text and calling `chat.refresh()`, and asserts one cited note and `6 evenings` remain. It passes (about 1 s).
+
+
+## Twenty-seventh pass — Shared action-card contract
+
+The six editable chat cards still duplicated their persistence, receipt, keyboard, status and refresh glue, and adding a card meant editing six separate branches in the conversation renderer. This pass extracts the shared contract without changing card payloads or visuals:
+
+- `server/card-contract.mjs` now owns the standard card table shape, attach/read/recent/read-row/update/delete helpers and the idempotent `<scope>:<action>` receipt wrapper. Contact, collection, Memory, Place and Reminder repositories use it; existing receipt scope strings and table/index names are unchanged.
+- `apps/web/card-contract.mjs` owns the card root element, UUID guard, card copy/compare helpers, Escape and Cmd/Ctrl+Enter convention, form-submit forwarding, status line markup/update, conflict text and the queued revision updater. Contact, schedule, collection, Memory, Place and Reminder renderers use it while preserving each card's existing conditions (pending-contact Escape never dismisses, Memory queues while editing, schedule keeps its monotonic version guard).
+- `apps/web/chat-card-mount.mjs` declares all six card kinds in one registry (selector, reuse mode, render, update/patch wiring), and `account-conversation.mjs` mounts, reuses and updates cards through that one path instead of six hard-coded branches. New card kinds register there; `apps/web/desktop-assets.json` lists the two new browser modules.
+- The shared module layout and extension steps are recorded in the [generative UI spec](superpowers/specs/2026-12-21-generative-ui.md#action-card-contract-update--1-january-2027). iPhone cards remain native SwiftUI views calling the shared `ServiceClient` review boundary; they were not rebuilt in this pass.
+
+Checks run for this pass:
+
+- `tests/server/card-contract.test.mjs` — 2 passed (owner/message scoping, recent ordering, update/delete, identifier guard, `<scope>:<action>` receipt).
+- `tests/web/card-contract.test.cjs` — 2 passed in Chromium (keyboard/IME/busy behavior, status markup, queued updater, registry mount/update/reuse, invalid id and unknown kind).
+- Existing server card tests (`conversation-card-policy`, `personal-memory`, `contact-notes`, `agent-collections`) — 52 passed after the server refactor.
+- Existing browser card and answer-view tests (`chat-tools-integration` and the targeted `account-conversation` set) — 15 passed after the Web refactor.
+
+Still open: iPhone cards do not yet share a SwiftUI chrome helper; simulator/device verification remains unavailable (see next pass).
+
+
+## Twenty-eighth pass — Full iOS type check completes; simulator runtime is absent
+
+With host load near 4, `bash apps/ios/check-system-types.sh` completed in 4m28.853s and printed `System app layer, widgets/Live Activity and Share extension types passed.` The full simulator app build `bash apps/ios/build.sh` also completed in 2m32.097s and produced `apps/ios/build/Tormie.app` (arm64 Mach-O, 92,819,568 bytes). These retire the earlier full-project typecheck and build gaps for the merged iPhone cards (warnings only, including existing deprecation and duplicate-localized-literal warnings).
+
+Simulator rendering remains unverified for an environment reason: `xcrun simctl list runtimes` lists no runtimes and `xcrun simctl runtime list` reports `Total Disk Images: 0 (0.0G)`, although the `iphonesimulator26.4` SDK is installed and `xcrun simctl list devicetypes` lists device types. No simulator device can boot until an iOS runtime is installed, so card layout, VoiceOver, Dynamic Type, reminder permission and notification delivery on iPhone are still open.
+
+
+## Evidence inventory correction
+
+The screenshots under `design/2026-12-31-*` contain 21 PNG files: 8 are four before/after pairs (reading page and interactive answer, desktop and phone) and the remaining 13 show only after states (schedule, collection, place and reminder cards, desktop/phone). The card passes' "before" states are described in text, not pictured. Earlier summaries that called all 21 images "before/after" were imprecise.
+
+
+## Twenty-ninth pass — Independent blind reading review
+
+The 31 December reading pass had no independent reader rating. To get one without treating layout metrics as proof, the same saved-note request was rendered twice through the real conversation fixture at 720px and 390px widths: the composed AnswerView reply and a prose-only reply carrying the same content. Two fresh reviewer agents (not the building agents, no repository context, rubric of overall score plus clarity, scanability, trust, visual comfort and effort) saw only the four images under swapped A/B labels. This is an internal independent review of two synthetic replies, not end-user research.
+
+| Reply | Reviewer 1 overall | Reviewer 2 overall | Mean |
+| --- | --- | --- | --- |
+| Composed answer view | 76 | 69 | 72.5 |
+| Prose-only reply | 68 | 78 | 73 |
+
+The reviewers split on preference (one chose the composed view, one chose prose). Neither the composed view nor prose reached the 80+ target; the card view did not yet clearly beat prose. Images: [card desktop](../design/2027-01-01-blind-review/card-desktop.png), [card phone](../design/2027-01-01-blind-review/card-phone.png), [prose desktop](../design/2027-01-01-blind-review/prose-desktop.png), [prose phone](../design/2027-01-01-blind-review/prose-phone.png).
+
+What reviewers credited in the composed view: the assistant's opening sentence is separated from the page, the two notes sit truly side by side on desktop, the estimate is prominent with its 45-minute slider, and "2 sources" is visible. What they flagged:
+
+- **Duplication:** the two notes appear once in the comparison and again in "Interview notes", making the phone view long (1607px versus 805px for prose).
+- **Unlabelled themes:** "Home / Cinema / On the train" read as loose lines without a group label.
+- **Collapsed "Original context":** a closed disclosure directly above "Interview notes" is easy to misread as hidden content leaking, and "A minor note" carries too little context.
+- **Source labels:** reviewers missed explicit Draft/Rehearsal labels on the passage cards and rated trust inconsistently (58 vs 70 for prose/card from one reviewer; 82 vs 64 for prose/card from the other).
+
+These are concrete next-pass targets for answer-view composition guidance and layout review (duplicate passage detection, labelled groups, clearer collapsed-summary wording). Real-model repair behaviour and larger reader samples remain open.

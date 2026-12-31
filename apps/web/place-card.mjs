@@ -1,16 +1,14 @@
 import {activeTranslator} from './interface-language.mjs';
 import {escapeHTML as esc} from './api.mjs';
-const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import {copyCard,createCardRoot,createCardUpdater,isCardId} from './card-contract.mjs';
 const t=(key,args={})=>activeTranslator()(key,args);
-const copy=value=>JSON.parse(JSON.stringify(value));
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pin='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 const dateText=value=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):'';};
 export function renderPlaceCard(card,{onOpen}={}){
-  if(!UUID.test(card?.id||'')||!Array.isArray(card.places)||!card.places.length)return null;
-  const root=document.createElement('section');
-  root.className='place-card';
-  let current=copy(card);
+  if(!isCardId(card?.id)||!Array.isArray(card.places)||!card.places.length)return null;
+  const root=createCardRoot('place-card');
+  let current=copyCard(card);
+  const updater=createCardUpdater({current:()=>current,apply:next=>{current=next;draw();}});
   function draw(){
     root.dataset.placeCardId=current.id;
     const open=new Set([...root.querySelectorAll('details.place-row[open]')].map(item=>item.dataset.placeId));
@@ -43,9 +41,6 @@ export function renderPlaceCard(card,{onOpen}={}){
     if(!note)return;
     onOpen({record_id:note.id,version:note.version,quote:note.quote||'',...(note.coordinate?{coordinate:note.coordinate}:{})});
   });
-  root.updateCard=next=>{
-    if(!next||next.id!==current.id||same(current,next))return;
-    current=copy(next);draw();
-  };
+  root.updateCard=next=>updater.update(next);
   return root;
 }
