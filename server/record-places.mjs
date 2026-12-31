@@ -121,8 +121,11 @@ export function recordPlaceFilter(user, query) {
           OR tormie_place_fold(json_extract(meta,'$.capture_context.place.district'))=?
           OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.label'))=?
           OR EXISTS (SELECT 1 FROM json_each(meta,'$.capture_context.selected_place.aliases') AS alias
-            WHERE tormie_place_fold(alias.value)=?)))`,
-    parameters: [user, user, name, user, ...cityNames, name, name, name],
+            WHERE tormie_place_fold(alias.value)=?)
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.place_text'))=?
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.detail'))=?
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.category'))=?))`,
+    parameters: [user, user, name, user, ...cityNames, name, name, name, name, name, name],
   };
 }
 
