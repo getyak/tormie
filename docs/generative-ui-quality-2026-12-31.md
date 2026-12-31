@@ -324,4 +324,4 @@ Checks: `ServiceClient` compiles with `ChatTimelineTests` (**42 checks, 0 failur
 
 `renderPlaceCard` previously rebuilt its rows on every projection update, so a background message refresh collapsed any expanded place and lost the reader's position. The card now keeps its current data, records open place IDs before redrawing, restores matching `open` rows, exposes `updateCard`, and `account-conversation` reuses mounted place cards across message refreshes like the other card types. No server data or network behavior changed.
 
-Checks: the browser place test now expands a place, opens a note, then pushes a synthetic assistant message and calls `chat.refresh()`; it asserts the expanded `details.place-row[open]` and both note buttons remain. It passes in the main workspace and PR worktree (about 1 s).
+Checks: the browser place test now expands a place, opens a note, then mutates an existing message and pushes a synthetic assistant message to force a row rebuild before `chat.refresh()`; it asserts the expanded `details.place-row[open]` and both note buttons remain. It passes in the main workspace and PR worktree (about 1 s).

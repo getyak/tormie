@@ -3154,6 +3154,7 @@ test('place cards expand saved notes and open the exact cited version',async t=>
  assert.equal(source.version,3);
  assert.equal(source.quote,'A quiet morning in Kyoto.');
  await page.evaluate(async()=>{
+  syntheticMessages[0]={...syntheticMessages[0],text:syntheticMessages[0].text+' '};
   syntheticMessages.push({id:crypto.randomUUID(),role:'assistant',text:'Another quiet note.',status:'complete',created_at:'2026-12-31T04:00:00Z'});
   await chat.refresh();
  });
