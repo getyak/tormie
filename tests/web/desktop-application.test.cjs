@@ -571,6 +571,31 @@ test('arrow keys move through Notes and enter the next loaded page',async t=>{
  assert.ok(await feed.locator('[data-record]').count()>=13);
 });
 
+test('Notes keeps hidden quick actions in the menu instead of the Tab order',async t=>{
+ const {page,records}=await current(t,{count:2});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-record="'+records[0].id+'"]');
+ await card.waitFor();
+ assert.equal(await card.getByRole('button',{name:'Share card',exact:true}).getAttribute('tabindex'),'-1');
+ assert.equal(await card.getByRole('button',{name:'Explore connections',exact:true}).getAttribute('tabindex'),'-1');
+ const stops=await card.evaluate(node=>[...node.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+  .filter(el=>!el.disabled&&el.tabIndex>=0&&el.getClientRects().length).map(el=>el.getAttribute('aria-label')||el.textContent.trim()));
+ assert.deepEqual(stops,['Discuss with AI','Note actions']);
+ await card.focus();
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Discuss with AI');
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Note actions');
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.record),records[1].id);
+ await card.getByRole('button',{name:'Note actions',exact:true}).click();
+ const menu=page.getByRole('menu',{name:'Note actions'});
+ await menu.waitFor();
+ assert.equal(await menu.getByRole('menuitem',{name:'Share',exact:true}).count(),1);
+ assert.equal(await menu.getByRole('menuitem',{name:'Explore connections',exact:true}).count(),1);
+ await page.keyboard.press('Escape');
+});
+
 test('IME start and direct text input open the next note from the focused writer',async t=>{
  const {page}=await current(t,{count:1});
  const rest=page.locator('[data-capture-rest]');

@@ -40,7 +40,7 @@ const groups=(record,canFloat)=>[
  [['share','card.share','share'],['edit','card.edit','edit']],
  record.discussionEntry ? [['discuss','card.discuss','reply'],...(record.legacyReference?[['reference','card.reference','conversation']]:[])] : [['reference','card.reference','reply'],['ask','card.askAgent','agents']],
  [['open-window','card.openWindow','window'],['pin',record.pinned?'card.unpin':'card.pin','pin'],...(canFloat?[['floating','card.floatingWindow','floating']]:[])],
- [['related','card.related','search'],['annotate','card.annotate','annotation'],['copy-link','card.copyLink','link']],
+ [['related','card.related','search'],...(record.exploreConnections?[['explore','map.explore','network']]:[]),['annotate','card.annotate','annotation'],['copy-link','card.copyLink','link']],
  [['more','card.more','more']],
  [['delete','card.delete','trash']],
 ];

@@ -623,6 +623,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(action==='place')return onEditPlaces(note,context.opener);
    if(action==='original')return onOriginal(source(note));
    if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records,explore:button=>explore(note,button)});
+   if(action==='explore')return explore(note,context.opener);
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='agenda')return (await import('./agenda.mjs')).openAgenda({request:host.request,getIdentity:host.getIdentity,record:note.id,openCalendar:host.platformActions?.openCalendar});
    if(action==='reminder')return onReminder(source(note),context.opener);
@@ -912,8 +913,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   // Only an unread suggestion keeps it visible before the card is hovered.
   const unread=unreadWriting.has(note.id),explore=canExplore(note);
   const insight=desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined});
-  const connections=note.pendingSync||note.library_organization?.excluded?'':`<button type="button" data-note-map="${id}" aria-label="${esc(t('map.explore'))}" title="${esc(t('map.explore'))}" aria-haspopup="dialog">${icon('network',17)}</button>`;
-  const actions=outbox?pendingEditAction:insight+connections+desktopShareButton(note.id)+
+  const connections=note.pendingSync||note.library_organization?.excluded?'':`<button type="button" data-note-map="${id}" tabindex="-1" aria-label="${esc(t('map.explore'))}" title="${esc(t('map.explore'))}" aria-haspopup="dialog">${icon('network',17)}</button>`;
+  const actions=outbox?pendingEditAction:insight+connections+desktopShareButton(note.id,{tabIndex:-1})+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="${esc(t('card.actions'))}" title="${esc(t('card.actions'))}">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
@@ -1543,7 +1544,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  });
  function openCardMenu(note,button,point){
   if(!current()||!note||!button)return;
-  menu.open({anchor:button,point,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});
+  menu.open({anchor:button,point,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true,exploreConnections:!note.pendingSync&&!note.library_organization?.excluded&&note.version>0}});
  }
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))return openCardMenu(note,button);else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
