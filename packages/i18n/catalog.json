@@ -63,6 +63,8 @@
   "personal.allowTopic": ["Allow again","恢复自动学习","恢復自動學習","自動学習を再開"],
   "personal.validUntil": ["Valid until","有效期至","有效期至","有効期限"],
   "personal.preview": ["Preview","预览","預覽","プレビュー"],
+  "personal.neverRead": ["Not read yet","尚未读取","尚未讀取","まだ読まれていません"],
+  "personal.lastRead": ["Last read {time}","最近读取：{time}","最近讀取：{time}","最終閲覧：{time}"],
   "personal.sharePreview": ["Recipient preview","接收方预览","接收方預覽","共有相手のプレビュー"],
   "personal.sharePreviewNote": ["This is exactly what the recipient reads from Memory. Source notes, messages and unselected memories are excluded.","这就是接收方从记忆接口读到的内容，不含笔记原文、消息和未选中的记忆。","這就是接收方從記憶介面讀到的內容，不含筆記原文、訊息和未選中的記憶。","共有相手が記憶から読む内容そのものです。原文ノート、メッセージ、選択していない記憶は含まれません。"],
   "personal.scope": ["Applies to","适用于","適用於","対象"],

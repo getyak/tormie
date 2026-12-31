@@ -63,6 +63,15 @@ test('Memory sharing previews the exact recipient view and shows scopes on grant
   const secret=p.locator('input[data-secret]');
   await secret.waitFor();
   const grant=await secret.inputValue();
+
+  await p.locator('[data-mem=cancel]').click();
+  await p.locator('[data-mem=access]').click();
+  const listed=p.locator('[data-grant]');
+  await listed.waitFor();
+  await listed.filter({hasText:'Not read yet'}).waitFor();
+  assert.match(await listed.innerText(),/Travel stories start with the route\./);
+  assert.match(await listed.innerText(),/travel stories/);
+
   const response=await context.request.get(origin+'/api/v1/profile',{headers:{Authorization:'Bearer '+grant,'X-Tormie-User-ID':user.id}});
   assert.equal(response.status(),200);
   const view=await response.json();
@@ -72,9 +81,8 @@ test('Memory sharing previews the exact recipient view and shows scopes on grant
 
   await p.locator('[data-mem=cancel]').click();
   await p.locator('[data-mem=access]').click();
-  const listed=p.locator('[data-grant]');
-  await listed.waitFor();
-  assert.match(await listed.innerText(),/Travel stories start with the route\./);
+  await listed.filter({hasText:'Last read'}).waitFor();
+  assert.doesNotMatch(await listed.innerText(),/Not read yet/);
   assert.match(await listed.innerText(),/travel stories/);
   assert.deepEqual(errors,[]);
 });

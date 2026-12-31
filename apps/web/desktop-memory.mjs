@@ -86,6 +86,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const rows=available();
     const grants=state.grants.map(g=>`<article data-grant="${g.id}">
       <div class="pm-actions"><strong>${esc(g.name)}</strong> <small>${date(g.expires_at,true)}</small>${button('revoke')}</div>
+      <small class="pm-grant-read">${g.last_read_at?t('lastRead',{time:date(g.last_read_at,true)}):t('neverRead')}</small>
       ${rows.filter(r=>g.selection.some(a=>match(a,r))).map(r=>`<p>${esc(r.value)}${r.scope?` <span class="pm-scope">${esc(r.scope)}</span>`:''}${r.until?` · ${t('validUntil')} ${date(r.until,true)}`:''}${g.selection.some(a=>a.id===r.id&&a.follow)?' · '+t('follow'):''}</p>`).join('')}</article>`).join('');
     if(credential)return `<section class="pm-panel"><p>${t('secret')}</p><pre>${esc(identity.origin)}\n${esc(identity.userId)}</pre>
       <input type="text" autocomplete="off" readonly data-secret aria-label="Token" value="${esc(credential)}">${button('cancel','close')}</section>`;

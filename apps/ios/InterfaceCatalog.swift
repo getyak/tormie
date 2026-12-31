@@ -63,6 +63,8 @@ enum InterfaceMessage: CaseIterable {
   case personalAllowTopic
   case personalValidUntil
   case personalPreview
+  case personalNeverRead
+  case personalLastRead
   case personalSharePreview
   case personalSharePreviewNote
   case personalScope
@@ -6275,6 +6277,8 @@ enum InterfaceMessage: CaseIterable {
     case .personalAllowTopic: return ["Allow again","恢复自动学习","恢復自動學習","自動学習を再開"]
     case .personalValidUntil: return ["Valid until","有效期至","有效期至","有効期限"]
     case .personalPreview: return ["Preview","预览","預覽","プレビュー"]
+    case .personalNeverRead: return ["Not read yet","尚未读取","尚未讀取","まだ読まれていません"]
+    case .personalLastRead: return ["Last read {time}","最近读取：{time}","最近讀取：{time}","最終閲覧：{time}"]
     case .personalSharePreview: return ["Recipient preview","接收方预览","接收方預覽","共有相手のプレビュー"]
     case .personalSharePreviewNote: return ["This is exactly what the recipient reads from Memory. Source notes, messages and unselected memories are excluded.","这就是接收方从记忆接口读到的内容，不含笔记原文、消息和未选中的记忆。","這就是接收方從記憶介面讀到的內容，不含筆記原文、訊息和未選中的記憶。","共有相手が記憶から読む内容そのものです。原文ノート、メッセージ、選択していない記憶は含まれません。"]
     case .personalScope: return ["Applies to","适用于","適用於","対象"]

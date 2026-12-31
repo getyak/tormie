@@ -762,6 +762,42 @@ test('share preview matches the recipient profile and never issues a grant',asyn
   const privateOnly=await change({action:'preview_grant',selection:[{id:tentative.id,revision:tentative.revision}]});
   assert.equal(privateOnly.status,409);
 });
+test('grant reads record last access time and released revision for owner inspection',async t=>{
+  const {setup,req,change,memory,user}=await fixture(t);
+  await setup();
+  await change({action:'save',section:'ongoing',value:'Start with a route.'});
+  const [row]=memory.rows(user);
+  const grant=await change({action:'grant',name:'Reader',days:2,selection:[{id:row.id,revision:1}]});
+  let view=await req('/personal-memory');
+  assert.equal(view.grants.length,1);
+  assert.equal(view.grants[0].last_read_at,null);
+  assert.equal(view.grants[0].last_revision,null);
+
+  const profile=await req('/profile',grant);
+  assert.equal(profile.status,200);
+  view=await req('/personal-memory');
+  assert.ok(view.grants[0].last_read_at);
+  assert.match(view.grants[0].last_read_at,/^\d{4}-/);
+  assert.equal(view.grants[0].last_revision,profile.revision);
+  const firstRead=view.grants[0].last_read_at;
+
+  await new Promise(resolve=>setTimeout(resolve,5));
+  const unchanged=await req('/profile?if_revision='+profile.revision,grant);
+  assert.equal(unchanged.unchanged,true);
+  view=await req('/personal-memory');
+  assert.equal(view.grants[0].last_revision,profile.revision);
+  assert.ok(view.grants[0].last_read_at>=firstRead);
+
+  const invalid=await req('/profile',{token:'invalid-token-synthetic'});
+  assert.equal(invalid.status,401);
+  view=await req('/personal-memory');
+  assert.ok(view.grants[0].last_read_at>=firstRead);
+
+  await change({action:'revoke',id:grant.id});
+  view=await req('/personal-memory');
+  assert.equal(view.grants.length,0);
+});
+
 
 
 

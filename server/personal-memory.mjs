@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS personal_items(
  id TEXT PRIMARY KEY,user_id TEXT NOT NULL,revision INTEGER,section TEXT,basis TEXT,
  value TEXT,until TEXT,updated TEXT,job TEXT,start INTEGER,end INTEGER,prior TEXT,status TEXT);
 CREATE INDEX IF NOT EXISTS personal_owner ON personal_items(user_id,status);
-CREATE TABLE IF NOT EXISTS personal_grants(user_id TEXT NOT NULL,hash TEXT PRIMARY KEY,selection TEXT);
+CREATE TABLE IF NOT EXISTS personal_grants(user_id TEXT NOT NULL,hash TEXT PRIMARY KEY,selection TEXT,last_read_at TEXT,last_revision TEXT);
 CREATE TABLE IF NOT EXISTS personal_suppressions(
  id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  kind TEXT NOT NULL,value TEXT NOT NULL,created TEXT NOT NULL,UNIQUE(user_id,kind,value));
@@ -80,6 +80,9 @@ export class PersonalMemory {
       if(!columns.has(name))this.db.exec(`ALTER TABLE personal_items ADD COLUMN ${name} ${type}`);
     const jobColumns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_jobs')").all().map(c=>c.name));
     if(!jobColumns.has('origin'))this.db.exec("ALTER TABLE personal_jobs ADD COLUMN origin TEXT DEFAULT 'capture'");
+    const grantColumns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_grants')").all().map(c=>c.name));
+    for(const [name,type] of [['last_read_at','TEXT'],['last_revision','TEXT']])
+      if(!grantColumns.has(name))this.db.exec(`ALTER TABLE personal_grants ADD COLUMN ${name} ${type}`);
     this.db.exec(`DROP TRIGGER IF EXISTS personal_withdraw;
       CREATE TRIGGER personal_withdraw AFTER UPDATE OF status ON personal_jobs WHEN NEW.status='withdrawn' BEGIN
        UPDATE personal_items SET status='withdrawn',value=NULL,scope=NULL,topic=NULL,merged_into=NULL
@@ -255,8 +258,9 @@ export class PersonalMemory {
     const jobs=this.db.prepare(`SELECT status,count(*) AS n FROM personal_jobs WHERE user_id=? AND ${pending} GROUP BY status`).all(user);
     const recent=this.db.prepare(`SELECT source,time,status,actions FROM personal_jobs WHERE user_id=? AND status IN ('complete','skipped','failed')
       ORDER BY rowid DESC LIMIT 1`).get(user);
-    const grants=this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.expires_at,g.selection FROM personal_grants g JOIN sessions s
-      ON s.hash=g.hash AND s.user_id=g.user_id WHERE g.user_id=? AND s.expires_at>?`).all(user,new Date().toISOString());
+    const grants=this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.expires_at,g.selection,g.last_read_at,g.last_revision
+      FROM personal_grants g JOIN sessions s ON s.hash=g.hash AND s.user_id=g.user_id WHERE g.user_id=? AND s.expires_at>?`)
+      .all(user,new Date().toISOString());
     const historyRows=this.db.prepare(`SELECT status,count(*) AS n FROM personal_jobs
       WHERE user_id=? AND origin='history' AND status IN ('queued','processing') GROUP BY status`).all(user);
     const history={queued:0,processing:0};
@@ -601,12 +605,15 @@ export class PersonalMemory {
   issue(user,{name,selection,days}){
     const {allowed}=this.selectable(user,selection);
     const token=this.store.issueSession(user,{kind:'api',scopes:['profile:read'],name,days});
-    this.db.prepare('INSERT INTO personal_grants VALUES(?,?,?)').run(user,sha(token.token),json(allowed));
+    this.db.prepare('INSERT INTO personal_grants(user_id,hash,selection) VALUES(?,?,?)').run(user,sha(token.token),json(allowed));
     return token;
   }
   profile(session){
     const grant=this.db.prepare('SELECT selection FROM personal_grants WHERE user_id=? AND hash=?').get(session.user_id,session.hash);
     if(!grant)fail(403,'profile_denied','This connection cannot read Memory.');
-    return this.projected(this.rows(session.user_id),JSON.parse(grant.selection));
+    const view=this.projected(this.rows(session.user_id),JSON.parse(grant.selection));
+    this.db.prepare('UPDATE personal_grants SET last_read_at=?,last_revision=? WHERE user_id=? AND hash=?')
+      .run(new Date().toISOString(),view.revision,session.user_id,session.hash);
+    return view;
   }
 }
