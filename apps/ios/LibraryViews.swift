@@ -875,10 +875,12 @@ private struct PersonalMemoryPage: View {
       let source: Source?
     }
     struct Candidate: Identifiable, Decodable {
+      struct Source: Decodable { let type, quote, time: String }
       let id: String
       let revision: Int
       let value: String
       let scope: String?
+      let source: Source?
     }
     let history: [Revision]
     let merged, similar: [Candidate]?
@@ -1227,13 +1229,20 @@ private struct PersonalMemoryPage: View {
         if let merged = proof.merged, !merged.isEmpty {
           Section(language.text(.personalMerged)) {
             ForEach(merged) { item in
-              HStack {
-                Text(label(item.value, item.scope))
-                Spacer()
-                Button(language.text(.personalSplit)) {
-                  submit(["action": "split", "id": item.id, "revision": item.revision])
+              VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                  Text(label(item.value, item.scope))
+                  Spacer()
+                  Button(language.text(.personalSplit)) {
+                    submit(["action": "split", "id": item.id, "revision": item.revision])
+                  }
+                }.buttonStyle(.borderless)
+                if let source = item.source {
+                  Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
+                    .font(.caption).foregroundStyle(.secondary)
+                  Text(source.quote).font(.footnote).foregroundStyle(.secondary)
                 }
-              }.buttonStyle(.borderless)
+              }
             }
           }.disabled(saving)
         }
