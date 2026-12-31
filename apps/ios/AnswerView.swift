@@ -153,7 +153,7 @@ struct AnswerView: View {
     guard let n, n.isFinite else { return "—" }
     return n.formatted(.number.precision(.fractionLength(0...3))) + (unit.isEmpty ? "" : " " + unit)
   }
-  @ViewBuilder private func passage(_ key: String, timeline: Bool) -> some View {
+  @ViewBuilder private func passage(_ key: String, timeline: Bool, label: String = "") -> some View {
     if let ref = source(key) {
       Button { onSource(ref) } label: {
         HStack(alignment: .top, spacing: 12) {
@@ -164,6 +164,9 @@ struct AnswerView: View {
             }.padding(.top,6)
           }
           VStack(alignment:.leading,spacing: 7) {
+            if !label.isEmpty {
+              Text(verbatim: label).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+            }
             HStack(spacing: 7) {
               if let time = date(key) { Text(time, format: .dateTime.year().month(.abbreviated).day().locale(Locale(identifier: language.rawValue))) }
               if ref.coordinate == "derived_transcript" {
@@ -332,12 +335,23 @@ struct AnswerView: View {
       let level=Int(p["level"].amount ?? 2)
       return AnyView(Text(verbatim:p["text"].word).font(headingFont(level)).accessibilityAddTraits(.isHeader))
     case "Text": return AnyView(Text(verbatim:p["text"].word).textSelection(.enabled))
-    case "Passage": return AnyView(passage(p["ref"].word,timeline:false))
+    case "Passage": return AnyView(passage(p["ref"].word,timeline:false,label:p["label"].word))
     case "PassageList","Timeline":
-      var keys=handles(id)
-      if kind=="Timeline" { keys.sort { (date($0) ?? .distantFuture) < (date($1) ?? .distantFuture) } }
-      return AnyView(VStack(alignment:.leading,spacing:10) {
-        ForEach(keys,id:\.self) { key in passage(key,timeline:kind=="Timeline") }
+      let rows=groups(p)
+      return AnyView(VStack(alignment:.leading,spacing:12) {
+        ForEach(rows.indices,id:\.self) { index in
+          let row=rows[index]
+          let refs=row["refs"].items.map(\.word)
+          let ordered=kind=="Timeline" ? refs.sorted { (date($0) ?? .distantFuture) < (date($1) ?? .distantFuture) } : refs
+          var seen=Set<String>()
+          let keys=ordered.filter { source($0) != nil && seen.insert($0).inserted }
+          if !keys.isEmpty {
+            VStack(alignment:.leading,spacing:8) {
+              Text(verbatim: row["label"].word).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+              ForEach(keys,id:\.self) { key in passage(key,timeline:kind=="Timeline") }
+            }
+          }
+        }
       })
     case "Chart": return AnyView(chart(p))
     case "Metric": return AnyView(metric(p))

@@ -169,6 +169,21 @@ test('the shared reading-page fixture uses visible hierarchy and validates',()=>
   assert.deepEqual(validateAnswer(view.spec,view.refs),candidate);
   assert.equal(view.spec.elements.title.props.level,1);
   assert.equal(view.spec.elements.detail.props.open,true);
+  assert.equal(view.spec.elements.left.props.label,'Draft');
+  assert.equal(view.spec.elements.right.props.label,'Rehearsal');
+  assert.equal(view.spec.elements.themes.props.level,3);
+});
+
+test('duplicate passage references produce an actionable layout warning',()=>{
+  const turn=input();
+  const prepared=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['first','again']},
+    first:{type:'Passage',props:{ref:'s1',label:'Draft'}},
+    again:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(prepared.status,'prepared');
+  assert.ok(prepared.layout.warnings.some(w=>w.includes('s1: shown in 2 places')));
+  assert.match(prepared.layout.warnings.find(w=>w.includes('s1: shown in 2 places')),/Show a cited passage once/);
 });
 
 test('Checklist binds unique boolean state keys and validates with the shared fixture',()=>{
