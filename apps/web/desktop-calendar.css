@@ -123,3 +123,19 @@
  .cal-year {grid-template-columns:1fr}
  .cal-heat button {height:34px;font-size:13px}
 }
+/* Touch keeps month navigation and date cells easy to hit. */
+@media (pointer: coarse) {
+  .desktop-calendar .cal-tools button { min-width:44px; min-height:44px; padding-inline:8px; }
+  .desktop-calendar .cal-tools [data-cal="today"] { padding-inline:12px; }
+  .desktop-calendar .cal-switch button { width:auto; min-width:52px; min-height:44px; }
+  .desktop-calendar .cal-month { grid-template-rows:26px repeat(var(--weeks),44px); }
+  .desktop-calendar .cal-year section > button { min-height:44px; }
+  .desktop-calendar .cal-heat button { min-height:44px; }
+  .desktop-calendar .cal-agenda button { min-height:55px; }
+  .desktop-calendar .cal-crumb button,
+  .desktop-calendar .cal-entry [data-cal],
+  .desktop-calendar .cal-status button,
+  .desktop-calendar .cal-page [data-cal="more"] { min-height:44px; }
+  .desktop-calendar .cal-question button { min-width:44px; min-height:44px; }
+  .desktop-calendar .cal-question input { min-height:44px; }
+}

@@ -488,6 +488,20 @@ test('touch drawer calendar keeps 44px targets for days and month controls',asyn
  assert.ok(title.length>=4&&title.every(box=>box.w>=44&&box.h>=44),JSON.stringify(title));
 });
 
+test('touch Calendar keeps month controls and day cells at 44px',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:360,height:780}});
+ await page.locator('#sidebar-toggle').tap();
+ await page.locator('#sidebar-nav-calendar-page').tap();
+ await page.locator('.desktop-calendar .cal-month button').first().waitFor();
+ const small=await page.evaluate(()=>[...document.querySelectorAll('.desktop-calendar button')]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim(),w:r.width,h:r.height};})
+  .filter(box=>box.w<44||box.h<44));
+ assert.deepEqual(small,[]);
+ const day=await page.locator('.desktop-calendar .cal-month button').first().boundingBox();
+ assert.ok(day.width>=44&&day.height>=44,JSON.stringify(day));
+});
+
 test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
  const {page,calls,records}=await current(t,{count:3});
  await page.locator('[data-capture-rest]').click();
