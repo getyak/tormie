@@ -72,7 +72,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       ${['ongoing','now'].map(k=>`<option value="${k}" ${selected?.section===k?'selected':''}>${t(k)}</option>`).join('')}</select>
       <span ${selected?.section==='now'?'':'hidden'}>${t('until')} <input type="datetime-local" name="until"
       ${selected?.section==='now'?'required':''} value="${selected?.until?localTime(selected.until):''}" min="${localTime(Date.now())}"></span></label>
-      <div class="pm-actions"><button class="pm-primary">${t('save')}</button>${button('cancel')}</div></form>`;
+      <div class="pm-actions"><button class="pm-primary">${t(selected&&review(selected)?'confirm':'save')}</button>${button('cancel')}</div></form>`;
   }
   function grantPreviewHTML(view){
     const sections=['now','ongoing'].flatMap(key=>{
@@ -118,7 +118,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${source.type==='notes'?`<button type="button" data-mem="source" data-index="${i}">${t('original')}</button>`:''}`:
         `<small>${t('owner')} · ${date(updated)}</small>`}`).join('')}
       ${mergedHTML}${similarHTML}
-      <div class="pm-actions">${button('edit',review(selected)?'confirm':'edit')}${button('forget')}</div></div>`;
+      ${(()=>{const quick=review(selected)&&!(selected.section==='now'&&!selected.until);
+        return `<div class="pm-actions">${quick?`<button type="button" class="pm-primary" data-mem="confirm">${t('confirm')}</button>`:''}${button('edit','edit')}${button('forget')}</div>`;})()}</div>`;
   }
 
   function conflicts(){
@@ -363,6 +364,11 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     if(action==='remove'){
       const preventAgain=!!control.closest('.pm-panel')?.querySelector('input[name=preventAgain]')?.checked;
       return submit({action:'forget',id:selected.id,revision:selected.revision,...(preventAgain?{prevent_again:true}:{})});
+    }
+    if(action==='confirm'){
+      if(!selected||!review(selected)||selected.section==='now'&&!selected.until)return;
+      return submit({action:'save',id:selected.id,revision:selected.revision,section:selected.section,value:selected.value,
+        scope:selected.scope||'',...(selected.section==='now'?{until:selected.until}:{})});
     }
     if(action==='export'){
       const picked=new FormData(control.form).getAll('item');

@@ -6244,7 +6244,7 @@ enum InterfaceMessage: CaseIterable {
     case .personalNotes: return ["Note","笔记","筆記","ノート"]
     case .personalMessages: return ["Message","对话","對話","会話"]
     case .personalPrivate: return ["For your review only","仅自己可见 · 待确认","僅自己可見 · 待確認","自分のみ・未確認"]
-    case .personalConfirm: return ["Review","核对","核對","確認"]
+    case .personalConfirm: return ["Confirm","确认","確認","確認"]
     case .personalEdit: return ["Correct","改正","修正","修正"]
     case .personalForget: return ["Forget","忘记","忘記","忘れる"]
     case .personalForgetAsk: return ["Forget this memory and its previous versions? The original stays intact. Existing copies cannot be recalled.","忘记这条记忆和它的旧版本？原始记录会保留，已经分享的副本无法收回。","忘記這條記憶和它的舊版本？原始記錄會保留，已分享的副本無法收回。","この記憶と以前の版を削除しますか？原文は残り、共有済みのコピーは取り消せません。"]

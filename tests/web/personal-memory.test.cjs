@@ -216,10 +216,11 @@ test('Reviewing a tentative Memory confirms it without a duplicate prior version
   assert.match(await p.locator('.pm-review').innerText(),/Maybe learn ceramics/);
   await p.locator('.pm-review .pm-row').click();
   await p.locator('.pm-evidence').waitFor();
-  await p.locator('.pm-evidence [data-mem=edit]').click();
-  await p.locator('.pm-panel textarea[name=value]').waitFor();
-  assert.equal(await p.locator('.pm-panel textarea[name=value]').inputValue(),'Maybe learn ceramics.');
-  await p.locator('.pm-panel .pm-primary').click();
+  const quickConfirm=p.locator('.pm-evidence [data-mem=confirm]');
+  assert.equal(await quickConfirm.count(),1);
+  assert.equal(await quickConfirm.innerText(),'Confirm');
+  assert.equal(await p.locator('.pm-evidence [data-mem=edit]').count(),1);
+  await quickConfirm.click();
   await p.locator('.pm-review').waitFor({state:'detached'});
   await p.locator('.pm-row').filter({hasText:'Maybe learn ceramics.'}).waitFor();
   const [item]=memory.rows(user.id);
