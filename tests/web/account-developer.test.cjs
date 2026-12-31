@@ -3,6 +3,16 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {workspace} = require('./helpers/workspace.cjs');
 
+function contrast(foreground, background) {
+  const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+    const channel = value / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  });
+  const luminance = color => channels(color).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + .05) / (values[1] + .05);
+}
+
 async function setup(t, {lost = false, signedIn = true, legacy = false, device, deviceOnly = false, agentroom = false, history = false, legacyPurpose = false} = {}) {
   const fixture = await workspace(t, {count: 0, signedIn});
   const {context, page, user} = fixture;
@@ -394,4 +404,24 @@ test('failed renewal reports an error without showing a secret', async t => {
   await page.locator('[data-developer-renew="'+'2'.repeat(24)+'"]').click();
   await page.getByText('Could not renew the credential. Check the credential list before trying again.').waitFor();
   assert.equal(await page.locator('[data-developer-token]').count(),0);
+});
+
+test('developer access keeps workspace and CLI guidance readable in dark appearance', async t => {
+  const {page} = await setup(t, {device: () => assert.fail('No code was submitted')});
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.account-settings')).backgroundColor === 'rgb(32, 40, 33)');
+  const colors = await page.evaluate(() => {
+    const color = selector => getComputedStyle(document.querySelector(selector)).color;
+    return {
+      paper: getComputedStyle(document.querySelector('.account-settings')).backgroundColor,
+      email: color('.as-grant-workspace strong'),
+      label: color('.as-grant-workspace span'),
+      id: color('.as-grant-workspace code'),
+      command: color('.as-grant-guide code'),
+      scope: color('.as-grant-guide span'),
+    };
+  });
+  assert.equal(colors.paper, 'rgb(32, 40, 33)');
+  assert.ok(contrast(colors.email, colors.paper) > 10, 'workspace email contrast');
+  for (const name of ['label', 'id', 'command', 'scope']) assert.ok(contrast(colors[name], colors.paper) > 4.5, name + ' contrast in dark appearance');
 });

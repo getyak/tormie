@@ -538,7 +538,7 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings button:is(:disabled, [aria-disabled="true"]) { background: #1a211b; color: #8d9a8d; border-color: #2c372e; }
   .account-settings .as-primary { background: var(--as-accent); color: var(--as-on-accent); border-color: var(--as-accent); }
   .account-settings .as-primary:hover { background: #b4dcc0; border-color: #b4dcc0; }
-  .account-settings .as-primary:disabled { background: #2a352c; color: #8d9a8d; border-color: #2a352c; }
+  .account-settings .as-primary:disabled { background: #2a352c; color: #a6b3a6; border-color: #2a352c; }
   .account-settings .as-text-danger { background: transparent; color: var(--as-danger); border-color: transparent; }
   .account-settings .as-text-danger:hover { background: #3a2725; border-color: transparent; }
   .account-settings a { color: var(--mac-accent-ink, #c0e1c9); text-decoration-color: #5d7a68; }
@@ -574,6 +574,25 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings .as-delete-dialog { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
   .account-settings .as-delete-mark { background: #3a2725; }
   .account-settings .ad-devices, .account-settings .ad-device, .account-settings .ad-history-row, .account-settings .ad-other-sessions { border-color: var(--as-line); }
+  .account-settings :is(.as-grant-workspace span,.as-grant-workspace code,.as-grant-guide,.as-grant-date,.as-grant-row dl) { color: var(--as-muted); }
+  .account-settings .as-grant-guide code { color: var(--as-accent); }
+  .account-settings .as-grant-mark { background: #26382e; color: #c0e1c9; }
+  .account-settings .as-grant-history .as-grant-mark { background: var(--as-field); color: var(--as-muted); }
+  .account-settings .as-grant-short { color: var(--as-muted); }
+  .account-settings .as-grant-scope { background: #26382e; color: #c0e1c9; }
+  .account-settings :is(.as-grant-history,.as-grant-create)>summary { color: var(--as-ink); }
+  .account-settings .as-grant-soon { color: #e0ba84; }
+  .account-settings .as-developer-notice { border-color: var(--as-line); background: var(--as-field); }
+  .account-settings .as-credential-dialog { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); box-shadow: 0 24px 75px #00000070; }
+  .account-settings .as-credential-dialog::backdrop { background: #00000066; }
+  .account-settings .as-credential-form select { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings .as-capability-group legend { color: var(--as-muted); }
+  .account-settings .as-capability-option { background: var(--as-field); }
+  .account-settings .as-capability-option:has(input:checked) { background: #26382e; border-color: var(--as-accent); }
+  .account-settings .as-tag { background: #332b1e; color: #e0ba84; }
+  .account-settings .as-credential-hint { color: var(--as-muted); }
+  .account-settings .as-panel:has(.as-grants)>[data-settings-status]:not(:empty) { background: #26382e; color: #c0e1c9; }
+  .account-settings .as-panel:has(.as-grants)>[data-settings-status].as-error { background: #3a2725; color: #efb0a8; }
   .account-settings .ac-editor { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
   .account-settings .ac-editor::backdrop { background: #00000066; }
   .account-settings .ac-name input { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
