@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {noteFilterTerms} from '../apps/web/note-filter-terms.mjs';
+import {aliasQueryPlan} from './card-search.mjs';
 import {fail} from './store.mjs';
 import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
 
@@ -267,8 +268,14 @@ export class LibraryCollections {
       ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
       ...(row.mime?.startsWith('image/')?{image_id:row.asset_id}:{})
     });
-    const literalHit=group=>normalize(group.title).includes(search)||group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search));
-    const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(query):null;
+    const directory=search&&this.settings(user)?.mode!=='off'&&this.library?.contacts?this.library.contacts.identities(user):[];
+    const aliasPlan=search&&directory.length?aliasQueryPlan(query,directory):null;
+    const aliasQuery=aliasPlan?.query?normalize(aliasPlan.query):'';
+    const literalHit=group=>{
+      const title=normalize(group.title),body=normalize(group.events.map(e=>e.summary+' '+e.fields).join(' '));
+      return title.includes(search)||body.includes(search)||(aliasQuery!==''&&(title.includes(aliasQuery)||body.includes(aliasQuery)));
+    };
+    const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(aliasPlan?.query||query):null;
     const haystack=group=>normalize([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
     const matchesSearch=group=>!search||literalHit(group)||(fallback&&fallback.every(term=>haystack(group).includes(term)));
     const counts=new Map(),matches=[],filmCounts={all:0,'Want to watch':0,Watching:0,Watched:0};

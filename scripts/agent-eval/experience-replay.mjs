@@ -211,6 +211,27 @@ try {
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
+  store.library.collections.write(owner,'put',{category:'film',title:'桂花茶之夜',summary:'林知秋推荐的电影',fields_json:JSON.stringify({status:'Want to watch'})},'owner');
+  const collectionCases=[
+    ['原名','林知秋',['collection']],
+    ['别名','小秋',['collection']],
+    ['关系','跑友',['collection']],
+    ['无此条目','小秋 咖啡',[]]
+  ];
+  const collectionResults=collectionCases.map(([type,query,expected])=>{
+    const found=store.library.collections.browse(owner,{query,category:'film'},store.library.collections.types(owner),'owner').items
+      .map(item=>item.title==='桂花茶之夜'?'collection':'other');
+    return {type,query,expected,found};
+  });
+  let collectionHit=0,collectionTotal=0,collectionReturned=0,collectionExtra=0,collectionPositive=0,collectionComplete=0;
+  for(const row of collectionResults){
+    const found=new Set(row.found);
+    collectionTotal+=row.expected.length;collectionReturned+=found.size;
+    collectionHit+=row.expected.filter(key=>found.has(key)).length;
+    collectionExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){collectionPositive++;if(row.expected.every(key=>found.has(key)))collectionComplete++;}
+  }
+  const collectionsSearch={hit:collectionHit,total:collectionTotal,returned:collectionReturned,extra:collectionExtra,positive:collectionPositive,complete:collectionComplete};
   const placeCases=[
     ['地点','银沙滩',['place-only']],
     ['地点线索','银沙滩 散步',['place-only']],
@@ -460,7 +481,7 @@ try {
     if(row.expected.length){relationshipPositive++;if(row.expected.every(key=>found.has(key)))relationshipComplete++;}
   }
   const relationships={hit:relationshipHit,total:relationshipTotal,returned:relationshipReturned,extra:relationshipExtra,positive:relationshipPositive,complete:relationshipComplete};
-  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,collectionsSearch,collectionResults,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

@@ -473,6 +473,25 @@ test('Library search resolves saved People aliases and respects collection acces
   assert.equal(library.search(user,{query:'Jules mint'}).entries.length,0);
 });
 
+test('structured collection entries resolve saved People aliases and relationships', t => {
+  const { library, user } = fixture(t);
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{
+    profile:{name:'林知秋',alias:'小秋',tags:[],relationship:'跑友',company:'',email:'',phone:'',notes:''}
+  },randomUUID());
+  library.collections.write(user,'put',{
+    category:'film',title:'桂花茶之夜',summary:'林知秋推荐的电影',fields_json:JSON.stringify({status:'Want to watch'})
+  },'owner');
+  const browse=query=>library.collections.browse(user,{query,category:'film'},library.collections.types(user),'owner').items;
+  assert.deepEqual(browse('小秋').map(item=>item.title),['桂花茶之夜']);
+  assert.deepEqual(browse('跑友').map(item=>item.title),['桂花茶之夜']);
+  assert.equal(browse('小秋 咖啡').length,0);
+  assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(browse('小秋').length,0);
+  assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
+});
+
 test('non-retryable organization refusals stop without resubmitting the note', async t => {
   let calls=0;
   const {library,user}=fixture(t,{organize:async()=>{
