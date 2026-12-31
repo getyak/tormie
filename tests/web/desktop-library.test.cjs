@@ -655,3 +655,40 @@ test('Library restores the Words view and its selected sort after switching view
   assert.equal(await page.locator('.desktop-library .word-space [data-sort="frequent"]').getAttribute('aria-pressed'), 'true', 'Words sort is restored');
 });
 
+test('Library restores a collection entry detail with its category tabs and back target', async t => {
+  const categories = [
+    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 1, template: '', fields: [{ key: 'observation', label: 'Observation', type: 'text' }, { key: 'event', label: 'Together', type: 'text' }] },
+    { id: 'film', name: 'Films', layout: 'gallery', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }] },
+    { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [{ key: 'status', label: 'Status', type: 'text' }] }
+  ];
+  const item = { id: 'entry-1', category: 'person', title: 'Synthetic Alice', occurred_at: '2026-10-01T12:00:00Z', fields: { observation: 'Synthetic observation', event: 'Together' }, summary: '', count: 1, template: '', revision: 1, actor: 'owner' };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/collections/browse', route => {
+      const body = route.request().postDataJSON() || {};
+      const items = body.category === 'person' ? [item] : [];
+      return route.fulfill({ json: { items, total: items.length, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } });
+    });
+    await context.route('**/api/v1/library/collections/read', route => route.fulfill({ json: { items: [{ ...item, fields: { observation: 'Synthetic observation', event: 'Together' }, summary: '' }], total: 1, next_offset: null } }));
+    await context.route('**/api/v1/library/collections/schema', route => route.fulfill({ json: { ...categories[0], organize: true, instructions: '' } }));
+  }, { capabilities: { library_pages: true, library_collections: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .library-sections button').filter({ hasText: /^Collections$/ }).click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+  await page.locator('.desktop-library .cl-tabs button[data-key="person"]').click();
+  await page.locator('.desktop-library .cl-card').first().waitFor();
+  await page.locator('.desktop-library .cl-card').first().click();
+  await page.locator('.desktop-library .cl-profile h1').filter({ hasText: 'Synthetic Alice' }).waitFor();
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library .cl-profile h1').filter({ hasText: 'Synthetic Alice' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.desktop-library .cl-profile small')?.textContent.includes('People'));
+  assert.match(await page.locator('.desktop-library .cl-profile').innerText(), /People/, 'category label is restored with the detail');
+  await page.locator('.desktop-library .library-back').first().click();
+  await page.locator('.desktop-library .cl-card').first().waitFor();
+  assert.equal(await page.locator('.desktop-library .cl-tabs button[data-key="person"]').getAttribute('aria-pressed'), 'true', 'Back from a restored detail returns to its category');
+});
+
