@@ -160,30 +160,45 @@ for(const engine of [chromium,webkit]){
 }
 
 
-test('dark delete account dialog keeps disabled and enabled actions readable', async t => {
+test('delete account dialog keeps disabled and enabled actions readable in both appearances', async t => {
  const { page } = await settingsFixture(t, chromium, { privacy: true });
  const contrast = (a, b) => {
   const lum = value => value.match(/[\d.]+/g).slice(0, 3).map(Number).map(channel => channel / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
   const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
   return (x + .05) / (y + .05);
  };
- await page.emulateMedia({ colorScheme: 'dark' });
  await page.getByRole('button', { name: 'Delete account…', exact: true }).click();
  const dialog = page.getByRole('dialog', { name: 'Delete your account?', exact: true });
  await dialog.waitFor();
  const submit = dialog.getByRole('button', { name: 'Delete account', exact: true });
+ const confirmation = dialog.getByLabel('Type DELETE to confirm', { exact: true });
  const colors = () => submit.evaluate(node => { const style = getComputedStyle(node); return { bg: style.backgroundColor, ink: style.color }; });
- const disabled = await colors();
- assert.equal(disabled.bg, 'rgb(42, 53, 44)', 'disabled destructive action uses the dark disabled surface');
- assert.equal(disabled.ink, 'rgb(166, 179, 166)');
- assert.ok(contrast(disabled.ink, disabled.bg) > 4.5, 'disabled action contrast');
- await dialog.getByLabel('Type DELETE to confirm', { exact: true }).fill('DELETE');
+ const lightDisabled = await colors();
+ assert.equal(lightDisabled.bg, 'rgb(238, 233, 230)');
+ assert.equal(lightDisabled.ink, 'rgb(107, 95, 88)');
+ assert.ok(contrast(lightDisabled.ink, lightDisabled.bg) > 4.5, 'light disabled action contrast');
+ await confirmation.fill('DELETE');
  assert.equal(await submit.isEnabled(), true);
  await page.waitForTimeout(200);
- const enabled = await colors();
- assert.equal(enabled.bg, 'rgb(239, 176, 168)', 'enabled destructive action uses the dark danger fill');
- assert.equal(enabled.ink, 'rgb(16, 36, 26)', 'enabled destructive action uses dark ink');
- assert.ok(contrast(enabled.ink, enabled.bg) > 4.5, 'enabled action contrast');
+ const lightEnabled = await colors();
+ assert.equal(lightEnabled.bg, 'rgb(158, 60, 54)');
+ assert.equal(lightEnabled.ink, 'rgb(255, 255, 255)');
+ assert.ok(contrast(lightEnabled.ink, lightEnabled.bg) > 4.5, 'light enabled action contrast');
+ await confirmation.fill('');
+ assert.equal(await submit.isDisabled(), true);
+ await page.emulateMedia({ colorScheme: 'dark' });
+ await page.waitForTimeout(250);
+ const darkDisabled = await colors();
+ assert.equal(darkDisabled.bg, 'rgb(42, 53, 44)', 'disabled destructive action uses the dark disabled surface');
+ assert.equal(darkDisabled.ink, 'rgb(166, 179, 166)');
+ assert.ok(contrast(darkDisabled.ink, darkDisabled.bg) > 4.5, 'dark disabled action contrast');
+ await confirmation.fill('DELETE');
+ assert.equal(await submit.isEnabled(), true);
+ await page.waitForTimeout(200);
+ const darkEnabled = await colors();
+ assert.equal(darkEnabled.bg, 'rgb(239, 176, 168)', 'enabled destructive action uses the dark danger fill');
+ assert.equal(darkEnabled.ink, 'rgb(16, 36, 26)', 'enabled destructive action uses dark ink');
+ assert.ok(contrast(darkEnabled.ink, darkEnabled.bg) > 4.5, 'dark enabled action contrast');
 });
 
 test('a retired account clears a pending deletion and privacy choice before late completion',async t=>{
