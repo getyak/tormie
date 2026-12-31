@@ -16,4 +16,6 @@ test('curated Memory search matches literal phrases, meaningful terms and unambi
   assert.deepEqual(ids('小秋', {aliasDirectory:[{name:'林知秋',alias:'小秋'}]}), ['person']);
   assert.deepEqual(ids('小秋'), []);
   assert.deepEqual(ids('小秋', {aliasDirectory:[{name:'林知秋',alias:'小秋'},{name:'林秋',alias:'小秋'}]}), []);
+  assert.deepEqual(ids('trip 靠窗'), ['travel']);
+  assert.deepEqual(ids('trip 乌龙茶'), []);
 });

@@ -378,6 +378,7 @@ try {
     ['多词','旅行 靠窗',['travel']],
     ['标点','靠窗座位？',['travel']],
     ['别名','小秋',['person']],
+    ['概念','trip 靠窗',['travel']],
     ['无此记录','乌龙茶 咖啡',[]]
   ];
   const memoryResults=memoryCases.map(([type,query,expected])=>{
@@ -454,7 +455,7 @@ try {
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
   const savedRunText='林知秋第一次和我在松柏桥晨跑。',savedFerryText='青岛渡轮延期，临时改乘火车。';
-  const savedDraft={task:'整理周末露营要带的装备',
+  const savedDraft={task:'整理周末出行要带的装备',
     refs:[{record_id:runNote.id,version:runNote.version},{record_id:ferry.id,version:ferry.version}],
     groups:[{title:'露营装备',members:[{record_id:runNote.id,version:runNote.version}],rationale:'帐篷和炉具'}],
     evidence:[
@@ -462,7 +463,7 @@ try {
       {ref:{record_id:ferry.id,version:ferry.version},preview:savedFerryText,range_codepoints:[0,[...savedFerryText].length]}
     ]};
   const savedCollection=tools.execute(owner,'tormie_collection_save',{title:'周末露营准备合集',draft:savedDraft,reviewed:true,expected_revision:0},{scope:{kind:'library'},allowCollectionSave:true,key:randomUUID()});
-  const savedCases=[['标题','露营',['collection']],['分组理由','炉具',['collection']],['别名','小秋',['collection']],['无此合集','咖啡 合集',[]]];
+  const savedCases=[['标题','露营',['collection']],['分组理由','炉具',['collection']],['别名','小秋',['collection']],['概念','trip 装备',['collection']],['无此合集','咖啡 合集',[]]];
   const savedCollectionResults=savedCases.map(([type,query,expected])=>{
     const started=performance.now();
     const rows=tools.execute(owner,'tormie_saved_collections_search',{query},{scope:{kind:'library'},budget:4000}).items;
@@ -479,7 +480,7 @@ try {
   }
   const savedCollections={hit:savedHit,total:savedTotal,returned:savedReturned,extra:savedExtra,positive:savedPositive,complete:savedComplete};
   const savedRead=tools.execute(owner,'tormie_saved_collections_read',{collection_id:savedCollection.collection.id},{scope:{kind:'library'},budget:10000});
-  assert.equal(savedRead.task,'整理周末露营要带的装备');
+  assert.equal(savedRead.task,'整理周末出行要带的装备');
   assert.equal(savedRead.groups[0].title,'露营装备');
   assert.equal(savedRead.evidence.length,2);
   assert.equal(savedRead.sources_changed,true);

@@ -1271,23 +1271,24 @@ export class CardTools {
       FROM card_collections c JOIN card_collection_revisions r
         ON r.collection_id=c.id AND r.user_id=c.user_id AND r.revision=c.revision
       WHERE c.user_id=? ORDER BY c.updated_at DESC,c.id DESC`).all(user);
+    const concept = rawQuery ? conceptQuery(rawQuery) : null;
     const matched = [];
     for (const row of rows) {
       let snapshot;
       try { snapshot = JSON.parse(row.snapshot); } catch { continue; }
       if (!this.savedCollectionAccess(user, scope, snapshot)) continue;
       const draft = plain(snapshot.draft) ? snapshot.draft : {};
-      let score = 0;
+      const title = fold(row.title ?? ''), values = [draft.task];
+      for (const group of Array.isArray(draft.groups) ? draft.groups : []) {
+        if (typeof group?.title === 'string') values.push(group.title);
+        if (typeof group?.rationale === 'string') values.push(group.rationale);
+      }
+      for (const item of Array.isArray(draft.evidence) ? draft.evidence : [])
+        if (typeof item?.preview === 'string') values.push(item.preview);
+      const rawText = [row.title ?? '', ...values.filter(value => typeof value === 'string')].join('\n');
+      const haystack = fold(rawText);
+      let score = 0, matchKind = null;
       if (forms.length) {
-        const title = fold(row.title ?? '');
-        const values = [draft.task];
-        for (const group of Array.isArray(draft.groups) ? draft.groups : []) {
-          if (typeof group?.title === 'string') values.push(group.title);
-          if (typeof group?.rationale === 'string') values.push(group.rationale);
-        }
-        for (const item of Array.isArray(draft.evidence) ? draft.evidence : [])
-          if (typeof item?.preview === 'string') values.push(item.preview);
-        const haystack = fold(values.filter(value => typeof value === 'string').join('\n'));
         for (const form of forms) {
           if (!form.literal) continue;
           if (title.includes(form.literal)) { score = Math.max(score, 100); continue; }
@@ -1295,13 +1296,14 @@ export class CardTools {
           if (form.terms.length && form.terms.every(term => title.includes(term) || haystack.includes(term)))
             score = Math.max(score, 30);
         }
+        if (!score && concept && matchConceptLayer(rawText, [], concept)) { score = 2500; matchKind = 'concept'; }
         if (!score) continue;
       }
-      matched.push({ row, draft, score, snapshot });
+      matched.push({ row, draft, score, snapshot, matchKind });
     }
     matched.sort((a, b) => b.score - a.score || String(b.row.updated_at).localeCompare(String(a.row.updated_at)) || b.row.id.localeCompare(a.row.id));
     const result = { items: [], total: matched.length, next_offset: null, coverage: { derived: true, scope: scope.kind } };
-    for (const { row, draft, snapshot } of matched.slice(offset, offset + limit)) {
+    for (const { row, draft, snapshot, matchKind } of matched.slice(offset, offset + limit)) {
       const task = typeof draft.task === 'string' ? draft.task : '';
       const changed = this.savedCollectionFreshness(user, snapshot);
       result.items.push({
@@ -1309,6 +1311,7 @@ export class CardTools {
         source_count: this.savedCollectionRefs(snapshot)?.length ?? 0,
         group_count: Array.isArray(draft.groups) ? draft.groups.length : 0,
         evidence_count: Array.isArray(draft.evidence) ? draft.evidence.length : 0,
+        ...(matchKind ? { match_kind: matchKind } : {}),
         sources_changed: changed > 0,
         ...(changed ? { changed_source_count: changed } : {}),
         created_at: row.created_at, updated_at: row.updated_at,

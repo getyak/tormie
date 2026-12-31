@@ -566,6 +566,17 @@ test('saved derived collections are searchable, readable and hide unavailable so
   assert.throws(()=>run('tormie_saved_collections_read',{collection_id:id}),{status:404});
 });
 
+test('saved collection search falls back to local concepts when literal and alias queries are empty', t => {
+  const { add, run } = fixture(t);
+  const source=add('Synthetic travel packing note.');
+  const draft={task:'出行装备整理',refs:[ref(source)],groups:[],evidence:[]};
+  const saved=run('tormie_collection_save',{title:'出行清单',draft,reviewed:true,expected_revision:0},{allowCollectionSave:true,key:'concept-collection'});
+  const found=run('tormie_saved_collections_search',{query:'trip 装备'});
+  assert.equal(found.items[0].collection_id,saved.collection.id);
+  assert.equal(found.items[0].match_kind,'concept');
+  assert.equal(run('tormie_saved_collections_search',{query:'trip 咖啡'}).total,0);
+});
+
 test('mixed media and content queries require the media kind and match the remaining clue', t => {
   const { add, run } = fixture(t);
   const audio=add('随手记',{kind:'audio',meta:{text_layer:'original_text',transcript:{text:'早上买咖啡，收据放在桌上。',derived:true,provider:'doubao'}}});
