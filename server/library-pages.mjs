@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
-import { aliasQueryPlan } from './card-search.mjs';
+import { aliasQueryPlan, conceptQuery, matchConceptLayer } from './card-search.mjs';
 import { fail, sha } from './store.mjs';
 
 const blocks = z.array(z.strictObject({
@@ -157,8 +157,26 @@ export class LibraryPages {
       const parameters=groups.flat();
       const matchSql=groups.length?' AND ('+groups.map(group=>'('+group.map(()=>'instr(lower(h.title || char(10) || h.content), ?)>0').join(' AND ')+')').join(' OR ')+')':'';
       const matchesGroup=(row,group)=>group.length&&group.every(term=>String(row.title??'').toLowerCase().includes(term)||String(row.content??'').toLowerCase().includes(term));
+      const concept = input.query ? conceptQuery(input.query) : null;
+      let conceptMatches = new Map();
+      const conceptRows = rows => {
+        conceptMatches = new Map();
+        const matched = [];
+        for (const row of rows) {
+          const match = matchConceptLayer([row.title ?? '', searchablePageText(row.format, row.content)].join('\n'), [], concept);
+          if (!match) continue;
+          conceptMatches.set(row.id, match); matched.push(row);
+        }
+        return matched;
+      };
       const present = rows => rows.map(row => {
         const { content, ...meta } = row;
+        const conceptMatch = conceptMatches.get(row.id);
+        if (conceptMatch) {
+          const term = String(conceptMatch.matches?.[0]?.matched_text ?? conceptMatch.matches?.[0]?.query ?? '').toLowerCase();
+          const excerpt = term ? pageExcerpt(searchablePageText(meta.format, content), [term]) : null;
+          return { ...meta, match_kind: 'concept', ...(excerpt ? { match_excerpt: excerpt } : {}) };
+        }
         if (!groups.length) return meta;
         const active=groups.find(group=>matchesGroup(row,group))??groups[0];
         const titleHit = active.every(term => String(meta.title ?? '').toLowerCase().includes(term));
@@ -166,7 +184,7 @@ export class LibraryPages {
         return excerpt ? { ...meta, match_excerpt: excerpt } : meta;
       });
       if(recent && !input.trash){
-        const rows=this.db.prepare(`SELECT h.id,h.revision,h.title,h.format,h.pinned,h.deleted,h.updated_at,h.actor,
+        let rows=this.db.prepare(`SELECT h.id,h.revision,h.title,h.format,h.pinned,h.deleted,h.updated_at,h.actor,
             h.content,first.updated_at AS created_at,seen.viewed_at
           FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
           JOIN library_page_versions first ON first.user_id=p.user_id AND first.id=p.id AND first.revision=1
@@ -174,12 +192,27 @@ export class LibraryPages {
           WHERE p.user_id=? AND h.deleted=0${matchSql}
           ORDER BY h.pinned DESC, coalesce(seen.viewed_at,first.updated_at) DESC, seen.rowid DESC, first.rowid DESC
           LIMIT ? OFFSET ?`).all(user,...parameters,limit+1,offset);
+        if (!rows.length && concept) {
+          const all=this.db.prepare(`SELECT h.id,h.revision,h.title,h.format,h.pinned,h.deleted,h.updated_at,h.actor,
+              h.content,first.updated_at AS created_at,seen.viewed_at
+            FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
+            JOIN library_page_versions first ON first.user_id=p.user_id AND first.id=p.id AND first.revision=1
+            LEFT JOIN library_page_views seen ON seen.user_id=p.user_id AND seen.id=p.id
+            WHERE p.user_id=? AND h.deleted=0
+            ORDER BY h.pinned DESC, coalesce(seen.viewed_at,first.updated_at) DESC, seen.rowid DESC, first.rowid DESC`).all(user);
+          rows=conceptRows(all).slice(offset,offset+limit+1);
+        }
         return paginate(present(rows),offset,limit);
       }
       const selected=columns.split(',').map(column=>'h.'+column).join(',');
-      const rows=this.db.prepare(`SELECT ${selected},h.content FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
+      let rows=this.db.prepare(`SELECT ${selected},h.content FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
         WHERE h.user_id=? AND h.deleted=?${matchSql}
         ORDER BY h.pinned DESC,h.updated_at DESC,h.id LIMIT ? OFFSET ?`).all(user,Number(!!input.trash),...parameters,limit+1,offset);
+      if (!rows.length && concept) {
+        const all=this.db.prepare(`SELECT ${selected},h.content FROM library_page_heads p JOIN library_page_versions h USING(user_id,id,revision)
+          WHERE h.user_id=? AND h.deleted=? ORDER BY h.pinned DESC,h.updated_at DESC,h.id`).all(user,Number(!!input.trash));
+        rows=conceptRows(all).slice(offset,offset+limit+1);
+      }
       return paginate(present(rows),offset,limit);
     }
     if(action==='history'){

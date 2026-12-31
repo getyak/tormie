@@ -29,6 +29,9 @@ test('page list query matches page content in blocks and HTML and returns an exc
   assert.deepEqual(list('青岛 充电器').map(item => item.id), [blocks]);
   assert.deepEqual(list('预算 附件').map(item => item.id), [html]);
   assert.deepEqual(list('不存在的词'), []);
+  assert.deepEqual(list('trip 充电器').map(item => item.id), [blocks]);
+  assert.equal(list('trip 充电器')[0].match_kind, 'concept');
+  assert.deepEqual(list('trip 不存在'), []);
   assert.equal(list('充电器')[0].content, undefined);
 });
 

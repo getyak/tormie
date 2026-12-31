@@ -349,6 +349,7 @@ try {
     ['块文本','充电器',[blockPage]],
     ['别名','小秋',[aliasPage]],
     ['关系','跑友',[aliasPage]],
+    ['概念','trip 充电器',[blockPage]],
     ['无此页','不存在的词',[]]
   ];
   const pageResults=pageCases.map(([type,query,expected])=>{
