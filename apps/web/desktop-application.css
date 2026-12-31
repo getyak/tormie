@@ -1651,6 +1651,17 @@
 @media (max-width:600px) {
   :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading] { display:none; }
 }
+/* Chat mounts inside a workspace dialog outside the application root. */
+@media (pointer: coarse) {
+  :root body .desktop-workspace-dialog .account-conversation :is(.conversation-back,.conversation-agent-avatar,.conversation-header-tools button,.conversation-header-tools summary,.side-chats-toggle,.chat-header-icon,.account-conversation-actions button,.account-conversation-actions summary) { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog .side-chats-toggle,
+  :root body .desktop-workspace-dialog .chat-header-icon { min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog [data-chat-page] .account-conversation-actions .conversation-header-tools [data-context-action] > :is(.side-chats-toggle,.chat-header-icon) { width:44px; min-width:44px; height:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog [data-chat-page] .account-conversation-actions .conversation-header-tools details > summary { width:44px; min-width:44px; min-height:44px; }
+  :root body .desktop-workspace-dialog .account-conversation .conversation-composer textarea { min-height:44px; }
+  :root body .desktop-workspace-dialog .account-conversation.desktop-chat .conversation-attachment-panel button:not([hidden]),
+  :root body .desktop-workspace-dialog .account-conversation .conversation-attachment-panel summary { min-width:44px; min-height:44px; }
+}
 
 /* Keep narrow Notes headers calm: search is a compact 44px target until opened. */
 @media (pointer: coarse), (max-width: 480px) {
