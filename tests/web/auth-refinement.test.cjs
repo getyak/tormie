@@ -526,3 +526,107 @@ test('no configured entrance offers an honest retry without sample accounts', as
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.locator('#authForm').waitFor();
 });
+
+test('narrow touch dark sign-in keeps 44px targets, readable feedback and no light islands', async t => {
+  const { page } = await signIn(t, undefined, { viewport: { width: 390, height: 844 }, hasTouch: true });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const contrast = (foreground, background) => {
+    const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+      const channel = value / 255;
+      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    });
+    const luminance = color => channels(color).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+    const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+    return (values[0] + .05) / (values[1] + .05);
+  };
+  const smallControls = selector => page.evaluate(selector => {
+    const root = document.querySelector(selector);
+    if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
+    return [...root.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, a[href], [role=button]')]
+      .filter(node => {
+        if (node.disabled) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden' && !node.closest('[hidden]');
+      })
+      .map(node => {
+        const rect = node.getBoundingClientRect();
+        return { label: (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().slice(0, 24), width: Math.round(rect.width), height: Math.round(rect.height) };
+      })
+      .filter(item => item.width < 44 || item.height < 44);
+  }, selector);
+  const lightIslands = selector => page.evaluate(selector => {
+    const root = document.querySelector(selector);
+    if (!root) return [{ label: 'missing root' }];
+    const parse = color => { const match = (color || '').match(/rgba?\(([^)]+)\)/); if (!match) return null; const parts = match[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 }; };
+    return [root, ...root.querySelectorAll('*')].filter(node => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 30 || rect.height < 18) return false;
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0 || node.closest('[hidden]')) return false;
+      const bg = parse(style.backgroundColor);
+      if (!bg || bg.a < 0.5) return false;
+      return 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b > 195;
+    }).map(node => ({ tag: node.tagName.toLowerCase(), className: String(node.className), bg: getComputedStyle(node).backgroundColor }));
+  }, selector);
+  const settle = () => page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))));
+
+  assert.deepEqual(await smallControls('.auth-screen'), [], 'initial sign-in controls are 44px on touch');
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  assert.equal(await page.locator('#authPasswordHint').isVisible(), true);
+  assert.deepEqual(await smallControls('.auth-screen'), [], 'register controls are 44px on touch');
+  await page.hover('#switchAuth');
+  await settle();
+  const switching = await page.evaluate(() => { const style = getComputedStyle(document.querySelector('#switchAuth')); return { bg: style.backgroundColor, ink: style.color }; });
+  assert.equal(switching.bg, 'rgb(38, 56, 46)', 'dark quiet-button hover keeps the dark action surface');
+  assert.ok(contrast(switching.ink, switching.bg) > 4.5, 'dark quiet-button hover contrast');
+  await page.mouse.move(0, 0);
+
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route('**/api/v1/auth/email/register', async route => { await pending; await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic delayed registration.' } }) }).catch(() => {}); });
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only');
+  await page.locator('#authSubmit').click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'true');
+  const cancel = await page.locator('#cancelAuth').boundingBox();
+  assert.ok(cancel.width >= 44 && cancel.height >= 44, 'pending cancel target is 44px: ' + JSON.stringify(cancel));
+  assert.deepEqual(await smallControls('.auth-screen'), [], 'pending controls are 44px on touch');
+  await page.locator('#cancelAuth').click();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  await page.unroute('**/api/v1/auth/email/register');
+  release();
+
+  await page.route('**/api/v1/auth/email/register', route => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'The email or password did not match.' } }) }));
+  await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+  await page.locator('#authSubmit').click();
+  await page.locator('#authFeedback[data-visible="true"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#authForm').getAttribute('aria-busy') === 'false');
+  await page.mouse.move(0, 0);
+  await settle();
+  const feedback = await page.evaluate(() => {
+    const box = document.querySelector('#authFeedback > div');
+    return { bg: getComputedStyle(box).backgroundColor, error: getComputedStyle(document.querySelector('#authError')).color, recovery: getComputedStyle(document.querySelector('#authRecovery')).color };
+  });
+  assert.equal(feedback.bg, 'rgb(58, 39, 37)', 'dark error feedback uses the dark error surface');
+  assert.equal(feedback.error, 'rgb(239, 176, 168)');
+  assert.equal(feedback.recovery, 'rgb(170, 182, 170)');
+  assert.ok(contrast(feedback.error, feedback.bg) > 4.5, 'dark error message contrast');
+  assert.ok(contrast(feedback.recovery, feedback.bg) > 4.5, 'dark recovery message contrast');
+  assert.deepEqual(await lightIslands('.auth-screen'), [], 'dark sign-in has no light islands');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForTimeout(150);
+  assert.deepEqual(await smallControls('.auth-screen'), [], '320px sign-in controls are 44px on touch');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator('[data-web-support]').click();
+  await page.locator('#accountDialog[open]').waitFor();
+  await settle();
+  assert.deepEqual(await smallControls('#accountDialog[open]'), [], 'touch help controls are 44px');
+  const supportLinks = await page.locator('#accountDialog[open] .web-support-links a').evaluateAll(links => links.map(link => Math.round(link.getBoundingClientRect().height)));
+  assert.deepEqual(supportLinks, [44, 44]);
+  assert.deepEqual(await lightIslands('#accountDialog[open]'), [], 'dark help dialog has no light islands');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
