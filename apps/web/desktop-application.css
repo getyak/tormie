@@ -968,9 +968,10 @@
 }
 :is(#app,#application).common-desktop-root .no-records-mark svg { width:22px; height:22px; }
 :is(#app,#application).common-desktop-root .no-records:has(.no-records-mark) [role=status] {
-  display:block;
-  -webkit-line-clamp:unset;
-  overflow:visible;
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
   margin:0 0 6px;
   font-family:var(--tormie-font-display,ui-serif,Georgia,serif);
   font-size:24px;
