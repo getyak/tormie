@@ -21,7 +21,7 @@ function hanPairs(text) {
   return pairs.size ? '|' + [...pairs].join('|') + '|' : '';
 }
 
-const speechIndexVersion = 'note-search-v3';
+const speechIndexVersion = 'note-search-v4';
 const speechBlocked = alias =>
   `(CASE WHEN json_extract(${alias}.meta,'$.transcript.edited')=1 OR json_extract(${alias}.meta,'$.transcript.provider')='user-edited' THEN 1 ELSE 0 END)`;
 const derivedBody = alias => `tormie_derived_body(${alias}.meta, ${alias}.kind, ${alias}.text)`;
