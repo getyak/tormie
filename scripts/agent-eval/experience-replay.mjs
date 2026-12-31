@@ -58,11 +58,11 @@ try {
     ['转写','带合照',['voice']],
     ['同义','轮渡晚点',['boat'],'渡轮'],
     ['同义','船班误点',['boat'],'渡轮'],
-    ['无词重叠','替换餐具的开销',['expense']],
+    ['无词重叠','替换餐具的开销',['expense'],undefined,['陶瓷盖子 三百五']],
     ['别名','小秋',['run','tea','voice'],'林知秋'],
     ['多条件','小秋 桂花茶',['tea'],'林知秋 桂花茶'],
     ['多条件','小秋 带合照',['voice'],'林知秋 带合照'],
-    ['译名','千与千寻',['film-plan','film-view'],'Spirited Away'],
+    ['译名','千与千寻',['film-plan','film-view'],'Spirited Away',['Spirited Away']],
     ['无此记录','小秋 咖啡',[],'林知秋 咖啡'],
     ['已移除','已移除标记',[]],
     ['其他账号','隔壁账号标记',[]]
@@ -76,11 +76,12 @@ try {
       return {key,layer:ref.coordinate,version:ref.version,kind:match_kind};
     });
   }
-  const timings={exact:0,hybrid:0,assisted:0,verified:0};
+  const timings={exact:0,hybrid:0,expanded:0,assisted:0,verified:0};
   const timed=(lane,fn)=>{const start=performance.now();const value=fn();timings[lane]+=performance.now()-start;return value;};
-  const results=cases.map(([type,query,expected,clue])=>{
-    const search=(mode,q=query)=>run('search',{query:q,mode,limit:3});
+  const results=cases.map(([type,query,expected,clue,expansions])=>{
+    const search=(mode,q=query,extra={})=>run('search',{query:q,mode,limit:3,...extra});
     const exact=timed('exact',()=>search('literal')),hybrid=timed('hybrid',()=>search('hybrid'));
+    const expanded=expansions?timed('expanded',()=>search('hybrid',query,{expansions})):hybrid;
     // Preserve the initial order. A verified clue is a second query only.
     const combined=[...hybrid,...(clue?timed('assisted',()=>search('hybrid',clue)):[])];
     const assisted=combined.filter((r,i)=>combined.findIndex(t=>t.key===r.key)===i).slice(0,3);
@@ -91,10 +92,10 @@ try {
     const narrow=alternate?timed('verified',()=>search('literal',alternate)):[];
     const merged=[...hybrid,...narrow];
     const verified=merged.filter((r,i)=>merged.findIndex(t=>t.key===r.key)===i).slice(0,3);
-    return {type,query,expected,clue,alternate,exact,hybrid,assisted,verified};
+    return {type,query,expected,clue,expansions,alternate,exact,hybrid,expanded,assisted,verified};
   });
   const metrics={};
-  for(const lane of ['exact','hybrid','assisted','verified']){
+  for(const lane of ['exact','hybrid','expanded','assisted','verified']){
     let hit=0,total=0,returned=0,complete=0,emptyWithHits=0,positive=0,extra=0;
     for(const row of results){
       const found=new Set(row[lane].map(r=>r.key));

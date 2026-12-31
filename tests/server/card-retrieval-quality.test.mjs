@@ -244,6 +244,29 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('explicit expansions merge independent clue matches after original results and mark their source', t => {
+  const f = fixture(t);
+  const filmPlan = f.add('想看《千与千寻》，小林推荐的。');
+  const filmView = f.add('Spirited Away 看过了，配乐很喜欢。');
+  const otherFilm = f.add('Spirited Away from another account.', {}, f.other.id);
+  const plain = f.run('tormie_notes_search', { query: '千与千寻', mode: 'hybrid' });
+  assert.deepEqual(plain.items.map(item => item.ref.record_id), [filmPlan.id]);
+  const withExpansion = f.run('tormie_notes_search', { query: '千与千寻', mode: 'hybrid', expansions: ['Spirited Away'] });
+  assert.deepEqual(new Set(withExpansion.items.map(item => item.ref.record_id)), new Set([filmPlan.id, filmView.id]));
+  assert.deepEqual(withExpansion.expanded_queries, ['Spirited Away']);
+  assert.equal(withExpansion.items.some(item => item.ref.record_id === otherFilm.id), false);
+  assert.equal(withExpansion.items.find(item => item.ref.record_id === filmView.id).matched_expansion, 'Spirited Away');
+  assert.ok(withExpansion.items.findIndex(item => item.ref.record_id === filmPlan.id) <
+    withExpansion.items.findIndex(item => item.ref.record_id === filmView.id));
+  const expense = f.add('弄坏了陶瓷盖子，花了三百五。');
+  const paraphrase = f.run('tormie_notes_search', { query: '替换餐具的开销', mode: 'hybrid', expansions: ['陶瓷盖子 三百五'] });
+  assert.equal(paraphrase.items.find(item => item.ref.record_id === expense.id)?.matched_expansion, '陶瓷盖子 三百五');
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: 'Spirited Away' }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: Array.from({ length: 11 }, (_, i) => 'clue ' + i) }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: [''] }), { code: 'invalid_card_arguments' });
+  assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: ['x'.repeat(101)] }), { code: 'invalid_card_arguments' });
+});
+
 test('hybrid reranks exact wording before bilingual concepts and returns exact spans', t => {
   const f = fixture(t);
   const precise = f.add('A synthetic note about career change.');

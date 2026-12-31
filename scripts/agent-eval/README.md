@@ -90,10 +90,11 @@ On 2026-12-31 the synthetic fixture produced these deterministic counts (13 quer
 | Literal | 5/14 | 3/10 | 0 | 13 | 0 |
 | Hybrid before alias resolution | 7/14 | 5/10 | 0 | 13 | 0 |
 | Hybrid with saved People aliases | 12/14 | 8/10 | 0 | 13 | 0 |
+| Hybrid with explicit expansions | 14/14 | 10/10 | 0 | 13 | 0 |
 | Manual clue appended (assisted) | 13/14 | 9/10 | 6 | 20 | 0 |
 | Verified directory/title clue (assisted) | 13/14 | 9/10 | 0 | 18 | 13 |
 
-The remaining hybrid misses are a zero-term-overlap paraphrase (`替换餐具的开销`) and the second language title for `千与千寻` (`Spirited Away`). The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.
+The remaining automatic hybrid misses are a zero-term-overlap paraphrase (`替换餐具的开销`) and the second language title for `千与千寻` (`Spirited Away`). Passing explicit expansion phrases (`陶瓷盖子 三百五` and `Spirited Away`) in the same search call returns both with no extra records or calls (14/14). The expansions are supplied clues, not proof that a model will discover them. The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.
 
 ### People and Library recall
 
