@@ -35,7 +35,7 @@ struct AnswerView: View {
   private var allowed: Bool {
     guard message.role == "assistant", envelope["version"].amount == 1,
           message.answerViewHandles.isSubset(of: Set((message.citationSources ?? []).map(\.citationKey))) else { return false }
-    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Estimate","Draft","Replies"]
+    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Checklist","Estimate","Draft","Replies","Metric","Table"]
     var seen = Set<String>()
     func valid(_ id: String, _ depth: Int) -> Bool {
       guard depth <= 16, seen.insert(id).inserted, let node = elements[id],
