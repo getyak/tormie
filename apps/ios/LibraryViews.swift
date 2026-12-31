@@ -1272,13 +1272,21 @@ private struct PersonalMemoryPage: View {
         }
         TextField(language.text(.personalRecipient), text: $recipient)
         Stepper(language.text(.personalDays) + " · \(days)", value: $days, in: 1...90)
-        Button(language.text(.personalPreview)) { loadPreview(state) }.disabled(shared.isEmpty)
+        Button(language.text(.personalPreview)) { loadPreview(state) }.disabled(shareable(state).isEmpty)
         Button(language.text(.personalGrant)) {
-          let selection = state.items.filter { shared.contains($0.id) }.map { item -> [String: Any] in
+          let selection = shareable(state).map { item -> [String: Any] in
             ["id": item.id, "revision": item.revision, "follow": following.contains(item.id)]
           }
           submit(["action": "grant", "selection": selection, "name": recipient, "days": days])
-        }.disabled(shared.isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.disabled(shareable(state).isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+      let chosen = shareable(state)
+      if !chosen.isEmpty {
+        Section {
+          ShareLink(item: exportMarkdown(chosen)) {
+            Label(language.text(.personalExport), systemImage: "square.and.arrow.up")
+          }
+        }
       }
       if let preview = sharedPreview {
         Section(language.text(.personalSharePreview)) {
@@ -1296,9 +1304,30 @@ private struct PersonalMemoryPage: View {
     }
   }
 
+  private func shareable(_ state: Snapshot) -> [Item] {
+    state.items.filter { shared.contains($0.id) && !$0.needsReview }
+  }
+
+  private func exportMarkdown(_ items: [Item]) -> String {
+    var blocks = ["# About me"]
+    for (section, title) in [("now", language.text(.personalNow)), ("ongoing", language.text(.personalOngoing))] {
+      let rows = items.filter { $0.section == section }
+      guard !rows.isEmpty else { continue }
+      let lines = rows.map { item -> String in
+        var line = "- " + item.value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        if let scope = item.scope, !scope.isEmpty { line += " [" + scope + "]" }
+        if let until = item.until, !until.isEmpty { line += " (" + until + ")" }
+        return line
+      }.joined(separator: "\n")
+      blocks.append("## " + title)
+      blocks.append(lines)
+    }
+    return blocks.joined(separator: "\n\n")
+  }
+
   private func loadPreview(_ state: Snapshot) {
     guard !saving, let client = access.client else { return }
-    let selection = state.items.filter { shared.contains($0.id) && !$0.needsReview }.map { item -> [String: Any] in
+    let selection = shareable(state).map { item -> [String: Any] in
       ["id": item.id, "revision": item.revision]
     }
     guard !selection.isEmpty else { return }

@@ -63,6 +63,16 @@ test('Memory sharing previews the exact recipient view and shows scopes on grant
   assert.match(await preview.innerText(),/Finish the atlas\./);
   assert.match(await preview.innerText(),/until/i);
   if(process.env.TORMIE_MEMORY_SHOTS)await p.screenshot({path:join(process.env.TORMIE_MEMORY_SHOTS,'memory-share-preview.png')});
+  const downloadPromise=p.waitForEvent('download');
+  await p.locator('[data-mem=export]').click();
+  const download=await downloadPromise;
+  assert.equal(download.suggestedFilename(),'ABOUT.md');
+  const stream=await download.createReadStream();
+  let exported='';
+  for await(const chunk of stream)exported+=chunk.toString();
+  assert.match(exported,/^# About me\n\n## Now\n\n- Finish the atlas\. \(\d{4}-/);
+  assert.match(exported,/## Over time\n\n- Travel stories start with the route\. \[travel stories\]/);
+  assert.doesNotMatch(exported,/Maybe learn ceramics/);
 
   await p.locator('.pm-panel [name=name]').fill('Writer');
   await p.locator('.pm-panel button.pm-primary').click();

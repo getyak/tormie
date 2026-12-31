@@ -356,10 +356,13 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       const picked=new FormData(control.form).getAll('item');
       const rows=available().filter(r=>picked.includes(r.id));
       if(!rows.length)return;
-      const content=['# About me',...['now','ongoing'].flatMap(key=>{
+      const blocks=['# About me'];
+      for(const key of ['now','ongoing']){
         const items=rows.filter(row=>row.section===key);
-        return items.length?['## '+activeTranslator()('personal.'+key),...items.map(r=>'- '+r.value.replace(/\s+/gu,' ')+(r.scope?' ['+r.scope+']':'')+(r.until?' ('+r.until+')':''))]:[];
-      })].join('\n\n');
+        if(items.length)blocks.push('## '+activeTranslator()('personal.'+key),
+          items.map(r=>'- '+r.value.replace(/\s+/gu,' ')+(r.scope?' ['+r.scope+']':'')+(r.until?' ('+r.until+')':'')).join('\n'));
+      }
+      const content=blocks.join('\n\n');
       const link=document.createElement('a');
       link.href=URL.createObjectURL(new Blob([content],{type:'text/markdown'}));link.download='ABOUT.md';link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),1000);return;
