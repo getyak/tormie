@@ -394,3 +394,20 @@ test('Day view opens the day in Notes with that date filter applied', async t =>
  assert.equal(cards.length, 1, 'only that day’s saved note is shown');
  assert.match(cards[0], /翻完这个月的照片/);
 });
+
+test('Calendar day selection survives switching to Notes and back', async t => {
+ const { page, root } = await fixture(t);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-month [data-day="2026-12-22"]').waitFor();
+ await root.locator('.cal-month [data-day="2026-12-22"]').click();
+ await root.locator('.cal-entry').first().waitFor();
+ const entries = await root.locator('.cal-entry').count();
+ assert.ok(entries > 0);
+ assert.match(await root.innerText(), /翻完这个月的照片/);
+ await page.locator('#sidebar-nav-records').click();
+ await page.waitForTimeout(300);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-entry').first().waitFor();
+ assert.equal(await root.locator('.cal-entry').count(), entries);
+ assert.match(await root.innerText(), /翻完这个月的照片/, 'day selection is restored after returning from Notes');
+});
