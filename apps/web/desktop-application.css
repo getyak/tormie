@@ -1687,7 +1687,7 @@
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] { min-height:44px; }
 }
 @media (max-width:600px) {
-  :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading] { display:none; }
+  :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading]:not(:has(.desktop-filter-status:not([hidden]))) { display:none; }
 }
 /* Chat mounts inside a workspace dialog outside the application root. */
 @media (pointer: coarse) {
@@ -1736,6 +1736,8 @@
       opacity: 0;
       cursor: text;
     }
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search .desktop-search-field { min-height: 44px; height: 44px; box-sizing: border-box; }
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search .desktop-search-field input { height: 44px; min-height: 44px; padding-block: 0; }
   }
 }
 @media (pointer:coarse) {
