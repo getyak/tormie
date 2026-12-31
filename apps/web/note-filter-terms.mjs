@@ -54,6 +54,17 @@ function mixedMediaClueTerms(text) {
   }
   return [...new Set(terms)];
 }
+export function mediaQueryConflict(query) {
+  const folded = foldCardText(query);
+  const kinds = new Set();
+  for (const key of [...mediaWords.keys()].sort((a, b) => b.length - a.length)) {
+    let found;
+    if (/^[a-z0-9]+$/u.test(key)) found = new RegExp('(?<![a-z0-9])' + key + '(?![a-z0-9])', 'u').test(folded);
+    else found = folded.includes(key);
+    if (found) kinds.add(mediaWords.get(key));
+  }
+  return kinds.size > 1;
+}
 export function mixedMediaQuery(query) {
   const folded = foldCardText(query);
   if (!folded) return null;

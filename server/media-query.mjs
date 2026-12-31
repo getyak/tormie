@@ -1,5 +1,5 @@
-import { mediaQueryKind, matchesMedia, mixedMediaQuery } from '../apps/web/note-filter-terms.mjs';
-export { mediaQueryKind, matchesMedia, mixedMediaQuery };
+import { mediaQueryConflict, mediaQueryKind, matchesMedia, mixedMediaQuery } from '../apps/web/note-filter-terms.mjs';
+export { mediaQueryConflict, mediaQueryKind, matchesMedia, mixedMediaQuery };
 export function mediaCondition(mediaKind, column = 'assets') {
   const mime = prefix => `EXISTS(SELECT 1 FROM json_each(${column}) a WHERE json_extract(a.value,'$.mime_type') LIKE '${prefix}/%')`;
   if (mediaKind === 'audio') return `(kind='audio' OR ${mime('audio')})`;

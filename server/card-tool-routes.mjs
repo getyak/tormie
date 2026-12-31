@@ -32,9 +32,9 @@ function evidenceRefs(value, result = []) {
 /** Per-Agent grants are separate from the original archive.
  * This registry does not scan, index, send or copy historical records. */
 export class CardToolRoutes {
-  constructor({ store, agents, executor = new CardTools(store), defaultTormieAccess = false }) {
+  constructor({ store, agents, executor = new CardTools(store), defaultTormieAccess = false, semantics = null }) {
     this.store = store; this.agents = agents; this.executor = executor;
-    this.defaultTormieAccess = defaultTormieAccess;
+    this.defaultTormieAccess = defaultTormieAccess; this.semantics = semantics;
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_card_tool_policies (
       user_id TEXT NOT NULL REFERENCES users(id), agent_id TEXT NOT NULL,
       generation INTEGER NOT NULL, policy TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -238,7 +238,15 @@ export class CardToolRoutes {
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope,{validateSources:name!=='tormie_notes_stats'}), agent_id: agent, policy_generation: policy.generation };
     const inline=inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name);
     if(inline)this.toolPolicy(user,agent,'tormie_notes_read',frozen);
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun, contextTimeZone });
+    let semantic = null;
+    if (this.semantics?.enabled && name === 'tormie_notes_search' && authorizedScope.kind === 'library') {
+      const mode = args.mode ?? 'auto';
+      const raw = typeof args.query === 'string' ? args.query : typeof args.q === 'string' ? args.q : '';
+      if (['auto', 'hybrid', 'semantic'].includes(mode) && raw.trim()) {
+        try { semantic = await this.semantics.prepare(user, raw); } catch { semantic = null; }
+      }
+    }
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun, contextTimeZone, semantic });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }
