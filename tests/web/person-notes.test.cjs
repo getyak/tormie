@@ -130,6 +130,7 @@ test('People pages connect saved people mentioned in the same notes',async t=>{
   await p.locator('.cl-related').filter({hasText:'林知秋'}).waitFor();
   assert.match(await p.locator('.cl-related').innerText(),/Shared notes: 2/);
   assert.equal(await p.locator('.cl-related [data-collection=related-note]').count(),1);
+  assert.match(await p.locator('.cl-related [data-collection=related-note]').getAttribute('aria-label'),/Open note · 林知秋/);
   await p.locator('.cl-related [data-collection=related-note]').click();
   const reader=p.locator('dialog.desktop-workspace-dialog[data-workspace-kind=records]');
   await reader.waitFor();

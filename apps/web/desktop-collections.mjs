@@ -130,7 +130,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
           <small>${esc(tr('collections.sharedNotes',{count:item.count}))}${item.latest?.captured_at?' · '+esc(date(item.latest.captured_at)):''}</small>
           ${item.latest?.preview?`<span>${esc(item.latest.preview)}</span>`:''}
         </button>
-        ${item.latest?.ref?`<button type="button" class="cl-mention-add" data-collection="related-note" data-i="${index}">${esc(tr('collections.openNote'))}</button>`:''}
+        ${item.latest?.ref?`<button type="button" class="cl-mention-add" data-collection="related-note" data-i="${index}" aria-label="${esc(tr('collections.openNote'))} · ${esc(item.title)}">${esc(tr('collections.openNote'))}</button>`:''}
       </article>`).join('')}</section>`:'';
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
