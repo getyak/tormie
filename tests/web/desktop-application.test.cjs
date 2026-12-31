@@ -446,6 +446,31 @@ test('touch Notes keeps quick actions, search feedback and inline Save reachable
  await card.locator('.record-body').waitFor();
 });
 
+test('touch Notes controls keep a 44px target through search and writing',async t=>{
+ const {page}=await current(t,{count:2,hasTouch:true,viewport:{width:390,height:780}});
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ const small=selector=>page.evaluate(selector=>[...document.querySelectorAll(selector)]
+  .filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+  .map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')||el.textContent.trim()||el.type,w:Math.round(r.width),h:Math.round(r.height)};})
+  .filter(box=>box.w<44||box.h<44),selector);
+ const header='.desktop-app-titlebar button,.feed-heading button,.feed-heading input,.feed-heading summary,.feed-heading .notes-ask-actions button,[data-clear-search],.mac-capture-rest button';
+ assert.deepEqual(await small(header),[]);
+ const field=page.locator('.desktop-notes-search .desktop-search-field');
+ await field.tap();
+ await page.locator('.desktop-notes-search input').fill('note');
+ await page.locator('.desktop-notes-search input').press('Enter');
+ const clear=page.locator('[data-clear-search]');
+ await clear.waitFor();
+ assert.equal(await page.locator('[data-desktop-note-heading]').isVisible(),false);
+ assert.deepEqual(await small(header),[]);
+ assert.equal(await page.locator('.desktop-notes-tools').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+ await clear.tap();
+ await page.locator('[data-desktop-note-heading]').waitFor({state:'visible'});
+ await page.locator('[data-capture-rest]').tap();
+ await page.locator('#captureForm').waitFor({state:'visible'});
+ assert.deepEqual(await small('#captureForm button,#captureForm summary,.mac-composer-close'),[]);
+});
+
 test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
  const {page,calls,records}=await current(t,{count:3});
  await page.locator('[data-capture-rest]').click();

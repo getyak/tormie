@@ -1587,3 +1587,29 @@
 
 .desktop-writing-ai[data-discovery] { position:relative; }
 .desktop-writing-ai[data-discovery]::after { content:""; position:absolute; right:1px; top:1px; width:6px; height:6px; border-radius:50%; background:var(--accent,#41775b); }
+
+/* Touch Notes keep isolated controls at a 44px target without changing desktop density. */
+@media (pointer:coarse) {
+  :root :is(#app,#application).common-desktop-root #sidebar-toggle { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-feed-title { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-note-sync { width:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-writing-ai { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-search-field input { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .capture-tools { --note-tool-size:44px; }
+  :root :is(#app,#application).common-desktop-root [data-clear-search] { width:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .notes-ask-actions button { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-composer-close,
+  :root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-composer-float { right:55px; }
+  :root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end:46px; }
+  :root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:102px; }
+  :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
+}
+@media (max-width:600px) {
+  :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading] { display:none; }
+}
