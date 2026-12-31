@@ -80,7 +80,9 @@ export class SemanticIndex {
       store.db.exec('ALTER TABLE note_semantic ADD COLUMN transcript_vector BLOB');
     }
     if (store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_exclusions'").get()) {
-      store.db.exec(`CREATE TRIGGER IF NOT EXISTS note_semantic_clear_exclusion AFTER INSERT ON library_exclusions
+      store.db.exec(`DELETE FROM note_semantic WHERE (user_id,record_id) IN
+        (SELECT user_id,record_id FROM library_exclusions);
+        CREATE TRIGGER IF NOT EXISTS note_semantic_clear_exclusion AFTER INSERT ON library_exclusions
         BEGIN DELETE FROM note_semantic WHERE user_id=new.user_id AND record_id=new.record_id; END;`);
     }
   }

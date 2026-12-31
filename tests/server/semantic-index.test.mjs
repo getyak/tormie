@@ -118,6 +118,7 @@ test('semantic recall adds cross-language matches, respects media, accounts and 
   assert.equal(title.items.some(item => item.preview.includes('隔壁账号')), false);
   assert.equal(title.semantic_method, 'local_concepts+embeddings');
   assert.equal(title.semantic_index.model, 'synthetic-embedding');
+  assert.equal((await search({ query: 'bathhouse animated film', mode: 'auto' })).semantic_available, true);
   const literal = await search({ query: '千与千寻', mode: 'literal' });
   assert.equal(literal.items.some(item => item.ref.record_id === english.id), false);
   const standalone = await search({ query: 'bathhouse animated film', mode: 'hybrid' });
@@ -251,6 +252,8 @@ test('explicit semantic media searches keep the requested media type', async t =
   const photo = f.add('海边照片', { kind: 'image' });
   const result = await librarySearch(f)({ query: '照片 漏光相机', mode: 'semantic' });
   assert.deepEqual(result.items.map(item => item.ref.record_id), [photo.id]);
+  assert.equal(result.effective_mode, 'semantic');
+  assert.equal(result.query_info.fallback_reason, undefined);
 });
 
 test('the local index refreshes legacy combined vectors without changing original revisions', async t => {
@@ -259,8 +262,13 @@ test('the local index refreshes legacy combined vectors without changing origina
   await f.semantics.sync(f.user);
   const revision = () => f.store.db.prepare('SELECT hash,snapshot FROM revisions WHERE record_id=? AND version=1').get(record.id);
   const original = revision();
+  f.store.library = new Library(f.store);
+  const hidden = f.add('Hidden prior to migration');
+  await f.semantics.sync(f.user);
+  f.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(f.user, hidden.id, new Date().toISOString());
   f.store.db.exec('ALTER TABLE note_semantic DROP COLUMN transcript_vector');
   const upgraded = new SemanticIndex(f.store, { config: { embeddings: f.semantics.config }, embed: vectorFor });
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM note_semantic WHERE record_id=?').get(hidden.id).n, 0);
   assert.deepEqual(await upgraded.sync(f.user), { processed: 1, pending: 0 });
   const row = f.store.db.prepare('SELECT vector, transcript_vector FROM note_semantic WHERE record_id=?').get(record.id);
   assert.ok(row.transcript_vector.byteLength > 0);
