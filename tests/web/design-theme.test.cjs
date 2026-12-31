@@ -758,3 +758,26 @@ test('Connect iPhone pairing page follows dark appearance and keeps its copy act
   assert.ok(contrast(dark.buttonInk, dark.button) > 4.5, 'pairing page dark button contrast');
   assert.equal(dark.overflow, false, 'pairing page stays within 320px in dark appearance');
 });
+
+test('phone customize sidebar menu keeps 44px touch targets', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 2, viewport: { width, height: 844 }, hasTouch: true });
+    await page.locator('#sidebar-toggle').click();
+    await page.locator('#sidebar-more-toggle').click();
+    await page.locator('[data-customize-sidebar]').click();
+    await page.waitForTimeout(350);
+    const menu = page.locator('#desktop-more-menu');
+    await menu.locator('[data-reset-sidebar]').waitFor({ state: 'visible' });
+    const small = await menu.locator('button:not([hidden])').evaluateAll(nodes => nodes.filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'customize sidebar controls are 44px at ' + width);
+    const reset = await menu.locator('[data-reset-sidebar]').boundingBox();
+    assert.ok(reset && reset.width >= 44 && reset.height >= 44, 'Reset is 44px at ' + width + ': ' + JSON.stringify(reset));
+    assert.equal(await menu.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'customize sidebar menu has no horizontal overflow at ' + width);
+  }
+});
