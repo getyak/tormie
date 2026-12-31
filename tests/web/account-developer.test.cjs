@@ -424,4 +424,11 @@ test('developer access keeps workspace and CLI guidance readable in dark appeara
   assert.equal(colors.paper, 'rgb(32, 40, 33)');
   assert.ok(contrast(colors.email, colors.paper) > 10, 'workspace email contrast');
   for (const name of ['label', 'id', 'command', 'scope']) assert.ok(contrast(colors[name], colors.paper) > 4.5, name + ' contrast in dark appearance');
+  const placeholder = await page.evaluate(() => {
+    const input = document.querySelector('#as-cli-code');
+    const style = getComputedStyle(input, '::placeholder');
+    return { color: style.color, background: getComputedStyle(input).backgroundColor, opacity: style.opacity };
+  });
+  assert.equal(placeholder.opacity, '1');
+  assert.ok(contrast(placeholder.color, placeholder.background) > 4.5, 'verification code placeholder contrast');
 });
