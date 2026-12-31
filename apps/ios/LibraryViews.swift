@@ -870,7 +870,7 @@ private struct PersonalMemoryPage: View {
   }
   struct Proof: Decodable {
     struct Revision: Decodable {
-      struct Source: Decodable { let type, quote, time: String }
+      struct Source: Decodable { let type, quote, time: String; let id: String?; let version: Int? }
       let value, updated: String
       let source: Source?
     }
@@ -1195,6 +1195,14 @@ private struct PersonalMemoryPage: View {
                 Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
                   .font(.footnote).foregroundStyle(.secondary)
                 Text(source.quote).textSelection(.enabled)
+                if source.type == "notes", let id = source.id, let version = source.version {
+                  NavigationLink {
+                    LibrarySourceDetail(access: access,
+                      source: LibrarySource(recordID: id, version: version, coordinate: "original_text", sourceHash: "", quote: source.quote))
+                  } label: {
+                    Label(language.text(.personalOriginal), systemImage: "doc.text")
+                  }.font(.footnote)
+                }
               } else { Text(language.text(.personalOwner) + " · " + stamp(revision.updated)) }
             }
           }
