@@ -183,6 +183,12 @@ export class PersonalMemory {
       if(job.user_id===user&&job.origin==='history')controller.abort();
     this.db.prepare("DELETE FROM personal_jobs WHERE user_id=? AND origin='history' AND status IN ('queued','processing')").run(user);
   }
+  allowTopic(user,topic){
+    const key=normalize(topic);
+    if(!/^[a-z][a-z0-9_.-]{0,63}$/.test(key))fail(400,'invalid_topic','Choose a stopped topic.');
+    const result=this.db.prepare("DELETE FROM personal_suppressions WHERE user_id=? AND kind='topic' AND value=?").run(user,key);
+    if(!result.changes)fail(404,'topic_not_stopped','This topic is not stopped.');
+  }
 
   original(job){
     const args=[job.user_id,job.source_id];
@@ -255,9 +261,12 @@ export class PersonalMemory {
       WHERE user_id=? AND origin='history' AND status IN ('queued','processing') GROUP BY status`).all(user);
     const history={queued:0,processing:0};
     for(const row of historyRows)history[row.status]=row.n;
+    const stopped=this.db.prepare(`SELECT value AS topic,created FROM personal_suppressions
+      WHERE user_id=? AND kind='topic' ORDER BY created DESC,value`).all(user);
     return {settings:this.settings(user),provider:this.provider,configured:!!this.agent,
       ai_allowed:this.store.privacy.read(user).ai_processing,paused:!!this.store.proactive?.paused(user),
-      items:this.rows(user),conflicts:this.conflicts(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),history,
+      items:this.rows(user),conflicts:this.conflicts(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),
+      history,stopped,
       last:recent?{...recent,actions:JSON.parse(recent.actions||'[]')}:null,
       grants:grants.map(({selection,...grant})=>({...grant,selection:JSON.parse(selection)}))};
   }

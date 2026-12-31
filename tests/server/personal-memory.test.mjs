@@ -688,5 +688,44 @@ test('owner can stop a history batch without disabling new-note learning',async 
   assert.equal((await change({action:'history_preview'})).eligible,1);
   assert.equal(memory.settings(user).notes,true);
 });
+test('stopped topics can be restored without unblocking forgotten evidence',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const first='For travel stories I prefer the route first.';
+  choose(()=>[{...claim(first,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [row]=memory.rows(user);
+  const forgot=await change({action:'forget',id:row.id,revision:1,prevent_again:true});
+  assert.equal(forgot.status,200,JSON.stringify(forgot));
+  assert.deepEqual(forgot.stopped.map(item=>item.topic),['travelogue.opening']);
+  assert.equal(forgot.stopped[0].created.length>0,true);
+  assert.equal((await change({action:'allow_topic',topic:'Bad Topic'})).status,400);
+
+  choose(()=>[{...claim(first,'Travel stories start with the map.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.deepEqual(memory.rows(user),[]);
+
+  const restored=await change({action:'allow_topic',topic:'travelogue.opening'});
+  assert.equal(restored.status,200,JSON.stringify(restored));
+  assert.deepEqual(restored.stopped,[]);
+  const missing=await change({action:'allow_topic',topic:'travelogue.opening'});
+  assert.equal(missing.status,404);
+  assert.equal(missing.error.code,'topic_not_stopped');
+
+  choose(()=>[{...claim(first,'Travel stories start with the route again.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:first,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.deepEqual(memory.rows(user),[]);
+
+  const fresh='For travel stories, sketch a small map before the story.';
+  choose(()=>[{...claim(fresh,'Travel stories open with a sketch map.'),scope:'travel stories',topic:'travelogue.opening'}]);
+  await req('/records',{body:{text:fresh,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  assert.equal(memory.rows(user).length,1);
+  assert.equal(memory.rows(user)[0].value,'Travel stories open with a sketch map.');
+});
+
 
 

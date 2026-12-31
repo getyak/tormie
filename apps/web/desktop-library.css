@@ -658,6 +658,11 @@
 .pm-history-sample { margin:6px 0 8px; }
 .pm-history-sample blockquote { margin:3px 0; padding:7px 10px; border-left:2px solid var(--library-rule); white-space:pre-wrap; font-size:13px; }
 .pm-history-sample small { margin:0; }
+.pm-search { display:flex; align-items:center; gap:8px; flex:1 1 220px; min-width:0; }
+.pm-search input { flex:1; min-width:0; background:var(--paper,#fff); color:inherit; font:inherit; font-size:14px; border:1px solid var(--library-rule); border-radius:9px; padding:7px 11px; }
+.pm-search input:focus-visible { outline:2px solid var(--library-accent); outline-offset:1px; }
+.pm-stopped-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-top:1px solid var(--library-rule); }
+.pm-stopped-row code { font:12px/1.4 ui-monospace,monospace; overflow-wrap:anywhere; }
 .pm-panel fieldset { border:0; padding:0; margin:12px 0; min-width:0; }
 .pm-check { display:flex; align-items:baseline; gap:9px; margin:8px 0; cursor:pointer; }
 .pm-check input { accent-color:var(--library-accent); }

@@ -11,6 +11,7 @@ const action=z.discriminatedUnion('action',[
     section:z.enum(['now','ongoing']),value:z.string().trim().min(1).max(500),scope:z.string().trim().max(80).optional(),
     until:z.string().datetime({offset:true}).optional()}),
   z.strictObject({action:z.literal('forget'),id,revision:z.number().int().positive(),prevent_again:z.boolean().optional()}),
+  z.strictObject({action:z.literal('allow_topic'),topic:z.string().trim().regex(/^[a-z][a-z0-9_.-]{0,63}$/)}),
   z.strictObject({action:z.literal('resolve'),id,revision:z.number().int().positive(),resolution:z.enum(['replace','keep','discard'])}),
   z.strictObject({action:z.literal('merge'),id,revision:z.number().int().positive(),
     into:id,into_revision:z.number().int().positive()}),
@@ -50,6 +51,7 @@ export async function personalMemoryRoute(memory,request,response,{session,path,
     switch(input.action){
       case 'settings': memory.configure(user,input.settings);break;
       case 'save': case 'forget': memory.edit(user,input);break;
+      case 'allow_topic': memory.allowTopic(user,input.topic);break;
       case 'resolve': memory.resolve(user,input);break;
       case 'merge': memory.merge(user,input);break;
       case 'split': memory.split(user,input);break;

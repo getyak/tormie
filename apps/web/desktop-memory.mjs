@@ -16,9 +16,13 @@ const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.fo
 export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
   const controller=new AbortController();
   const {signal}=controller;
-  let state,mode='',selected,history,merged=[],similar=[],past,timer,busy=false,serial=0,error=false;
+  let state,mode='',selected,history,merged=[],similar=[],past,query='',timer,busy=false,serial=0,error=false;
   let credential;
   const live=()=>current()&&!signal.aborted;
+  const textMatches=(...values)=>{
+    const q=query.normalize('NFKC').toLowerCase().trim();
+    return !q||values.some(value=>String(value??'').normalize('NFKC').toLowerCase().includes(q));
+  };
   const historyWork=()=>!!(state?.history?.queued||state?.history?.processing);
   const request=(body,path='')=>call('/personal-memory'+path,{signal,...(body?{method:'POST',body}:{})});
   const available=()=>state.items.filter(row=>!review(row));
@@ -43,6 +47,10 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         `<div class="pm-actions"><button type="button" data-mem="history-preview">${t('historyReview')}</button></div>`}
       ${!work?pastPanel():''}
     </section>`:'';
+    const stopped=state.stopped||[];
+    const stoppedSection=stopped.length?`<section class="pm-panel pm-stopped"><h2>${t('stopped')}</h2><p>${t('stoppedHint')}</p>
+      ${stopped.map(row=>`<div class="pm-stopped-row"><code>${esc(row.topic)}</code>
+        <button type="button" data-mem="allow-topic" data-topic="${esc(row.topic)}">${t('allowTopic')}</button></div>`).join('')}</section>`:'';
     return `<form data-pm="settings" class="pm-panel">
       <h2>${t('controls')}</h2>
       <p>${t('enable',{provider:provider||'AI'})}</p>
@@ -54,7 +62,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       </fieldset>
       <p>${t('explain')}</p>
       <div class="pm-actions"><button class="pm-primary" ${configured&&ai_allowed?'':'disabled'}>${t('save')}</button>${button('cancel')}</div>
-    </form>${pastSection}`;
+    </form>${pastSection}${stoppedSection}`;
   }
   function form(){
     return `<form class="pm-panel" data-pm="save"><label>${t('value')}
@@ -105,8 +113,9 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   }
 
   function conflicts(){
-    if(!state.conflicts?.length)return '';
-    return `<section class="pm-conflicts"><h2>${t('conflicts')}</h2><p>${t('conflictExplain')}</p>${state.conflicts.map(row=>`
+    const rows=(state.conflicts||[]).filter(row=>textMatches(row.value,row.scope,row.current?.value,row.current?.scope,row.source?.quote));
+    if(!rows.length)return '';
+    return `<section class="pm-conflicts"><h2>${t('conflicts')}</h2><p>${t('conflictExplain')}</p>${rows.map(row=>`
       <article class="pm-conflict" data-conflict="${row.id}">
         <div class="pm-compare">
           <div><small>${t('current')}</small><p>${esc(row.current.value)}${row.current.scope?` <span class="pm-scope">${esc(row.current.scope)}</span>`:''}</p></div>
@@ -122,7 +131,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       </article>`).join('')}</section>`;
   }
   function section(key){
-    const rows=state.items.filter(row=>row.section===key);
+    const rows=state.items.filter(row=>row.section===key&&textMatches(row.value,row.scope));
     if(!rows.length)return '';
     return `<section class="pm-list"><h2>${t(key)}</h2>${rows.map(row=>{
       const open=selected?.id===row.id;
@@ -140,18 +149,23 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   function render(){
     if(!live())return;
     const controls=`<div class="library-tools"><button class="library-create" type="button" data-mem="add" aria-label="${t('add')}">${icon('plus',16)}<span>${t('add')}</span></button></div>`;
+    const searchable=!mode||mode==='read';
+    const searchBox=searchable?`<div class="pm-search"><input type="search" data-mem-query placeholder="${t('searchHint')}" aria-label="${t('search')}" value="${esc(query)}">${query?`<button type="button" data-mem="clear-query">${t('clearSearch')}</button>`:''}</div>`:'';
+    const noMatches=!!query.trim()&&state&&!state.items.some(row=>textMatches(row.value,row.scope))
+      &&!(state.conflicts||[]).some(row=>textMatches(row.value,row.scope,row.current?.value,row.current?.scope,row.source?.quote));
     root.innerHTML=`<div class="library-content personal-memory">
       <header class="library-title library-heading"><h1 tabindex="-1">${esc(activeTranslator()('nav.library'))}</h1>${state?controls:''}</header>
       ${sections}<div class="pm-body"><div role="alert" data-pm-error></div>
       ${!state?error?'':`<p role="status">${t('loading')}</p>`:`
-        <div class="pm-tools">${button('controls')}${button('access')}</div>
+        <div class="pm-tools">${searchBox}<div class="pm-actions">${button('controls')}${button('access')}</div></div>
         ${mode==='controls'?learning():mode==='access'?sharing():mode==='add'?form():''}
         ${state.paused?`<p>${t('paused')}</p>`:''}
         ${mode!=='controls'&&(state.jobs.queued||state.jobs.processing)?`<p role="status">${t('processing')}</p>`:''}
         ${state.jobs.failed?button('retry'):''}
         ${conflicts()}
         ${section('now')}${section('ongoing')}
-        ${!state.items.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:''}
+        ${!state.items.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
+          noMatches&&!mode?`<section class="pm-empty"><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
       `}</div></div>`;
     if(error)showError();
     root.querySelector('textarea[autofocus]')?.focus();
@@ -204,6 +218,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   function previewHistory(){return panelRequest({action:'history_preview'},next=>{past=next;});}
   function startBackfill(){return panelRequest({action:'backfill'},next=>{past=undefined;state=next;mode='controls';});}
   function stopHistory(){return panelRequest({action:'cancel_history'},next=>{past=undefined;state=next;mode='controls';});}
+  function allowTopic(topic){return panelRequest({action:'allow_topic',topic},next=>{state=next;mode='controls';});}
   async function submit(body){
     if(!live()||busy)return;
     const stay=body.action==='merge'||body.action==='split'?selected?.id:null;
@@ -241,6 +256,15 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       target.form.querySelector('button.pm-primary').disabled=!target.form.querySelector('input[name=item]:checked');
     }
   },{signal});
+  root.addEventListener('input',event=>{
+    const input=event.target;
+    if(!input.matches?.('[data-mem-query]'))return;
+    query=input.value;
+    const caret=input.selectionStart??query.length;
+    render();
+    const next=root.querySelector('[data-mem-query]');
+    if(next){next.focus();try{next.setSelectionRange(caret,caret);}catch{}}
+  },{signal});
   root.addEventListener('submit',event=>{
     const form=event.target;
     if(!form.dataset.pm)return;
@@ -264,6 +288,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       const source=history[Number(control.dataset.index)].source;
       return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
     }
+    if(action==='clear-query'){query='';render();root.querySelector('[data-mem-query]')?.focus();return;}
+    if(action==='allow-topic')return void allowTopic(control.dataset.topic);
     if(action==='history-preview')return void previewHistory();
     if(action==='history-start')return void startBackfill();
     if(action==='cancel-history')return void stopHistory();
