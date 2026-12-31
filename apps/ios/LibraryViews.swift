@@ -854,6 +854,7 @@ private struct PersonalMemoryPage: View {
     }
   }
   struct History: Decodable { let queued, processing: Int }
+  struct Last: Decodable { let status: String }
   struct Snapshot: Decodable {
     let settings: Settings
     let items: [Item]
@@ -861,6 +862,7 @@ private struct PersonalMemoryPage: View {
     let provider: String
     let jobs: [String: Int]
     let history: History?
+    let last: Last?
     let grants: [Grant]
     let conflicts: [Conflict]?
     let retired: [Retired]?
@@ -964,7 +966,7 @@ private struct PersonalMemoryPage: View {
           if state.items.isEmpty, state.retired?.isEmpty != false, trimmedQuery.isEmpty {
             Section {
               Text(language.text(.personalEmpty)).font(.headline)
-              Text(language.text(.personalHint)).foregroundStyle(.secondary)
+              Text(language.text(state.last?.status == "skipped" ? .personalSkipped : .personalHint)).foregroundStyle(.secondary)
             }
           }
           if noMatches {
@@ -1010,10 +1012,11 @@ private struct PersonalMemoryPage: View {
 
   @ViewBuilder private func itemRow(_ item: Item, _ state: Snapshot, reviewCaption: Bool = true) -> some View {
     let timing = item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated)
+    let owner: String? = item.basis == "owner" ? language.text(.personalOwner) : nil
     Button { edit(item) } label: {
       VStack(alignment: .leading, spacing: 5) {
         Text(item.value).foregroundStyle(.primary)
-        Text([item.scope, timing].compactMap { $0 }.joined(separator: " · "))
+        Text([item.scope, timing, owner].compactMap { $0 }.joined(separator: " · "))
           .font(.caption).foregroundStyle(.secondary)
         if reviewCaption && item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
         ForEach(state.grants.filter { $0.includes(item) }) { grant in
