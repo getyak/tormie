@@ -86,7 +86,10 @@ function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt
     if (range) headers.Range = range;
     if (ifNoneMatch && /^\"[a-f0-9]{64}\"$/i.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
     if (chatTools === true && method === 'POST' && url.pathname.endsWith('/messages')) headers['X-Tormie-Answer-View'] = '1';
-    if (chatTools === true && method === 'POST' && url.pathname.endsWith('/messages')) headers['X-Tormie-Contact-Cards'] = '1';
+    if (chatTools === true && method === 'POST' && url.pathname.endsWith('/messages')) {
+      headers['X-Tormie-Contact-Cards'] = '1';
+      headers['X-Tormie-Reminder-Cards'] = '1';
+    }
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     if (requireUnrestored === true) headers['X-Tormie-Require-Unrestored'] = '1';
     if (voiceJobs) headers['X-Tormie-Voice-Jobs'] = voiceJobs;

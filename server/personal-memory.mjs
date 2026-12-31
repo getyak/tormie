@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {setImmediate} from 'node:timers/promises';
 import {fail,sha} from './store.mjs';
 import {memoryAgent,privateMaterial} from './personal-memory-tools.mjs';
+import {PersonalMemoryCards} from './memory-cards.mjs';
 
 const json=JSON.stringify;
 const defaults={notes:false,messages:false,chat:false,timezone:'UTC'};
@@ -83,6 +84,7 @@ export class PersonalMemory {
     const grantColumns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_grants')").all().map(c=>c.name));
     for(const [name,type] of [['last_read_at','TEXT'],['last_revision','TEXT']])
       if(!grantColumns.has(name))this.db.exec(`ALTER TABLE personal_grants ADD COLUMN ${name} ${type}`);
+    this.cards=new PersonalMemoryCards(this);
     this.db.exec(`DROP TRIGGER IF EXISTS personal_withdraw;
       CREATE TRIGGER personal_withdraw AFTER UPDATE OF status ON personal_jobs WHEN NEW.status='withdrawn' BEGIN
        UPDATE personal_items SET status='withdrawn',value=NULL,scope=NULL,topic=NULL,merged_into=NULL

@@ -3259,6 +3259,10 @@ struct LiveMessageBubble: View {
           settled: store.hasLaterUserMessage(after: message)).id(message.id)
       }
       ForEach(message.contactCards ?? []) { card in ChatPersonCard(store: store, card: card) }
+      ForEach(message.memoryCards ?? []) { card in ChatMemoryCard(store: store, card: card).id(card.id) }
+      ForEach(message.collectionCards ?? []) { card in ChatCollectionCard(store: store, card: card, onSource: onSource).id(card.id) }
+      ForEach(message.placeCards ?? []) { card in ChatPlaceCard(card: card, onSource: onSource).id(card.id) }
+      ForEach(message.reminderCards ?? []) { card in ChatReminderCard(store: store, card: card, onSource: onSource).id(card.id) }
       ForEach(message.scheduleCards ?? []) { card in
         ChatScheduleButton(store:store,card:card)
       }
@@ -3360,6 +3364,10 @@ struct LiveAssistantBubble: View {
           }
         }
         ForEach(message.contactCards ?? []) { card in ChatPersonCard(store: store, card: card) }
+        ForEach(message.memoryCards ?? []) { card in ChatMemoryCard(store: store, card: card).id(card.id) }
+        ForEach(message.collectionCards ?? []) { card in ChatCollectionCard(store: store, card: card, onSource: onSource).id(card.id) }
+        ForEach(message.placeCards ?? []) { card in ChatPlaceCard(card: card, onSource: onSource).id(card.id) }
+        ForEach(message.reminderCards ?? []) { card in ChatReminderCard(store: store, card: card, onSource: onSource).id(card.id) }
         ForEach(message.scheduleCards ?? []) { card in
           ChatScheduleButton(store:store,card:card)
         }

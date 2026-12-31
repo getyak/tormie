@@ -23,9 +23,10 @@ export function ruleParts(rrule){
  // Describe the cadence, never infer token usage or successful deliveries.
  const daily=basic&&!COUNT&&!BYDAY&&FREQ==='MINUTELY'?1440/Number(INTERVAL):0;
  const once=COUNT==='1';
- const repeat=once?tr('agent.once'):!basic?tr('agent.customSchedule'):[
-  INTERVAL==='1'?({MINUTELY:'agent.everyMinute',HOURLY:'agent.hourly',DAILY:'agent.daily',WEEKLY:'agent.weekly',MONTHLY:'agent.monthly',YEARLY:'agent.yearly'})[FREQ]:
-    tr('agent.unit'+repeats[FREQ][0].toUpperCase()+repeats[FREQ].slice(1),{count:INTERVAL}),
+ const cadence=INTERVAL==='1'?({MINUTELY:'agent.everyMinute',HOURLY:'agent.hourly',DAILY:'agent.daily',WEEKLY:'agent.weekly',MONTHLY:'agent.monthly',YEARLY:'agent.yearly'})[FREQ]:
+  repeats[FREQ]&&'agent.unit'+repeats[FREQ][0].toUpperCase()+repeats[FREQ].slice(1);
+ const repeat=once?tr('agent.once'):!basic||!cadence?tr('agent.customSchedule'):[
+  tr(cadence,INTERVAL==='1'?{}:{count:INTERVAL}),
   BYDAY&&BYDAY.split(',').map(day=>tr('agent.weekday'+names[day])).join(', '),COUNT&&tr('agent.occurrences',{count:COUNT}),
   daily>24&&Number.isInteger(daily)&&tr('agent.timesPerDay',{count:daily})
  ].filter(Boolean).join(' · ');

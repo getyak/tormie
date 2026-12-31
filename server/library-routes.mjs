@@ -40,7 +40,7 @@ export async function libraryRoute(library, request, response, context) {
     requireLive();
     return send(200,{...result,change_token:changeToken()});
   }
-  if(method==='POST'&&['/library/contacts/search','/library/contacts/save','/library/contacts/dismiss'].includes(path)){
+  if(method==='POST'&&['/library/contacts/search','/library/contacts/save','/library/contacts/dismiss','/library/contacts/undo'].includes(path)){
     sessionOnly(session);
     const input=await data(request,65536);
     requireLive();
@@ -55,6 +55,14 @@ export async function libraryRoute(library, request, response, context) {
     if(path.endsWith('/add'))
       return send(200,library.contacts.addMention(user,input,requireKey(key(request))));
     return send(200,library.contacts.notes(user,input));
+  }
+  if(method==='POST'&&path.startsWith('/library/collections/cards/')){
+    sessionOnly(session);
+    const action=path.slice('/library/collections/cards/'.length);
+    if(!['save','dismiss','undo','refresh'].includes(action))fail(404,'not_found','Unknown collection card action.');
+    const input=await data(request,65536);
+    requireLive();
+    return send(200,library.collectionCards.decide(user,action,input,requireKey(key(request))));
   }
   if(path==='/library/collections/settings'&&method==='POST'){
     sessionOnly(session);
