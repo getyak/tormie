@@ -73,6 +73,8 @@ export function resolveRelativeTimeRange(range, timeZone = 'UTC', acceptedAt = D
 }
 
 const dayPeriod = '(?:早上|上午|中午|下午|晚上|夜里|半夜|凌晨|白天|傍晚)?';
+const weekdayIndex = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 };
+const dayCluePattern = /(上个星期|上個星期|上星期|这个星期|這個星期|这星期|本周|本週|这周|這周|上周|上週)(?:周|週|星期)?([一二三四五六日天])/gu;
 const clueRules = [
   { range: 'last_30_days', pattern: /(?:最近|近|过去|過去)(?:(?:30|三十)天|一个月|一個月)[内內]?/gu },
   { range: 'last_7_days', pattern: /(?:最近|近|过去|過去)(?:(?:7|七)天|一周|一週)[内內]?/gu },
@@ -105,6 +107,18 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
       if (match[0]) matches.push({ range, start: match.index, end: match.index + match[0].length });
     }
   }
+  const dayMatches = [...normalized.matchAll(dayCluePattern)];
+  if (dayMatches.length) {
+    const formatter = formatterFor(timeZone), today = formatter.format(acceptedAt);
+    const mondayOffset = -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7);
+    for (const match of dayMatches) {
+      if (!match[0]) continue;
+      const base = match[1].startsWith('上') ? -7 : 0;
+      const date = calendarShift(today, mondayOffset + base + weekdayIndex[match[2]]);
+      const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
+      matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
+    }
+  }
   if (!matches.length) return null;
   const chosen = [];
   for (const candidate of [...matches].sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.start - right.start)) {
@@ -112,13 +126,13 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     chosen.push(candidate);
   }
   chosen.sort((left, right) => left.start - right.start);
-  const ranges = new Set(chosen.map(item => item.range));
-  if (ranges.size !== 1) return null;
-  const [range] = ranges;
+  const keys = new Set(chosen.map(item => item.day ? 'day:' + item.day : item.range));
+  if (keys.size !== 1) return null;
+  const first = chosen[0], range = first.day ? 'day' : first.range;
   let residual = '', cursor = 0;
   for (const item of chosen) { residual += normalized.slice(cursor, item.start) + ' '; cursor = item.end; }
   residual += normalized.slice(cursor);
   residual = residual.replace(/\s+/gu, ' ').trim().replace(/^[，。、；：,!?;:.]+|[，。、；：,!?;:.]+$/gu, '').trim();
-  const bounds = resolveRelativeTimeRange(range, timeZone, acceptedAt);
-  return { query: residual, range, timeZone, ...bounds };
+  const bounds = first.day ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
+  return { query: residual, range, ...(first.day ? { date: first.day } : {}), timeZone, ...bounds };
 }

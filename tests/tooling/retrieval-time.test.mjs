@@ -50,8 +50,14 @@ test('relative time query parser handles Chinese, traditional Chinese and Englis
   assert.equal(parse('this month budgeting').range, 'this_month');
   assert.equal(parse('去年冬天').query, '冬天');
   assert.deepEqual({ ...parse('昨天'), query: '', range: 'yesterday' }, { query: '', range: 'yesterday', timeZone: 'UTC', gte: '2026-12-30T00:00:00.000Z', lt: '2026-12-31T00:00:00.000Z' });
-  assert.equal(parse('上周六 爬山'), null);
-  assert.equal(parse('本周一 开会'), null);
+  assert.deepEqual(parse('上周六 爬山'), { query: '爬山', range: 'day', date: '2026-12-26', timeZone: 'UTC', gte: '2026-12-26T00:00:00.000Z', lt: '2026-12-27T00:00:00.000Z' });
+  assert.equal(parse('本周一 开会').query, '开会');
+  assert.equal(parse('本周一 开会').range, 'day');
+  assert.equal(parse('本周一 开会').date, '2026-12-28');
+  assert.equal(parse('上周日 散步').date, '2026-12-27');
+  assert.equal(parse('本週日 散步').date, '2027-01-03');
+  assert.equal(parse('上周六 爬山', 'Asia/Shanghai').gte, '2026-12-25T16:00:00.000Z');
+  assert.equal(parse('上周六 本周一 爬山'), null);
   assert.equal(parse('上个月底 复盘'), null);
   assert.equal(parse('昨天 今天 海边'), null);
   assert.equal(parse('没有时间线索的海边'), null);
