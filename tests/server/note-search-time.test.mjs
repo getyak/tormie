@@ -16,7 +16,7 @@ function fixture(t) {
   t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
   return { store, user, tools,
     add: (text, extra = {}) => store.createRecord(user.id, { text, ...extra }, 'time-' + (++sequence)),
-    run: (name, args = {}) => tools.execute(user.id, name, args, { scope: { kind: 'library' } }) };
+    run: (name, args = {}, options = {}) => tools.execute(user.id, name, args, { scope: { kind: 'library' }, ...options }) };
 }
 
 test('list keyword search resolves relative time clues, capture scope and literal boundaries', t => {
@@ -92,4 +92,19 @@ test('CardTools auto and hybrid search combine relative time clues with content 
   const explicit = f.run('tormie_notes_search', { query: '上周 海边', mode: 'auto', filters: { relative: { range: 'last_month', timezone: 'UTC' } } });
   assert.deepEqual(explicit.items, []);
   assert.deepEqual(explicit.resolved_bounds, { field: 'captured_at', timezone: 'UTC', ...resolveRelativeRange('last_month', 'UTC') });
+});
+
+test('Agent card search defaults relative time and calendar dates to the run timezone', t => {
+  const f = fixture(t);
+  const recent = f.add('海边散步，风很大。', { captured_at: new Date().toISOString() });
+  const clue = f.run('tormie_notes_search', { query: '最近7天 海边', mode: 'auto' }, { contextTimeZone: 'Asia/Shanghai' });
+  assert.deepEqual(clue.items.map(item => item.ref.record_id), [recent.id]);
+  assert.equal(clue.resolved_bounds.timezone, 'Asia/Shanghai');
+  const explicit = f.run('tormie_notes_search', { query: '最近7天 海边', mode: 'auto', filters: { timezone: 'UTC' } }, { contextTimeZone: 'Asia/Shanghai' });
+  assert.equal(explicit.resolved_bounds.timezone, 'UTC');
+  const relative = f.run('tormie_notes_search', { filters: { relative: { range: 'last_7_days' } } }, { contextTimeZone: 'Asia/Shanghai' });
+  assert.equal(relative.resolved_bounds.timezone, 'Asia/Shanghai');
+  assert.ok(relative.items.some(item => item.ref.record_id === recent.id));
+  const day = f.run('tormie_notes_on_date', { date: '2026-12-31' }, { contextTimeZone: 'Asia/Shanghai' });
+  assert.equal(day.resolved_bounds.timezone, 'Asia/Shanghai');
 });

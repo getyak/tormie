@@ -128,6 +128,8 @@ For these turns, `run.research_progress` carries Skill `name`, `version`, `modul
 
 On services advertising `calendar_note_search`, a direct text request such as “Summarize all my travel notes from last month” can send `context_timezone` as an IANA timezone. The service fixes the previous calendar month at message admission, applies the Notes keyword filter within the current search and exact-read grant, and verifies fixed pages of saved originals. The answer and run expose `analysis_coverage`. If a page fails or the remaining originals exceed the context budget, the answer identifies the number of authorized matches it actually used and states that the remainder was unprocessed. In this case the service shows up to four verified excerpts from inspected notes and suppresses unverified model prose.
 
+Clients may send `context_timezone` (an IANA name) with an ordinary message. The run normalizes it into the run's local timezone for the system prompt and for Agent retrieval tools on every execution engine: relative time phrases, relative capture filters and calendar-date searches in Notes card tools, conversation search and Library recall default to it when their arguments omit an explicit timezone. Explicit `filters.timezone` or `timezone` arguments, absolute date bounds and literal search modes still take precedence. It is separate from an Agent's saved schedule timezone.
+
 When the authorized matches fit the model context, the service supplies the
 exact saved versions directly for scoped analysis.
 The run and the saved reply expose `analysis_coverage` with `matched_records`,
