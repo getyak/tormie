@@ -4,6 +4,16 @@ const {mkdirSync}=require('node:fs');
 const {chromium,webkit}=require('playwright');
 const {settingsFixture}=require('./helpers/quiet-settings.cjs');
 
+function contrast(foreground, background) {
+  const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+    const channel = value / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  });
+  const luminance = color => channels(color).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+  const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (values[0] + .05) / (values[1] + .05);
+}
+
 async function fixture(t,engine){
  const f=await settingsFixture(t,engine,{device:true,timeout:15000});
  await f.page.evaluate(()=>{
@@ -92,6 +102,17 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Sign out Tormie for iPhone',exact:true}).click();await page.evaluate(()=>window.failDevices=true);
   await page.getByRole('button',{name:'Sign out device',exact:true}).click();await page.getByRole('status').filter({hasText:'Sign-out was not confirmed.'}).waitFor();
   assert.equal(await page.locator('.ad-confirm[open]').count(),0);assert.equal(await page.evaluate(()=>deviceMutations.length),0);
+ });
+ test(`${engine.name()}: dark appearance keeps device rows and actions readable`,async t=>{
+  const {page}=await fixture(t,engine);
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.account-settings')).backgroundColor==='rgb(32, 40, 33)');
+  const colors=await page.evaluate(()=>{
+   const color=selector=>getComputedStyle(document.querySelector(selector)).color;
+   return {paper:getComputedStyle(document.querySelector('.account-settings')).backgroundColor,title:color('.ad-device-title strong'),intro:color('.ad-intro'),refresh:color('.ad-refresh'),online:color('.ad-online'),others:color('.ad-other-sessions button')};
+  });
+  assert.equal(colors.paper,'rgb(32, 40, 33)');
+  for(const [name,value] of Object.entries(colors).filter(([name])=>name!=='paper'))assert.ok(contrast(value,colors.paper)>4.5,`${name} contrast in dark appearance`);
  });
 }
 
