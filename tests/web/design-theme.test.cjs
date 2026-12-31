@@ -1,6 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const { join } = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
 
 async function desktop(t, options = {}) {
@@ -727,4 +729,32 @@ test('phone Notes search Ask options keep 44px touch targets', async t => {
     assert.deepEqual(small, [], 'Ask option buttons are 44px at ' + width);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Search header has no horizontal overflow at ' + width);
   }
+});
+test('Connect iPhone pairing page follows dark appearance and keeps its copy action at 44px', async t => {
+  const { page } = await workspace(t, { signedIn: false, count: 0, viewport: { width: 320, height: 844 } });
+  const template = await readFile(join(__dirname, '../../apps/web/pair-phone.html'), 'utf8');
+  const ticket = { server: 'https://notes.example.test', code: '123456', pin: '654321', image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', expires_at: new Date(Date.now() + 120000).toISOString() };
+  await page.setContent(template.replace('/* local invitation */ null', JSON.stringify(ticket)), { waitUntil: 'load' });
+  await page.locator('#copy').waitFor();
+  const read = () => page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const box = document.querySelector('#copy').getBoundingClientRect();
+    return { body: style('body').backgroundColor, article: style('article').backgroundColor, button: style('#copy').backgroundColor, ink: style('body').color, buttonInk: style('#copy').color, footer: style('footer').color, width: Math.round(box.width), height: Math.round(box.height), overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+  });
+  const light = await read();
+  assert.equal(light.body, 'rgb(245, 246, 240)');
+  assert.equal(light.article, 'rgb(255, 255, 255)');
+  assert.ok(light.width >= 44 && light.height >= 44, 'copy server name is 44px: ' + JSON.stringify({ width: light.width, height: light.height }));
+  assert.equal(light.overflow, false, 'pairing page has no horizontal overflow at 320px');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const dark = await read();
+  assert.equal(dark.body, 'rgb(21, 26, 22)');
+  assert.equal(dark.article, 'rgb(32, 40, 33)');
+  assert.equal(dark.button, 'rgb(38, 56, 46)');
+  assert.equal(dark.ink, 'rgb(238, 242, 234)');
+  assert.equal(dark.buttonInk, 'rgb(156, 201, 168)');
+  assert.equal(dark.footer, 'rgb(170, 182, 170)');
+  assert.ok(contrast(dark.ink, dark.body) > 10, 'pairing page dark text contrast');
+  assert.ok(contrast(dark.buttonInk, dark.button) > 4.5, 'pairing page dark button contrast');
+  assert.equal(dark.overflow, false, 'pairing page stays within 320px in dark appearance');
 });
