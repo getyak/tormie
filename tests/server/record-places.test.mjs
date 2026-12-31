@@ -107,6 +107,29 @@ test('linked places preserve originals, stay private and support aliases through
   assert.equal((await request('/records?q=kyoto%20station&match=keywords')).body.records.length, 0);
 });
 
+test('Notes keyword search indexes capture place metadata and mentioned place names', async t => {
+  const { note, owner, peer, request, search, put } = await fixture(t);
+  const typed = note(owner, '随手记录见闻。', { place_text: '老码头' });
+  const selected = note(owner, '傍晚沿着堤岸散步。', { selected_place: { id: 'osm:node/77', label: '云栖公园', detail: '湖畔步道', category: 'park', latitude: 31.2, longitude: 121.4, precision: 'place', aliases: ['云栖绿地'] } });
+  const city = note(owner, '临时出差行程。', { place: { city: '杭州', district: '西湖区' } });
+  const linked = note(owner, '没有地名的合成记录。');
+  const foreign = note(peer, '随手记录见闻。', { place_text: '老码头' });
+  const ids = async (query, match = 'keywords') => (await request('/records?match=' + match + '&q=' + encodeURIComponent(query))).body.records.map(record => record.id);
+  assert.ok((await ids('老码头')).includes(typed.id));
+  assert.ok((await ids('老码头 见闻')).includes(typed.id));
+  assert.equal((await ids('老码头')).includes(foreign.id), false);
+  assert.ok((await ids('湖畔步道')).includes(selected.id));
+  assert.ok((await ids('云栖绿地 散步')).includes(selected.id));
+  assert.ok((await ids('park')).includes(selected.id));
+  assert.ok((await ids('杭州 出差')).includes(city.id));
+  assert.ok((await ids('老码头', 'literal')).includes(typed.id));
+  const { places: [station] } = await search({ q: '京都車站' });
+  assert.equal((await put(linked, 'captured', station.selection_token)).status, 200);
+  assert.ok((await ids('京都車站 合成记录')).includes(linked.id));
+  assert.equal((await put(linked, 'captured', null)).status, 200);
+  assert.equal((await ids('京都車站 合成记录')).includes(linked.id), false);
+});
+
 test('automatic suggestions are first-party; explicit public discovery sends only the typed query', async t => {
   const upstream = [];
   const fetchImpl = async (url, options) => {
