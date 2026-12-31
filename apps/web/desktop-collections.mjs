@@ -49,7 +49,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   container.className='library-content';root.replaceChildren(container);
   const get=s=>container.querySelector(s);
   const request=(action,body={},idempotencyKey)=>call('/library/collections/'+action,{method:'POST',body,signal,idempotencyKey});
-  let category='',title='',query='',offset=0,types=[],items=[],settings={},mentions=null,seq=0,editing=false,saving=false;
+  let category='',title='',query='',offset=0,types=[],items=[],settings={},mentions=null,profileHistory=[],seq=0,editing=false,saving=false;
   let formType,entry,draftKey,dirty=false,previousOffset=0,previousScroll=0;
   let filmStatus='',filmSort='recent',filmView='',lastShelf;
   const selected=()=>types.find(t=>t.id===category);
@@ -102,6 +102,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   function paint(data){
     items=data.items;
     mentions=title&&category==='person'?data.mentions||null:null;
+    profileHistory=title&&category==='person'&&Array.isArray(mentions?.history)?mentions.history:[];
     if(data.categories)types=data.categories;
     settings=data.settings||settings;
     const active=selected(),films=category==='film',shelf=films&&!title;
@@ -144,7 +145,6 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
       `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
     draw(content+`<div class="cl-actions cl-pager">${offset?button(esc(tr('share.previous')),'prev'):''}${data.next_offset!=null?button(esc(tr('share.next')),'next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
-    const profileHistory=title&&category==='person'&&Array.isArray(mentions?.history)?mentions.history:[];
     const profileSummary=profile=>[profile?.relationship,profile?.company,profile?.alias,profile?.phone,profile?.email,...(profile?.tags||[])].filter(Boolean).join(' · ');
     for(const el of container.querySelectorAll('[data-profile]')){
       const item=items[el.dataset.profile];
@@ -154,7 +154,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         el.insertAdjacentHTML('beforeend',`<details class="cl-history"><summary>${esc(tr('contact.history',{count:previous.length}))}</summary>${previous.map(entry=>{
           const label=entry.saved_at?`${dateTime(entry.saved_at)} · ${tr(entry.source==='chat'?'contact.savedChat':'contact.savedPeople')}`:tr('contact.earlier');
           const extra=profileSummary(entry.profile);
-          return `<div class="cl-history-entry"><small>${esc(label)}</small><p>${esc(display(entry.profile?.notes)||'—')}</p>${extra?`<small>${esc(extra)}</small>`:''}</div>`;
+          return `<div class="cl-history-entry"><small>${esc(label)}</small><p>${esc(display(entry.profile?.notes)||'—')}</p>${extra?`<small>${esc(extra)}</small>`:''}<button type="button" class="cl-history-restore" data-collection="restore-contact" data-i="${el.dataset.profile}" data-revision="${entry.revision}">${esc(tr('contact.restore'))}</button></div>`;
         }).join('')}</details>`);
       }
       el.insertAdjacentHTML('beforeend','<div class="cl-actions">'+button(esc(tr('contact.edit')),'contact','data-i="'+el.dataset.profile+'"')+
@@ -457,6 +457,17 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     switch(action){
       case 'find':return toggleSearch();
       case 'contact':return contactEditor(items[i]);
+      case 'restore-contact':{
+        const item=items[Number(i)],entry=profileHistory.find(value=>value.revision===Number(control.dataset.revision));
+        if(!item?.contact||!entry||!confirm(tr('contact.restoreConfirm')))return;
+        control.disabled=true;
+        try{
+          await call('/library/contacts/save',{method:'POST',body:{target:{id:item.id,revision:item.revision,title:item.title},profile:entry.profile},idempotencyKey:crypto.randomUUID(),signal});
+          if(!valid())return;
+          invalidate();await load();
+        }catch(error){control.disabled=false;showError(error);}
+        return;
+      }
       case 'remove-contact':
         if(confirm(tr('collections.removeConfirm'))){
           await request('remove',{id:items[i].id,expected_revision:items[i].revision},crypto.randomUUID());

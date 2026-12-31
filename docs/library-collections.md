@@ -90,7 +90,7 @@ The assistant returns an editable card. Edit Memory directly on the card, even w
 
 Automatic note organization only proposes observations supported by the quoted passage. Mentioning a person in a note never saves a contact profile.
 
-Every saved contact profile records a snapshot with its revision, save time, source (chat or People) and fields. On the person page, **Previous versions** shows earlier Memory wording and key fields. A profile saved before version history existed records its prior wording as an earlier version on its next save. History stays with the profile through a single-person rename and is removed with the entry or account.
+Every saved contact profile records a snapshot with its revision, save time, source (chat or People) and fields. On the person page, **Previous versions** shows earlier Memory wording and key fields. A profile saved before version history existed records its prior wording as an earlier version on its next save. Choose **Restore** on an earlier version to save it as a new revision; the current wording stays in history. History stays with the profile through a single-person rename and is removed with the entry or account.
 
 ## Mentions in notes
 

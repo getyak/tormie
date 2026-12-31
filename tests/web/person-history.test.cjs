@@ -62,5 +62,10 @@ test('People Memory keeps previous versions visible after edits',async t=>{
   assert.equal(await entries.count(),2);
   assert.match(await entries.nth(0).innerText(),/Prefers roasted oolong now/);
   assert.match(await entries.nth(1).innerText(),/Likes jasmine tea/);
+  p.once('dialog',dialog=>dialog.accept());
+  await entries.nth(1).locator('[data-collection=restore-contact]').click();
+  await p.locator('.people-card dd').filter({hasText:'Likes jasmine tea.'}).waitFor();
+  await p.locator('details.cl-history summary').filter({hasText:'Previous versions (3)'}).waitFor();
+  assert.match(await p.locator('.people-card').innerText(),/Likes jasmine tea\./);
   assert.deepEqual(errors,[]);
 });

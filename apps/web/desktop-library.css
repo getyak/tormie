@@ -420,6 +420,7 @@
 .cl .cl-history-entry { padding:10px 0 0; margin-top:8px; border-top:1px solid var(--library-rule); }
 .cl .cl-history-entry p { margin:4px 0; font-size:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
 .cl .cl-history-entry small { display:block; font-size:12px; color:var(--library-muted); }
+.cl button.cl-history-restore { margin-top:5px; padding:3px 0; color:var(--library-accent); font-size:13px; }
 .cl .cl-mentions { margin:0 0 30px; padding:18px 20px; border-radius:14px; border:1px solid var(--library-rule); }
 .cl .cl-mentions h2 { margin:0 0 3px; font-size:13px; color:var(--library-muted); }
 .cl .cl-mentions>p { margin:0 0 10px; font-size:13px; color:var(--library-muted); }

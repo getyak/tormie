@@ -5360,6 +5360,8 @@ enum InterfaceMessage: CaseIterable {
   case contactMemoryHint
   case contactOldMemory
   case contactHistory
+  case contactRestore
+  case contactRestoreConfirm
   case contactEarlier
   case contactSavedChat
   case contactSavedPeople
@@ -11577,6 +11579,8 @@ enum InterfaceMessage: CaseIterable {
     case .contactMemoryHint: return ["What would you like to remember about them or your time together?","想记住对方的哪些事？也可以写下你们的共同经历。","想記住對方的哪些事？也可以寫下你們的共同經歷。","相手のことや、一緒に過ごした時間について覚えておきたいこと"]
     case .contactOldMemory: return ["Previous memory","查看原记忆","查看原記憶","変更前のメモリー"]
     case .contactHistory: return ["Previous versions ({count})","以前的版本（{count}）","以前的版本（{count}）","過去の版（{count}）"]
+    case .contactRestore: return ["Restore","恢复到此版本","恢復到此版本","この版に戻す"]
+    case .contactRestoreConfirm: return ["Restore this earlier version? A new version will be saved and the current wording stays in history.","恢复到这个旧版本？会保存为一个新版本，当前内容仍保留在历史里。","恢復到這個舊版本？會儲存為新版本，目前內容仍保留在歷史裡。","この以前の版に戻しますか？新しい版として保存され、現在の内容も履歴に残ります。"]
     case .contactEarlier: return ["Earlier version","更早的版本","更早的版本","以前の版"]
     case .contactSavedChat: return ["Saved from chat","在对话中保存","在對話中儲存","チャットから保存"]
     case .contactSavedPeople: return ["Saved in People","在 People 中保存","在 People 中儲存","People で保存"]
