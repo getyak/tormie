@@ -94,3 +94,33 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.locator('.ad-confirm[open]').count(),0);assert.equal(await page.evaluate(()=>deviceMutations.length),0);
  });
 }
+
+test('chromium: Devices follows dark appearance for rows and sign-out confirmation', async t => {
+ const {page}=await fixture(t,chromium);
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.ad-icon')[1]).backgroundColor==='rgb(38, 48, 41)');
+ const styles=await page.evaluate(()=>{
+  const cs=s=>getComputedStyle(document.querySelector(s));
+  const icons=document.querySelectorAll('.ad-icon');
+  return {iconBg:getComputedStyle(icons[1]).backgroundColor,iconInk:getComputedStyle(icons[1]).color,
+   currentBg:cs('.ad-current-label').backgroundColor,currentInk:cs('.ad-current-label').color,
+   title:cs('.ad-device-title strong').color,intro:cs('.ad-intro').color,border:cs('.ad-device').borderBottomColor,signout:cs('.account-settings .ad-signout').color};
+ });
+ assert.equal(styles.iconBg,'rgb(38, 48, 41)');
+ assert.equal(styles.iconInk,'rgb(156, 201, 168)');
+ assert.equal(styles.currentBg,'rgb(47, 68, 55)');
+ assert.equal(styles.currentInk,'rgb(185, 220, 194)');
+ assert.equal(styles.title,'rgb(238, 242, 234)');
+ assert.equal(styles.intro,'rgb(170, 182, 170)');
+ assert.equal(styles.border,'rgb(52, 63, 55)');
+ assert.equal(styles.signout,'rgb(185, 220, 194)');
+ await page.getByRole('button',{name:'Sign out Tormie for iPhone',exact:true}).click();
+ const confirm=page.getByRole('dialog',{name:'Sign out Tormie for iPhone?',exact:true});
+ await confirm.waitFor();
+ const dialog=await confirm.evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,description:getComputedStyle(el.querySelector('p')).color}));
+ assert.equal(dialog.bg,'rgb(32, 40, 33)');
+ assert.equal(dialog.ink,'rgb(238, 242, 234)');
+ assert.equal(dialog.description,'rgb(170, 182, 170)');
+ await page.emulateMedia({colorScheme:'light'});
+ await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.ad-icon')[1]).backgroundColor==='rgb(245, 247, 245)');
+});
