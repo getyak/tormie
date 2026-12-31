@@ -177,6 +177,11 @@ A second pass covered the secondary flows left open above.
 - **Agents title across appearances.** The Agents overview h1 was 24px bold sans in light appearance but a 30px/560 display serif only inside the dark media block. The display serif styles (30px, weight 560, line-height 1.16, `letter-spacing:-.02em`) now live in the base rule and the duplicate dark override is removed, so light and dark show the same title.
 - **Verification.** `tests/web/agent-workspace.test.cjs` asserts the light heading resolves to the display serif, 30px and weight 560 before switching to dark. Local 1440px light and dark Agents captures were reviewed after the change.
 
+## Twenty-second pass: People card desktop tokens
+
+- **People card surface.** The shared People card relied on CSS system colors (`Canvas`/`CanvasText`), which rendered as neutral `#151615` with pure white ink inside the warm desktop dark theme and as cool white in light. Inside the shared desktop root the card now maps to `color-mix(in srgb, var(--paper) 96%, #558265)` with `var(--ink)`, and its inputs/textareas use `var(--paper)`/`var(--ink)`, matching the warm paper tokens in both appearances. Standalone and legacy contexts keep the system-color fallback.
+- **Verification.** `tests/web/design-theme.test.cjs` adds a dark People card test asserting ink `rgb(238, 242, 234)` and input paper `rgb(32, 40, 33)`. Local 1440px light/dark captures of an injected People card were reviewed with 0 contrast offenders.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
