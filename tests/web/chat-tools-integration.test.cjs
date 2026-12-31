@@ -595,7 +595,7 @@ test('Chat answers a saved-places question with a Places card that expands its n
 
 test('Chat proposes a local Reminder card that saves, survives reload, edits and dismisses',async t=>{
  const {chatToolsFixture}=await import('../../apps/ios/Tests/chat-tools-fixture.mjs');
- let noteID=null,secondTarget=null,sawReminderState=false;
+ let noteID=null,secondTarget=null,sawReminderState=false,sawReminderDismissed=false;
  const fixture=await chatToolsFixture(({body,results,call})=>{
   const lastUser=[...body.messages].reverse().find(message=>message.role==='user');
   const userText=typeof lastUser?.content==='string'?lastUser.content:'';
@@ -610,6 +610,17 @@ test('Chat proposes a local Reminder card that saves, survives reload, edits and
    assert.equal(reminder.at,new Date(secondTarget).toISOString());
    sawReminderState=true;
    return {content:'Your reminder is set.'};
+  }
+  if(userText.includes('Did you keep that reminder')){
+   const envelope=body.messages.find(message=>message.role==='user'&&typeof message.content==='string'&&message.content.startsWith('Latest current state of editable conversation cards'));
+   assert.ok(envelope,'The dismissed reminder state enters the next model turn');
+   const cards=JSON.parse(envelope.content.slice(envelope.content.indexOf('\n')+1));
+   const reminder=cards.find(item=>item.kind==='reminder');
+   assert.ok(reminder,'The envelope carries the dismissed reminder card');
+   assert.equal(reminder.state,'dismissed');
+   assert.equal(reminder.source.version,1);
+   sawReminderDismissed=true;
+   return {content:'No reminder was saved.'};
   }
   if(!results.length){
    assert.ok(body.tools.some(tool=>tool.function.name==='tormie_reminder_propose'),'The reminder request exposes the Reminder proposal tool');
@@ -688,5 +699,9 @@ test('Chat proposes a local Reminder card that saves, survives reload, edits and
  await page.reload();
  await chat.locator('.reminder-card[data-reminder-card-state="dismissed"]').waitFor();
  assert.match(await chat.locator('.reminder-card').innerText(),/Not saved/);
+ await chat.getByRole('textbox',{name:'Message',exact:true}).fill('Did you keep that reminder?');
+ await chat.getByRole('button',{name:'Send',exact:true}).click();
+ await chat.getByText('No reminder was saved.',{exact:true}).waitFor();
+ assert.equal(sawReminderDismissed,true);
  assert.deepEqual(errors,[]);
 });

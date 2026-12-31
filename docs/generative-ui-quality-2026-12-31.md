@@ -310,7 +310,7 @@ Checks: `tests/fixtures/chat-contact-cards.json` decodes through `ServiceMessage
 
 Reminder cards stay device-local, so the model previously could not tell whether the owner had saved, ignored or left a reminder pending. On Web/Mac the send path now collects up to eight recent reminder cards from loaded messages and includes bounded `reminder_card_states` (`card_id`, `pending|saved|dismissed`, optional ISO `at`) in the message body. The outbox whitelist and server validate the shape; the server keeps only entries whose card belongs to the same owner and conversation, and records them as `kind:'reminder'` with the exact source pointer and time in the next-turn owner-data card envelope (at most three under the existing budget). Invalid, foreign or duplicate card IDs are dropped; no server reminder is created.
 
-Checks: the reminder browser E2E now sends a follow-up after saving a reminder and asserts that the synthetic provider request's card envelope contains `kind:'reminder'`, `state:'saved'`, source version and the exact saved time, then continues through cancel and dismiss assertions. It passes (12.3 s). `node --check` passes on the changed server and Web modules.
+Checks: the reminder browser E2E now sends a follow-up after saving a reminder and asserts that the synthetic provider request's card envelope contains `kind:'reminder'`, `state:'saved'`, source version and the exact saved time; after cancelling and dismissing it sends another follow-up and asserts `state:'dismissed'` with the same source version. It passes in the main workspace (about 3 s) and PR worktree. `node --check` passes on the changed server and Web modules.
 
 
 ## Twenty-fourth pass — iPhone sends local reminder states too
