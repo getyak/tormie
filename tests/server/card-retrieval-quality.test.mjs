@@ -696,3 +696,22 @@ test('saved place associations combine with content clues and natural place phra
   assert.equal(run({ query: '银沙滩 散步', mode: 'literal' }).items.length, 0);
   assert.equal(run({ query: '银沙滩 咖啡', mode: 'hybrid' }).items.some(item => item.ref.record_id === placeOnly.id), false);
 });
+
+test('combined place and media constraints find place-linked media without text clues', t => {
+  const { store, user, add, run } = fixture(t);
+  const imageAt = add('黄昏海边', { kind: 'image' });
+  const imageElsewhere = add('海边日落', { kind: 'image' });
+  const textAt = add('今天散步很舒服。');
+  const placeRow = record => store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(user.id, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(imageAt); placeRow(textAt);
+  const noClue = run('tormie_notes_search', { query: '银沙滩 照片', mode: 'hybrid' });
+  assert.deepEqual(new Set(noClue.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.deepEqual(noClue.query_info.combined_filter, { media: 'image', place: '银沙滩' });
+  const withClue = run('tormie_notes_search', { query: '银沙滩 照片 海边', mode: 'hybrid' });
+  assert.deepEqual(new Set(withClue.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.equal(withClue.items.some(item => item.ref.record_id === imageElsewhere.id), false);
+  const natural = run('tormie_notes_search', { query: '银沙滩的照片', mode: 'hybrid' });
+  assert.deepEqual(new Set(natural.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
+  assert.equal(run('tormie_notes_search', { query: '银沙滩 照片', mode: 'literal' }).items.length, 0);
+});
