@@ -5429,6 +5429,9 @@ enum InterfaceMessage: CaseIterable {
   case collectionsUnrated
   case collectionsFilmTitle
   case collectionsImpression
+  case collectionsFieldTogether
+  case collectionsFieldRating
+  case collectionsFieldBookImpression
   case collectionsImpressionPlaceholder
   case collectionsCoverAutoHint
   case collectionsEditEntry
@@ -11652,6 +11655,9 @@ enum InterfaceMessage: CaseIterable {
     case .collectionsUnrated: return ["Unrated","未评分","未評分","未評価"]
     case .collectionsFilmTitle: return ["Film title","电影标题","電影標題","映画タイトル"]
     case .collectionsImpression: return ["Impression","观后感","觀後感","感想"]
+    case .collectionsFieldTogether: return ["Together","一起","一起","一緒に"]
+    case .collectionsFieldRating: return ["Your rating (1–5)","你的评分（1–5）","你的評分（1–5）","あなたの評価（1–5）"]
+    case .collectionsFieldBookImpression: return ["Impression","读后感","讀後感","感想"]
     case .collectionsImpressionPlaceholder: return ["What stayed with you?","什么让你印象深刻？","什麼讓你印象深刻？","心に残ったことは？"]
     case .collectionsCoverAutoHint: return ["Auto keeps the current cover or uses an image from a linked note when available.","自动 会保留当前封面，或在可用时使用关联笔记中的图片。","自動 會保留目前封面，或在可用時使用關聯筆記中的圖片。","自動では現在の表紙を保持するか、利用可能な場合はリンクされたノートの画像を使用します。"]
     case .collectionsEditEntry: return ["Edit entry","编辑条目","編輯項目","項目を編集"]
