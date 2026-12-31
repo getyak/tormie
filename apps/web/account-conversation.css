@@ -349,7 +349,7 @@
 
 @media(min-width:700px){
  .desktop-workspace-dialog.web-conversations-page{position:fixed;inset:0 0 0 var(--workspace-start,208px);width:auto;height:100dvh;max-width:none;margin:0;border:0;border-radius:0;box-shadow:none;z-index:35}
- .web-conversations-page .desktop-workspace-heading{justify-content:space-between;background:#fafaf8}
+ .web-conversations-page .desktop-workspace-heading{justify-content:space-between;background:var(--mac-sidebar,#1a201b)}
 }
 @media(min-width:1120px){
  .discussion-workspace:not([data-chat-page]):has(.conversation-directory[open])>.discussion-inspection{grid-row:3;max-height:32vh}
@@ -737,36 +737,46 @@
   --chat-gutter: clamp(14px, 3vw, 34px);
   --chat-frame-inset: clamp(12px, 1.7vw, 24px);
   --chat-header-height: 64px;
-  --chat-paper: #fafbfc;
-  --chat-muted: #526472;
-  --chat-line: #dce4e9;
-  --chat-ink: #20303a;
-  --chat-blue: #254f70;
-  --chat-incoming: #eef1f2;
-  --chat-outgoing: #dbebf9;
+  --chat-paper: var(--mac-paper, #fffefa);
+  --chat-muted: var(--mac-secondary, #59655b);
+  --chat-line: var(--mac-line, #e2e6de);
+  --chat-ink: var(--mac-ink, #232b25);
+  --chat-blue: var(--mac-accent, #3e6650);
+  --chat-incoming: color-mix(in srgb, var(--chat-ink) 5%, var(--mac-canvas, #f5f6f1));
+  --chat-outgoing: color-mix(in srgb, var(--chat-blue) 13%, var(--chat-paper));
   box-sizing: border-box;
   position: relative;
   display: flex;
   padding: var(--chat-frame-inset);
-  background: #f1f4f3;
+  background: var(--mac-notes-canvas, #f2f4ef);
+  /* Detached dialogs inherit legacy root variables. Keep every nested control
+     inside the conversation on the same warm palette in both appearances. */
+  --ink: var(--chat-ink);
+  --text: var(--chat-ink);
+  --paper: var(--chat-paper);
+  --line: var(--chat-line);
+  --secondary: var(--chat-muted);
+  --muted: var(--chat-muted);
+  --action: var(--mac-accent-ink, var(--chat-blue));
+  --action-surface: var(--mac-accent-wash, #e7efe5);
 }
 [data-chat-page] .discussion-detail {
   box-sizing: border-box;
   border: 1px solid var(--chat-line);
-  border-radius: 22px;
+  border-radius: 20px;
   background: var(--chat-paper);
-  box-shadow: 0 2px 8px #283d4a08;
+  box-shadow: var(--mac-lift, 0 1px 3px #1b2a1f12);
 }
 [data-chat-page] .account-conversation {
   --conversation-line: var(--chat-line);
   color: var(--chat-ink);
 }
-[data-chat-page] .account-conversation :focus-visible { outline-color: #47759b; }
+[data-chat-page] .account-conversation :focus-visible { outline-color: var(--mac-focus, #4c7a60); }
 .discussion-workspace[data-chat-page] .account-conversation-heading {
   container: chat-heading / inline-size;
   min-height: var(--chat-header-height);
   padding: 10px var(--chat-gutter);
-  background: #fff;
+  background: var(--chat-paper);
   border-color: var(--chat-line);
   flex-wrap: nowrap;
 }
@@ -1057,12 +1067,14 @@
 }
 [data-chat-page] .conversation-empty.chat-welcome {
   margin: 0;
-  color: var(--conversation-ink);
-  font-size: clamp(17px, 2vw, 21px);
-  font-weight: 600;
-  line-height: 1.35;
+  color: var(--chat-ink);
+  font-family: var(--tormie-font-display, ui-serif, "New York", Georgia, serif);
+  font-size: clamp(28px, 2.6vw, 34px);
+  font-weight: 520;
+  letter-spacing: -.02em;
+  line-height: 1.2;
 }
-.chat-welcome img { display: block; margin: 0 auto 12px; }
+.chat-welcome img { display: block; width: 88px; height: 88px; margin: 0 auto 18px; object-fit: contain; }
 .chat-welcome p { margin: 0; }
 @media (max-height: 540px) {
   .chat-welcome img { display: none; }
@@ -1077,12 +1089,12 @@
 }
 [data-chat-page] .conversation-fields {
   padding: 7px 9px 8px;
-  border: 1px solid #d5e2eb;
-  border-radius: 22px;
-  background: #fff;
-  box-shadow: 0 2px 9px #2842560b;
+  border: 1px solid var(--chat-line);
+  border-radius: 20px;
+  background: var(--chat-paper);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--chat-ink) 6%, transparent);
 }
-[data-chat-page] .conversation-fields:focus-within { border-color: #7c9db8; box-shadow: 0 0 0 1px #7c9db8; }
+[data-chat-page] .conversation-fields:focus-within { border-color: var(--mac-focus, #4c7a60); box-shadow: 0 0 0 1px var(--mac-focus, #4c7a60); }
 [data-chat-page] .discussion-detail .conversation-composer textarea {
   border: 0;
   outline: 0;
@@ -1092,7 +1104,7 @@
   resize: none;
   box-shadow: none;
 }
-[data-chat-page] .conversation-composer textarea::placeholder { color: #617380; }
+[data-chat-page] .conversation-composer textarea::placeholder { color: var(--chat-muted); opacity: 1; }
 [data-chat-page] .account-conversation .conversation-composer-actions {
   grid-template-columns: 34px 34px minmax(0,1fr) 40px;
   margin-top: 3px;
@@ -1107,10 +1119,10 @@
   border: 0;
   border-radius: 50%;
   background: var(--chat-blue);
-  color: #fff;
+  color: var(--mac-paper, #fffefa);
 }
-[data-chat-page] .account-conversation .conversation-composer-actions > .solid-button:enabled:hover { background: #183b58; }
-[data-chat-page] .account-conversation .conversation-composer-actions > .solid-button:disabled { opacity: 1; background: #e8eff5; color: #56738a; }
+[data-chat-page] .account-conversation .conversation-composer-actions > .solid-button:enabled:hover { background: var(--mac-accent-ink, #2f523f); }
+[data-chat-page] .account-conversation .conversation-composer-actions > .solid-button:disabled { opacity: 1; background: var(--mac-control, #ecefe8); color: var(--chat-muted); }
 [data-chat-page] .conversation-composer-actions .conversation-icon-control:not(.solid-button) { width: 34px; min-width: 34px; border-radius: 10px; }
 [data-chat-page] .account-conversation .conversation-composer-actions > .conversation-send-options {
   grid-column: 3;
@@ -1152,11 +1164,11 @@
 
 /* One conversation surface at both page and companion-pane widths. */
 .account-conversation.desktop-chat {
-  --conversation-canvas: var(--mac-canvas, #fbfcfa);
-  --conversation-paper: var(--mac-paper, #fff);
-  --conversation-line: var(--mac-line, #dde4dc);
-  --conversation-ink: var(--mac-ink, #25312a);
-  --conversation-action: #365e49;
+  --conversation-canvas: var(--mac-canvas, #f5f6f1);
+  --conversation-paper: var(--mac-paper, #fffefa);
+  --conversation-line: var(--mac-line, #e2e6de);
+  --conversation-ink: var(--mac-ink, #232b25);
+  --conversation-action: var(--mac-accent, #3e6650);
   --conversation-incoming: color-mix(in srgb, var(--conversation-ink) 5%, var(--conversation-canvas));
   --conversation-outgoing: color-mix(in srgb, var(--conversation-action) 13%, var(--conversation-paper));
   background: var(--conversation-canvas);

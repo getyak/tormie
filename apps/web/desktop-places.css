@@ -1,11 +1,11 @@
 .desktop-places {
-  --places-paper: #fff;
-  --places-ink: #26322a;
-  --places-muted: #59675d;
-  --places-surface: #f1f4ed;
-  --places-line: #dce4db;
-  --places-action: #315943;
-  --places-hover: #eaf0e8;
+  --places-paper: var(--mac-paper, #fffefa);
+  --places-ink: var(--mac-ink, #232b25);
+  --places-muted: var(--mac-secondary, #59655b);
+  --places-surface: var(--mac-notes-canvas, #f2f4ef);
+  --places-line: var(--mac-line, #e2e6de);
+  --places-action: var(--mac-accent-ink, #2f523f);
+  --places-hover: var(--mac-hover, #2733280d);
   container-type: inline-size;
   display: flex;
   flex: 1;
@@ -30,9 +30,11 @@
 .places-header:has(.places-style[hidden]) { grid-template-columns: auto minmax(135px, 360px); }
 .places-header h1 {
   margin: 0;
-  font-size: clamp(20px, 3vw, 25px);
-  font-weight: 620;
-  letter-spacing: -.032em;
+  font-family: var(--tormie-font-display, ui-serif, Georgia, serif);
+  font-size: clamp(26px, 3vw, 31px);
+  font-weight: 560;
+  letter-spacing: -.02em;
+  line-height: 1.15;
 }
 
 .places-query {
@@ -390,3 +392,16 @@
 }
 [data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: white; box-shadow: 0 1px 3px #0002 }
 [data-native-workspace-toolbar] .places-editor-role label:has(:focus-visible) { outline: 2px solid var(--places-action) }
+@media (prefers-color-scheme: dark) {
+  .desktop-places {
+    --places-paper: var(--mac-paper, #202821);
+    --places-ink: var(--mac-ink, #eef2ea);
+    --places-muted: var(--mac-secondary, #aab6aa);
+    --places-surface: #1c231d;
+    --places-line: #343f37;
+    --places-action: #9cc9a8;
+    --places-hover: #ffffff0d;
+  }
+  .places-style button[aria-pressed=true], .places-scope .places-control[aria-pressed=true] { background: var(--mac-paper, #202821); }
+  [data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: var(--mac-paper, #202821); box-shadow: 0 1px 3px #00000055; }
+}

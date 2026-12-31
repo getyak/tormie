@@ -404,3 +404,13 @@ Automations in Settings groups work by when it happens. Show the account-wide Pr
 ## Progress updates in Chat
 
 On Web and Mac, show each update from the companion in its own reply bubble. Keep the same order, alignment and spacing while the answer arrives and when someone returns to the chat. The answer follows the updates directly, without an Activity heading, count or disclosure. Copy and Reply act on the saved answer. Sources, approvals and tool details keep their own controls. See [progress decisions](docs/decisions.md).
+
+## December 31 quiet paper light and dark appearance
+
+The shared Web and Mac account workspace now follows the system appearance. Warm paper (`#fffefa`), a sage canvas (`#f2f4ef`), ink (`#232b25`), sage action (`#3e6650`) and quiet controls form the light surface. Dark appearance uses charcoal-green canvas (`#151a16`), paper (`#202821`), light ink (`#eef2ea`), secondary (`#aab6aa`) and a light sage accent (`#9cc9a8`). Dark tokens apply to the shared desktop root and the sign-in screen; legacy compatibility surfaces without the shared desktop keep their light layout. See [the audit and evidence](docs/research/2026-12-31-visual-language-audit.md).
+
+Keep the system sans face for controls and the 15.5px / 1.65 note body in its 768px column. The display stack — `ui-serif, "New York", "Iowan Old Style", Palatino, Georgia` — gives the wordmark, page titles, calendar month, sign-in heading, settings section headings and quiet empty states one journal-like voice. Use one sage accent per surface; prefer space and subtle paper elevation over borders. Repeated icon controls use short 130ms color feedback and settle immediately under Reduce Motion.
+
+On Notes, the title and tools share a single row without an outer toolbar box. Search is a soft field on desktop and collapses to a 44px target on touch or at 480px and below, then opens the full field on focus. Ask keeps a quiet sage wash. Cards keep their 14px radius, 1px line and grow with content; mobile keeps every touch action reachable at 44px. Chat uses the same warm palette as Notes, with an 88px companion and a serif welcome statement instead of a cold blue panel. Sign-in uses the serif title, token-driven fields and a dimmed paper scene in dark appearance.
+
+The manual appearance override (Light / Dark / System), native iOS color audit, share-image canvas themes and a rebuilt Mac app remain open checks. System appearance support is an agent-selected working default, not a final brand certification.

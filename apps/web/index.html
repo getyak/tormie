@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/webp" href="/design/assets/tormie/opening.webp"><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><meta name="theme-color" content="#f4f4ef" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#1a201b" media="(prefers-color-scheme: dark)"><link rel="icon" type="image/webp" href="/design/assets/tormie/opening.webp"><style>
 /* Critical opening styles stay in the document so a slow stylesheet cannot
    leave the first screen blank. The account check reuses this same surface. */
 body { margin:0; }
@@ -13,6 +13,14 @@ body:has(> .tormie-opening), body:has(> #application .tormie-opening) { height:a
 .tormie-opening .solid-button { color:#fff; background:#375a4b; }
 .tormie-opening :focus-visible { outline:2px solid #4e6d5b; outline-offset:3px; border-radius:6px; }
 .tormie-opening [hidden] { display:none; }
+@media (prefers-color-scheme: dark) {
+  html, body { background:#1a201b; color:#eef2ea; }
+  .tormie-opening { color:#eef2ea; }
+  .tormie-opening .opening-status { color:#aab6aa; }
+  .tormie-opening a, .tormie-opening button { color:#c0e1c9; }
+  .tormie-opening .solid-button { color:#10241a; background:#9cc9a8; }
+  .tormie-opening :focus-visible { outline-color:#a6cfb3; }
+}
 #application.app-loading { padding:0; }
 #application .tormie-opening .auth-cancel { margin:0; }
 </style><link rel="modulepreload" href="/workspace.mjs"><link rel="modulepreload" href="/api.mjs">

@@ -457,3 +457,46 @@
 .web-agent-inspector .aw-item[open] > summary svg { transform:rotate(90deg); }
 .web-agent-inspector .aw-item > fieldset { border:0; margin:0 0 12px; padding:0; }
 .web-agent-inspector .aw-item > fieldset > legend { display:none; }
+
+@media (prefers-color-scheme: dark) {
+  .agent-workspace {
+    color: var(--mac-ink, #eef2ea);
+    background: transparent;
+  }
+  .agent-workspace h1 {
+    font-family: var(--tormie-font-display, ui-serif, Georgia, serif);
+    font-size: 30px;
+    font-weight: 560;
+    letter-spacing: -.02em;
+  }
+  .agent-workspace input:not([type=checkbox]), .agent-workspace textarea, .agent-workspace select {
+    background: #1a211b;
+    color: var(--mac-ink, #eef2ea);
+    border-color: var(--mac-line, #343f37);
+  }
+  .agent-workspace button {
+    background: #1a211b;
+    border-color: var(--mac-line, #343f37);
+    color: var(--mac-accent-ink, #c0e1c9);
+  }
+  .agent-workspace button:hover { background: #26382e; }
+  .agent-workspace :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+  .agent-workspace nav button[aria-pressed=true] { background: #9cc9a8; color: #10241a; border-color: #9cc9a8; }
+  .agent-workspace fieldset, .agent-workspace article, .agent-workspace .aw-conflict { border-color: var(--mac-line, #343f37); }
+  .agent-workspace .aw-conflict { background: #332b1e; border-color: #755f33; }
+  .agent-workspace .aw-note, .agent-workspace [role=status] { color: var(--mac-secondary, #aab6aa); }
+  .agent-workspace .aw-source { border-left-color: var(--mac-line, #343f37); }
+  .agent-workspace input[type=checkbox] { accent-color: #9cc9a8; }
+  .agent-workspace .aw-roster button[aria-pressed=true] { background: #26382e; border-color: #405246; color: var(--mac-accent-ink, #c0e1c9); }
+  .aw-agent-mark { background: #26382e; color: #c0e1c9; }
+  .aw-roster [data-availability=offline] .aw-agent-mark { background: #252c25; }
+  .aw-agent-state { background: #6f7c70; }
+  .aw-roster :is([data-availability=online],[data-availability=available]) .aw-agent-state { background: #8cc39d; }
+  .aw-roster [data-availability=busy] .aw-agent-state { background: #d2a35e; }
+  .agent-workspace .aw-header-actions button { background: transparent; border-color: transparent; }
+  .agent-workspace .aw-header-actions button:hover { background: #26382e; }
+  .agent-workspace .aw-header-actions button[data-chat]:not(:disabled) { border-color: #405246; background: #26382e; }
+  .aw-md-roots small { color: var(--mac-secondary, #aab6aa); }
+  .agent-workspace .aw-md-roots button[aria-current=true] { background: #26382e; border-color: #4a6252; }
+  .agent-workspace .aw-md-disclosure, .agent-workspace .aw-md-editor { border-color: var(--mac-line, #343f37); }
+}

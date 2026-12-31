@@ -1,0 +1,47 @@
+# Visual language audit — 2026-12-31
+
+Working audit for the ongoing product aesthetics goal. Scope: the shared Web and Mac account workspace in the browser. Native SwiftUI and a fresh Mac app build were not part of this pass. Synthetic notes only; no account data was exported.
+
+## Method
+
+- Isolated local service (`TORMIE_LOCAL_SERVICE=1`) with 17 synthetic notes covering short, long, list, quote, English and Chinese copy.
+- Playwright screenshots in light and dark system appearance at 1440 × 960, 1280 × 900, 1024 × 900, 768 × 900, 390 × 844 and 320 × 900.
+- Surfaces reviewed: sign-in, Notes (empty draft, saved cards, search, no results, inline edit, card menu, More menu, Customize sidebar), Chat empty state and a synthetic conversation with an approval, Calendar, Library (Spaces, Collections, Memory), Places, Settings (Account, General, Security, Automations, Devices, Privacy, Saved permissions, Library, Developer access, Advanced), Connections & Skills, Agents, Share studio, Trash, and the mobile drawer.
+- Evidence stays under the ignored `.local/visual-review/shots/` folder. Before/after screenshots are local review artifacts, not repository files.
+
+## Findings before this pass
+
+1. **No dark appearance in the browser.** Every `prefers-color-scheme: dark` capture was byte-identical to light. The shared Mac host had a partial dark token block, but Web never loaded it; dialogs attached to `body` still inherited light legacy variables.
+2. **Palette drift.** Notes used sage neutrals while Chat used a separate blue palette (`#fafbfc`, `#dce4e9`, `#dbebf9`, `#254f70`). The same workspace mixed `#232b25`, `#252a28`, `#29322a`, `#30372c` and `#222327` inks.
+3. **Weak display hierarchy.** Only the sidebar wordmark used a serif face; page titles, month titles, settings headings, login and empty states used bold sans at unrelated sizes (15–25px).
+4. **Mobile Notes header noise.** At 390px the resting search was a 98px pill showing only a magnifier, next to a separately boxed Ask control. The composer header had two competing rounded containers.
+5. **Chat welcome under-designed.** A 64px companion and 21px sans line floated in a large cold-white card; the blue chat palette did not belong to the rest of the product.
+6. **Hard-coded light surfaces.** Settings, Trash, Share, Agent space, Connections & Skills, card menu and More menu each mixed light surfaces with dark tokens once appearance changed.
+7. **Fragmented shape scale.** Radii ranged from 5–22px within one header; icon buttons were 27, 30, 32 and 40px with different resting opacities.
+8. **Low-contrast micro text.** Calendar muted labels landed at 4.66:1 on paper; several 10–12px labels used ad hoc grey values.
+
+## Direction: quiet paper
+
+Working references: Things 3 for calm density and space-before-lines; Bear/Craft for warm paper and reading-first typography; Day One and Apple Journal for a journal-like identity and companion empty states; Linear/Raycast for crisp, consistent control states.
+
+- **Palette.** Warm paper (`#fffefa`), sage canvas (`#f2f4ef`), sidebar (`#f8f8f4`), ink (`#232b25`), secondary (`#59655b`), line (`#e2e6de`), sage action (`#3e6650`) and wash (`#e7efe5`). Dark uses charcoal-green canvas (`#151a16`), paper (`#202821`), sidebar (`#1a201b`), ink (`#eef2ea`), secondary (`#aab6aa`), line (`#343f37`) and sage accent (`#9cc9a8`).
+- **Typography.** System sans remains for controls and note body (15.5px / 1.65, unchanged reading measure of 768px). A system display stack — `ui-serif, "New York", "Iowan Old Style", Palatino, Georgia` — is used for the wordmark, page titles, month titles, login title and reflective empty states. Metadata stays 12px with tabular numerals; small muted text meets 4.5:1 on its actual surface.
+- **Shape and space.** 10px controls, 14px note cards, 18–20px dialogs and 22px login artwork; 4–8px control gaps; 14–17px card padding; one sage accent per surface.
+- **Motion.** Only short 130ms color feedback on repeated controls, disabled under `prefers-reduced-motion`.
+
+## Changes in this pass
+
+- `design/tokens.css` and `apps/web/desktop-surface.css`: one light/dark semantic palette, display font token, refined radii/shadows. Dark tokens are scoped to `.common-desktop-root` and the sign-in screen so legacy compatibility surfaces stay coherent in light.
+- `apps/web/desktop-application.css`, `desktop-surface.css`: warm shell, quieter sidebar, serif Notes title, single soft Ask pill, search that collapses to a 44px target only on touch or ≤480px, refined card padding/shadow/icon tone, dark shell variables, light/dark More menu through shared menu tokens.
+- `design/workspace-auth.css`: serif sign-in heading, token-driven fields, dark sign-in, dimmed artwork, theme-aware Help & support.
+- `apps/web/account-conversation.css`: Chat uses the same warm sage palette, 88px companion and serif welcome statement; desktop bubbles, composer and nested content inherit the conversation palette in both appearances.
+- Page-level dark parity: `desktop-calendar.css`, `desktop-library.css`, `desktop-places.css`, `account-settings.css`, `account-devices.css` (through settings tokens), `desktop-workspace.css`, `capability-settings.css`, `agent-workspace.css`, `desktop-card-menu.css`, `record-trash.css`, `design/workspace-sharing.css`, `design/workspace.css`.
+- `apps/web/index.html`: theme-color metadata and critical opening-screen dark colors.
+- `tests/web/design-theme.test.cjs`: guards light/dark card + canvas colors, title face and contrast, and the compact mobile search target.
+
+## Verification and limits
+
+- New regression test: 2/2 pass.
+- Focused browser suites: Notes shortcuts, reading density, quiet workspace, design theme 21/21; layout, records and composer polish pass when run sequentially; `desktop-application.test.cjs` reached 77 passing subtests before the 600s command timeout with no failures observed.
+- Responsive audit: no document horizontal overflow at 320, 390, 768, 1024, 1280 and 1440 for sign-in and Notes, or at 390/768 for Chat in light and dark.
+- Not covered here: native iOS SwiftUI, a rebuilt Mac app, the manual appearance override (the app follows system appearance), rendered share-image canvas themes, Places map tiles, and first-run onboarding flow in dark appearance. Legacy services without `desktop_application` intentionally keep their existing light layout.

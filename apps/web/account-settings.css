@@ -4,7 +4,7 @@
 
 .account-settings {
  --as-ink:#292e29;--as-muted:#6d746b;--as-line:#e8ebe5;--as-field:#f7f8f5;--as-accent:#45694c;--as-danger:#9e3c36;
- box-sizing:border-box;width:100%;max-width:920px;margin:0 auto;background:#fff;color:var(--as-ink);
+ box-sizing:border-box;width:100%;max-width:920px;margin:0 auto;background:var(--mac-paper,#fffefa);color:var(--as-ink);
  font:1rem/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0;overflow-wrap:anywhere;
 }
 .account-settings * {box-sizing:border-box;}
@@ -32,7 +32,7 @@
 .account-settings .as-nav button[aria-current=page] {background:#e8ede1;color:#3c5736;font-weight:600;}
 .account-settings .as-panel {min-width:0;min-height:0;padding:22px clamp(20px,3vw,34px) 25px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cdd5c6 transparent;}
 .account-settings .as-header {margin:0 0 22px;padding:0;}
-.account-settings .as-header h2 {font-size:calc(19 / 14 * 1rem);line-height:1.25;font-weight:600;letter-spacing:-.02em;margin:0;color:var(--as-ink);}
+.account-settings .as-header h2 {font-family:var(--tormie-font-display, ui-serif, Georgia, serif); font-size:calc(25 / 14 * 1rem); line-height:1.18; font-weight:560; letter-spacing:-.02em; margin:0; color:var(--as-ink);}
 .account-settings .as-header>p {font-size:calc(13 / 14 * 1rem);line-height:1.6;margin:7px 0 0;color:var(--as-muted);}
 .account-settings #as-nav-account {margin-bottom:12px;padding:9px 10px;gap:10px;border-radius:10px;}
 .account-settings #as-nav-account .ac-portrait {width:34px;height:34px;font-size:1.05rem;box-shadow:0 0 0 1px #fff9;}
@@ -436,3 +436,64 @@ dialog.tm-agenda [data-checks]:empty {display:none}
 .account-guide .ni-list label{border-top:1px solid var(--as-line)}
 .account-guide .ni-list span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1}
 .account-guide.note-import input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--as-accent)}
+
+@media (prefers-color-scheme: dark) {
+  .account-settings {
+    --as-ink: var(--mac-ink, #eef2ea);
+    --as-muted: var(--mac-secondary, #aab6aa);
+    --as-line: var(--mac-line, #343f37);
+    --as-field: #1a211b;
+    --as-accent: #9cc9a8;
+    --as-danger: #efb0a8;
+    --as-on-accent: #10241a;
+    background: var(--mac-paper, #202821);
+    color: var(--as-ink);
+  }
+  .account-settings button { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings button:hover { background: #243029; border-color: #46554a; }
+  .account-settings button:active { background: #2b372e; }
+  .account-settings button:is(:disabled, [aria-disabled="true"]) { background: #1a211b; color: #8d9a8d; border-color: #2c372e; }
+  .account-settings .as-primary { background: var(--as-accent); color: var(--as-on-accent); border-color: var(--as-accent); }
+  .account-settings .as-primary:hover { background: #b4dcc0; border-color: #b4dcc0; }
+  .account-settings .as-primary:disabled { background: #2a352c; color: #8d9a8d; border-color: #2a352c; }
+  .account-settings .as-text-danger { background: transparent; color: var(--as-danger); border-color: transparent; }
+  .account-settings .as-text-danger:hover { background: #3a2725; border-color: transparent; }
+  .account-settings a { color: var(--mac-accent-ink, #c0e1c9); text-decoration-color: #5d7a68; }
+  .account-settings a:hover { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+  .account-settings .as-nav { background: var(--mac-sidebar, #1a201b); border-right-color: var(--as-line); }
+  .account-settings .as-nav button { background: transparent; color: var(--as-muted); }
+  .account-settings .as-nav button:hover { background: var(--mac-hover, #ffffff0d); color: var(--as-ink); }
+  .account-settings .as-nav button[aria-current=page] { background: var(--mac-accent-wash, #26382e); color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-panel { scrollbar-color: #4a584d transparent; }
+  .account-settings .as-profile { background: color-mix(in srgb, var(--ac-stock) 22%, var(--mac-paper, #202821)); border-color: var(--as-line); }
+  .account-settings .as-value { color: var(--as-muted); }
+  .account-settings .as-group .as-row, .account-settings .as-group .as-item { border-color: var(--as-line); }
+  .account-settings .as-value, .account-settings .as-help-links span { color: var(--as-muted); }
+  .account-settings .as-password-form label, .account-settings .as-field { color: var(--as-ink); }
+  .account-settings .as-password-form input, .account-settings .as-field input {
+    background: var(--mac-paper, #202821);
+    color: var(--as-ink);
+    border-color: var(--as-line);
+  }
+  .account-settings .as-permission-row .as-provider { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-switch { background: #334036; border-color: #4e5e52; }
+  .account-settings .as-switch::before { background: #eef2ea; box-shadow: none; }
+  .account-settings :is(.as-switch:checked, [aria-checked=true] > .as-switch) { background: #7fb894; border-color: #7fb894; }
+  .account-settings .as-disclosure > summary { color: var(--as-ink); background: var(--as-field); border-color: var(--as-line); }
+  .account-settings .as-disclosure > div { background: #1c231d; border-color: var(--as-line); }
+  .account-settings .as-disclosure h3 { color: var(--as-ink); }
+  .account-settings .as-disclosure p { color: var(--as-muted); }
+  .account-settings .as-status { color: var(--mac-accent-ink, #c0e1c9); }
+  .account-settings .as-inline-error, .account-settings .as-review-notice { background: var(--tormie-error-surface, #3a2725); }
+  .account-settings .as-review-notice { color: var(--tormie-warning, #e0ba84); background: #332b1e; }
+  .account-settings .as-loading span { background: #2a352c; }
+  .account-settings .as-delete-dialog { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
+  .account-settings .as-delete-mark { background: #3a2725; }
+  .account-settings .ad-devices, .account-settings .ad-device, .account-settings .ad-history-row, .account-settings .ad-other-sessions { border-color: var(--as-line); }
+  .account-settings .ac-editor { background: var(--mac-paper, #202821); border-color: var(--as-line); color: var(--as-ink); }
+  .account-settings .ac-editor::backdrop { background: #00000066; }
+  .account-settings .ac-name input { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
+  .account-settings .as-connected::before { background: #8ec2a0; }
+  .account-guide.note-import small { color: var(--as-muted); }
+}

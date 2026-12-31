@@ -2,7 +2,7 @@
  --cal-border:color-mix(in srgb,var(--desktop-ink) 13%,var(--paper));
  --cal-quiet:color-mix(in srgb,var(--desktop-ink) 3%,var(--paper));
  --cal-wash:color-mix(in srgb,#58936e 12%,var(--paper));
- --cal-muted:color-mix(in srgb,var(--desktop-ink) 65%,var(--paper));
+ --cal-muted:color-mix(in srgb,var(--desktop-ink) 68%,var(--paper));
  --cal-green:color-mix(in srgb,#619779 55%,var(--desktop-ink));
  flex:1; min-width:0; overflow:auto; background:var(--paper); color:var(--desktop-ink);
  container:calendar / inline-size; font-variant-numeric:tabular-nums;
@@ -13,7 +13,7 @@
 .cal-page {max-width:1540px; padding:28px clamp(18px,4cqi,56px); margin:auto}
 .cal-page header,.cal-tools,.cal-switch,.cal-crumb,.cal-question form,.cal-voice,.cal-status {display:flex; align-items:center; gap:7px}
 .cal-page header {justify-content:space-between; margin-bottom:23px; flex-wrap:wrap}
-.cal-page h1 {font-size:27px; font-weight:630; line-height:1.22; letter-spacing:-.65px; outline:none; color:inherit; margin:0}
+.cal-page h1 {font-family:var(--tormie-font-display, ui-serif, Georgia, serif); font-size:31px; font-weight:560; line-height:1.16; letter-spacing:-.02em; outline:none; color:inherit; margin:0}
 .cal-summary {font-size:13px; color:var(--cal-muted); margin-top:5px}
 .cal-tools button {display:flex; align-items:center; justify-content:center; min-height:29px}
 .cal-tools [data-cal=today] {border:1px solid var(--cal-border);padding-inline:12px}
@@ -38,7 +38,7 @@
 .cal-month button[aria-current] {background:var(--cal-wash)}
 .cal-month button>span:first-child {font-size:16px;line-height:24px;font-weight:550;flex:none}
 .cal-month button:disabled>span:first-child {opacity:.75;font-weight:400}
-.cal-month button[aria-current]>span:first-child {color:white;background:#375e4b;border-radius:50%;padding-inline:4px;min-width:25px;text-align:center;margin-left:-3px}
+.cal-month button[aria-current]>span:first-child {color:var(--mac-paper, #fffefa); background:var(--mac-accent, #3e6650); border-radius:50%; padding-inline:4px; min-width:25px; text-align:center; margin-left:-3px}
 .cal-count {display:flex;align-items:center;gap:5px;position:absolute;right:10px;top:15px;color:var(--cal-muted);font-size:11px}
 .cal-count i {background:color-mix(in srgb,var(--cal-green) calc(25% + var(--strength)*.75),var(--paper));width:6px;height:6px;border-radius:50%}
 .cal-month img {width:100%;min-height:0;flex:1;object-fit:cover;border-radius:7px}
@@ -85,8 +85,8 @@
 .cal-entry img {display:block;max-width:100%;max-height:460px;margin-top:10px;border-radius:11px;object-fit:contain}
 .cal-question form {margin:0 0 20px;border:1px solid var(--cal-border);border-radius:12px;padding:7px}
 .cal-question input {min-width:0;flex:1;border:none;padding:7px;background:none;color:inherit}
-.cal-question button {background:#375e4b;color:white}
-.cal-question button:hover:enabled {background:#294938}
+.cal-question button {background:var(--mac-accent, #3e6650); color:var(--mac-paper, #fffefa)}
+.cal-question button:hover:enabled {background:var(--mac-accent-ink, #2f523f)}
 .cal-status:not(:empty) {margin-block:18px;justify-content:center;color:var(--cal-muted)}
 @container calendar (max-width:835px) {
  .cal-year {grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -108,7 +108,7 @@
  .cal-agenda b {width:22px;flex:none;text-align:center}
  .cal-agenda img {width:100px;height:55px;border-radius:6px;object-fit:cover}
  .cal-agenda .cal-copy {-webkit-line-clamp:2;font-size:14px}
- .cal-page h1 {font-size:23px}
+ .cal-page h1 {font-size:26px}
  .cal-page {padding:16px}
  .cal-heat {gap:2px}
  .cal-heat button {height:26px}
@@ -138,4 +138,16 @@
   .desktop-calendar .cal-page [data-cal="more"] { min-height:44px; }
   .desktop-calendar .cal-question button { min-width:44px; min-height:44px; }
   .desktop-calendar .cal-question input { min-height:44px; }
+}
+@media (prefers-color-scheme: dark) {
+ .desktop-calendar {
+  --cal-border: color-mix(in srgb, var(--desktop-ink) 15%, var(--paper));
+  --cal-quiet: color-mix(in srgb, var(--desktop-ink) 3.5%, var(--paper));
+  --cal-wash: color-mix(in srgb, #8fc2a2 15%, var(--paper));
+  --cal-muted: color-mix(in srgb, var(--desktop-ink) 70%, var(--paper));
+  --cal-green: color-mix(in srgb, #8fc2a2 62%, var(--desktop-ink));
+ }
+ .cal-switch button[aria-pressed=true] { box-shadow: 0 1px 4px #00000045; }
+ .cal-month button[aria-current] { background: color-mix(in srgb, #8fc2a2 12%, var(--paper)); }
+ .cal-month button[aria-current]>span:first-child { box-shadow: none; }
 }

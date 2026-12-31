@@ -560,3 +560,50 @@ dialog.skill-reader {
 .skill-reader .skill-example > div { margin:18px 0 0; padding:14px 18px 16px; background:var(--mac-accent-wash,#edf5ef); border-radius:12px; }
 .skill-reader .skill-example > div h3 { color:var(--mac-accent-ink,#335f4d); }
 .skill-reader article details p { color:var(--mac-ink,#252a27); font-size:14px; }
+
+@media (prefers-color-scheme: dark) {
+  .unified-capability-settings {
+    background: var(--mac-paper, #202821);
+    color: var(--mac-ink, #eef2ea);
+    border-color: var(--mac-line, #343f37);
+  }
+  .unified-capability-settings.unified-capability-page { background: transparent; }
+  .unified-capability-settings::backdrop { background: rgb(0 0 0 / 52%); }
+  .unified-capability-settings p,
+  .unified-capability-settings summary span,
+  .unified-capability-settings .unified-auto,
+  .unified-capability-settings .unified-summary,
+  .unified-capability-settings .unified-meta,
+  .unified-capability-settings .unified-link-tools { color: var(--mac-secondary, #aab6aa); }
+  .unified-capability-settings [role=status] { color: var(--mac-accent-ink, #c0e1c9); }
+  .unified-capability-settings input:not([type=checkbox]),
+  .unified-capability-settings select,
+  .unified-capability-settings textarea {
+    background: #1a211b;
+    color: var(--mac-ink, #eef2ea);
+    border-color: var(--mac-line, #343f37);
+  }
+  .unified-capability-settings button {
+    background: #1a211b;
+    border-color: var(--mac-line, #343f37);
+    color: var(--mac-ink, #eef2ea);
+  }
+  .unified-capability-settings button:hover:not(:disabled) { background: #26382e; }
+  .unified-capability-settings nav [aria-pressed=true],
+  .unified-capability-settings [type=submit] {
+    background: var(--mac-accent-wash, #26382e);
+    border-color: #48604f;
+    color: var(--mac-accent-ink, #c0e1c9);
+  }
+  .unified-capability-settings details,
+  .unified-capability-settings .unified-review,
+  .unified-link-import,
+  .unified-link-result { border-top-color: var(--mac-line, #343f37); }
+  .unified-capability-settings pre { background: #1a211b; color: #dce6da; }
+  .unified-capability-settings a { color: var(--mac-accent-ink, #c0e1c9); }
+  .unified-capability-settings :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+  .unified-capability-settings input[type=checkbox] { accent-color: #9cc9a8; }
+  .unified-capability-settings .unified-warning { color: var(--tormie-warning, #e0ba84); }
+  .unified-capability-settings .unified-app-row,
+  .unified-capability-settings .unified-app-featured { border-color: var(--mac-line, #343f37); }
+}

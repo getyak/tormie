@@ -1,26 +1,26 @@
 @import './account-portrait.css';
 /* Host styles load independently. These rules own the shared account surface. */
 :is(#app,#application).common-desktop-root {
-  --paper:#fff;
-  --field:#f5f6f2;
-  --sidebar:#f7f8f4;
-  --ink:#29322a;
-  --secondary:#596759;
-  --hairline:#dfe5dc;
-  --accent:#365b46;
-  --accent-light:#e2ece0;
-  --danger:#a34e46;
-  --amber:#8a642e;
-  --desktop-canvas:#eff2eb;
+  --paper:#fffefa;
+  --field:#f1f3ee;
+  --sidebar:#f8f8f4;
+  --ink:#232b25;
+  --secondary:#59655b;
+  --hairline:#e2e6de;
+  --accent:#3e6650;
+  --accent-light:#e7efe5;
+  --danger:#96453e;
+  --amber:#7d5d2c;
+  --desktop-canvas:#f2f4ef;
   --desktop-ink:var(--ink);
   --desktop-muted:var(--secondary);
-  --desktop-hover:#e9eee6;
-  --desktop-press:#dce7db;
-  --desktop-focus:#426e55;
-  --desktop-control-radius:8px;
+  --desktop-hover:#2733280b;
+  --desktop-press:#27332814;
+  --desktop-focus:#4c7a60;
+  --desktop-control-radius:10px;
   --desktop-card-radius:14px;
   --desktop-popover-radius:12px;
-  --desktop-popover-shadow:0 12px 30px #26352923, 0 2px 6px #26352912;
+  --desktop-popover-shadow:0 16px 40px #1f2d221f, 0 2px 8px #1f2d2210;
   display:flex;
   flex-direction:column;
   height:100dvh;
@@ -31,7 +31,7 @@
 }
 :is(#app,#application).common-desktop-root [hidden] { display:none!important; }
 :is(#app,#application).common-desktop-root > .shell {
-  --desktop-canvas:#eff2eb;
+  --desktop-canvas:#f2f4ef;
   flex:1;
   min-height:0;
   height:auto;
@@ -101,8 +101,8 @@
 }
 :is(#app,#application).common-desktop-root [data-desktop-navigation] > button > svg { color:inherit; }
 :is(#app,#application).common-desktop-root .sidebar [data-desktop-navigation] > button.selected {
-  background:var(--accent-light);
-  color:#2f503c;
+  background:var(--mac-accent-wash, var(--accent-light));
+  color:var(--mac-accent-ink, #2f503c);
   font-weight:600;
 }
 :is(#app,#application).common-desktop-root .agent-nav-avatar {
@@ -111,7 +111,8 @@
   display:grid;
   place-items:center;
   border-radius:9px;
-  background:#e7eddf;
+  background:var(--mac-accent-wash, #e7efe5);
+  color:var(--mac-accent-ink, #2f523f);
 }
 :is(#app,#application).common-desktop-root .sidebar-bottom {
   margin-top:auto;
@@ -191,8 +192,8 @@
   padding:6px;
   overflow:auto;
   overscroll-behavior:contain;
-  background:#fbfcfa;
-  border:1px solid var(--hairline);
+  background:var(--mac-paper, #fffefa);
+  border:1px solid var(--mac-line, var(--hairline));
   border-radius:var(--desktop-popover-radius);
   box-shadow:var(--desktop-popover-shadow);
 }
@@ -216,7 +217,7 @@
 :is(#app,#application).common-desktop-root .shell > .sidebar:has(.desktop-more[open]) { z-index:60; }
 @media (prefers-reduced-transparency:no-preference) and (prefers-contrast:no-preference) {
   :is(#app,#application).common-desktop-root .desktop-more > [role=menu] {
-    background:#f9fbf7f5;
+    background:color-mix(in srgb, var(--mac-paper, #fffefa) 94%, transparent);
     backdrop-filter:blur(18px) saturate(1.25);
   }
 }
@@ -255,9 +256,10 @@
 :is(#app,#application).common-desktop-root .feed-heading .wordmark {
   flex:none;
   color:var(--ink);
-  font-size:23px;
-  font-weight:650;
-  letter-spacing:-.035em;
+  font-family:var(--tormie-font-display, ui-serif, Georgia, serif);
+  font-size:24px;
+  font-weight:560;
+  letter-spacing:-.015em;
   line-height:1.16;
 }
 :is(#app,#application).common-desktop-root [data-desktop-notes],
@@ -1151,25 +1153,26 @@
 }
 @media (prefers-reduced-motion:reduce) {
   :is(#app,#application).common-desktop-root :is(.desktop-more,[role=menu],.sidebar-scrim) { animation:none; }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai { transition:none; }
 }
 @keyframes desktop-menu-in { from { opacity:0; transform:scale(.98); } }
 @keyframes desktop-scrim-in { from { opacity:0; } }
 
 :is(#app,#application).common-desktop-root .desktop-notes-tools {
-  gap:0;
-  padding:2px;
-  border:1px solid var(--hairline);
-  border-radius:12px;
-  background:var(--field);
+  gap:6px;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools :is([data-mac-note-search],.desktop-other-drafts > summary) {
   border-color:transparent;
-  border-radius:8px;
+  border-radius:10px;
   background:transparent;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] {
-  border-inline-start:1px solid var(--hairline);
-  padding-inline-start:2px;
+  border-inline-start:0;
+  padding-inline-start:0;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-other-drafts > summary span {
   display:none;
@@ -1386,11 +1389,17 @@
   justify-content:center;
   gap:6px;
   min-width:max-content;
-  padding-inline:9px;
-  border-radius:8px;
-  color:var(--accent);
+  min-height:34px;
+  padding-inline:11px;
+  border-radius:10px;
+  background:color-mix(in srgb, var(--mac-accent-wash, var(--accent-light)) 74%, transparent);
+  color:var(--mac-accent-ink, var(--accent));
   font-size:13px;
   font-weight:600;
+  transition:background-color 130ms ease-out, color 130ms ease-out;
+}
+:is(#app,#application).common-desktop-root .desktop-writing-ai:hover {
+  background:var(--mac-accent-wash, var(--accent-light));
 }
 :is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
 @container note-column (max-width:360px) {
@@ -1495,13 +1504,13 @@
 
 /* Web workspace identity and controls share a single row. */
 #application.common-desktop-root .sidebar > .desktop-app-titlebar { justify-content:space-between; padding-inline:11px 2px; height:44px; }
-#application.common-desktop-root .sidebar-wordmark { font:700 23px/1.1 Georgia,"Times New Roman",serif; letter-spacing:-1px; color:#24352d; }
+#application.common-desktop-root .sidebar-wordmark { font:600 24px/1.1 var(--tormie-font-display, ui-serif, Georgia, serif); letter-spacing:-.015em; color:var(--mac-ink, var(--ink)); }
 #application.common-desktop-root [data-sidebar-state=rail] .sidebar > .desktop-app-titlebar { padding:0; justify-content:center; }
 #application.common-desktop-root [data-sidebar-state=rail] .sidebar-wordmark,
 #application.common-desktop-root > .desktop-app-titlebar .sidebar-wordmark { display:none; }
 #application.common-desktop-root .shell > .sidebar {
-  --sidebar:#fafbf9; --secondary:#414942; --hairline:#e6e9e4; --desktop-hover:#eef0ec;
-  --desktop-control-radius:10px; --accent-light:#e8ede6;
+  --sidebar:var(--mac-sidebar, #f8f8f4); --secondary:var(--mac-secondary, #59655b); --hairline:var(--mac-line, #e2e6de); --desktop-hover:var(--mac-hover, #2733280b);
+  --desktop-control-radius:10px; --accent-light:var(--mac-accent-wash, #e7efe5);
 }
 #application.common-desktop-root [data-desktop-navigation] > button,
 #application.common-desktop-root .desktop-more > summary { font-size:14px; min-height:39px; }
@@ -1625,4 +1634,81 @@
 }
 @media (max-width:600px) {
   :root :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-notes-search[data-search-active]) [data-desktop-note-heading] { display:none; }
+}
+
+/* Keep narrow Notes headers calm: search is a compact 44px target until opened. */
+@media (pointer: coarse), (max-width: 480px) {
+  @container note-column (max-width: 540px) {
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) {
+      flex: 0 0 44px;
+      width: 44px;
+    }
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) .desktop-search-field {
+      position: relative;
+      justify-content: center;
+      min-height: 44px;
+      height: 44px;
+      padding: 0;
+      cursor: text;
+    }
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) .desktop-search-field > svg { margin: 0; }
+    :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) .desktop-search-field input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      min-height: 100%;
+      padding: 0;
+      opacity: 0;
+      cursor: text;
+    }
+  }
+}
+@media (pointer:coarse) {
+  :root :is(#app,#application).common-desktop-root .desktop-writing-ai { padding-inline: 0; border-radius: 12px; }
+  :root :is(#app,#application).common-desktop-root .desktop-writing-ai > span { display: none; }
+}
+
+/* Shared Web workspace in the dark appearance. Mac receives the same palette
+   through the shared desktop tokens; these rules cover the browser shell. */
+@media (prefers-color-scheme: dark) {
+  :is(#app,#application).common-desktop-root {
+    --paper: #202821;
+    --field: #1c231d;
+    --sidebar: var(--mac-sidebar, #1a201b);
+    --ink: #eef2ea;
+    --secondary: #aab6aa;
+    --hairline: #343f37;
+    --accent: #9cc9a8;
+    --accent-light: #26382e;
+    --danger: #efb0a8;
+    --amber: #e0ba84;
+    --desktop-canvas: #171d18;
+    --desktop-ink: var(--ink);
+    --desktop-muted: var(--secondary);
+    --desktop-hover: #ffffff0d;
+    --desktop-press: #ffffff1a;
+    --desktop-focus: #a6cfb3;
+    --desktop-popover-shadow: 0 18px 44px #00000066, 0 2px 8px #00000038;
+    color-scheme: dark;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  :is(#app,#application).common-desktop-root > .shell { --desktop-canvas: #171d18; }
+  :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] > .sidebar-scrim { background: #00000075; }
+  #application.common-desktop-root .sidebar-wordmark { color: var(--mac-ink, var(--ink)); }
+  :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field {
+    background: var(--mac-control, var(--field));
+    color: var(--mac-secondary, var(--secondary));
+  }
+  :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field:focus-within {
+    background: var(--mac-paper, var(--paper));
+    color: var(--mac-accent-ink, var(--accent));
+  }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai {
+    background: color-mix(in srgb, var(--mac-accent-wash, var(--accent-light)) 82%, transparent);
+    color: var(--mac-accent-ink, var(--accent));
+  }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai:hover { background: var(--mac-accent-wash, var(--accent-light)); }
+  :is(#app,#application).common-desktop-root .desktop-app-status { background: var(--mac-paper, var(--paper)); color: var(--mac-ink, var(--ink)); }
+  :is(#app,#application).common-desktop-root .mac-notes-refresh { background: var(--mac-paper, var(--paper)); color: var(--mac-ink, var(--ink)); }
 }
