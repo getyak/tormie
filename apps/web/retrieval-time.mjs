@@ -74,7 +74,10 @@ export function resolveRelativeTimeRange(range, timeZone = 'UTC', acceptedAt = D
 
 const dayPeriod = '(?:早上|上午|中午|下午|晚上|夜里|半夜|凌晨|白天|傍晚)?';
 const weekdayIndex = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 };
-const dayCluePattern = /(上个星期|上個星期|上星期|这个星期|這個星期|这星期|本周|本週|这周|這周|上周|上週)(?:周|週|星期)?([一二三四五六日天])/gu;
+const dayCluePattern = /(上上(?:个|個)?(?:周|週|星期)|上个星期|上個星期|上星期|这个星期|這個星期|这星期|本周|本週|这周|這周|上周|上週)(?:周|週|星期)?([一二三四五六日天])/gu;
+const weekBeforeLastPattern = /(?:上上(?:个|個)?(?:周|週|星期)(?![一二三四五六日天])|(?:the\s+)?week\s+before\s+last)/giu;
+const previousDayPattern = new RegExp('(?:大前天|前天|大前日|前日)' + dayPeriod, 'gu');
+const englishDayBeforePattern = /\b(?:the\s+)?day\s+before\s+yesterday(?:\s+(?:morning|afternoon|evening|night))?\b/giu;
 const explicitDateRules = [
   { kind: 'day', pattern: /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/gu },
   { kind: 'day', pattern: /(\d{4})年(\d{1,2})月(\d{1,2})[日号號]?(?!\d)/gu },
@@ -84,6 +87,7 @@ const pad2 = value => String(value).padStart(2, '0');
 const clueRules = [
   { range: 'last_30_days', pattern: /(?:最近|近|过去|過去)(?:(?:30|三十)天|一个月|一個月)[内內]?/gu },
   { range: 'last_7_days', pattern: /(?:最近|近|过去|過去)(?:(?:7|七)天|一周|一週)[内內]?/gu },
+  { range: 'last_7_days', pattern: /(?:最近|近|过去|過去|这|這|前)(?:几天|幾天|两天|兩天)[里裡内內]?/gu },
   { range: 'yesterday', pattern: new RegExp('(?:昨天|昨日|昨晚)' + dayPeriod, 'gu') },
   { range: 'today', pattern: new RegExp('(?:今天|今日|今晚|今早)' + dayPeriod, 'gu') },
   { range: 'this_week', pattern: /(?:本周|本週|这周|這周|这星期|這個星期|这个星期)(?![一二三四五六日天])/gu },
@@ -92,8 +96,11 @@ const clueRules = [
   { range: 'last_month', pattern: /(?:上月|上个月|上個月)(?![初底中])/gu },
   { range: 'this_year', pattern: /(?:今年|本年)/gu },
   { range: 'last_year', pattern: /(?:去年|上年)/gu },
-  { range: 'today', pattern: /\b(?:today)(?:['’]s)?\b/giu },
-  { range: 'yesterday', pattern: /\b(?:yesterday)(?:['’]s)?\b/giu },
+  { range: 'today', pattern: /\b(?:today)(?:\s+(?:morning|afternoon|evening|night))?(?:['’]s)?\b/giu },
+  { range: 'yesterday', pattern: /\b(?:yesterday)(?:\s+(?:morning|afternoon|evening|night))?(?:['’]s)?\b/giu },
+  { range: 'today', pattern: /\bthis\s+(?:morning|afternoon|evening)\b/giu },
+  { range: 'yesterday', pattern: /\blast\s+night\b/giu },
+  { range: 'last_7_days', pattern: /\b(?:last|past|previous)\s+(?:few|couple(?:\s+of)?)\s+days?\b/giu },
   { range: 'this_week', pattern: /\b(?:this|current)\s+week(?:['’]s)?\b/giu },
   { range: 'last_week', pattern: /\b(?:last|previous|past)\s+week(?:['’]s)?\b/giu },
   { range: 'this_month', pattern: /\b(?:this|current)\s+month(?:['’]s)?\b/giu },
@@ -114,15 +121,30 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     }
   }
   const dayMatches = [...normalized.matchAll(dayCluePattern)];
-  if (dayMatches.length) {
+  const previousDayMatches = [...normalized.matchAll(previousDayPattern), ...normalized.matchAll(englishDayBeforePattern)];
+  const weekBeforeLastMatches = [...normalized.matchAll(weekBeforeLastPattern)];
+  if (dayMatches.length || previousDayMatches.length || weekBeforeLastMatches.length) {
     const formatter = formatterFor(timeZone), today = formatter.format(acceptedAt);
     const mondayOffset = -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7);
     for (const match of dayMatches) {
       if (!match[0]) continue;
-      const base = match[1].startsWith('上') ? -7 : 0;
+      const base = match[1].startsWith('上上') ? -14 : match[1].startsWith('上') ? -7 : 0;
       const date = calendarShift(today, mondayOffset + base + weekdayIndex[match[2]]);
       const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
       matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
+    }
+    for (const match of previousDayMatches) {
+      if (!match[0]) continue;
+      const offset = match[0].startsWith('大前') ? -3 : -2;
+      const date = calendarShift(today, offset);
+      const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
+      matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
+    }
+    for (const match of weekBeforeLastMatches) {
+      if (!match[0]) continue;
+      const week = calendarShift(today, mondayOffset - 14);
+      const bounds = { gte: dateBoundary(week, formatter), lt: dateBoundary(calendarShift(week, 7), formatter) };
+      matches.push({ range: 'week', week, bounds, start: match.index, end: match.index + match[0].length });
     }
   }
   const explicitMatches = [];
@@ -155,13 +177,13 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     chosen.push(candidate);
   }
   chosen.sort((left, right) => left.start - right.start);
-  const keys = new Set(chosen.map(item => item.day ? 'day:' + item.day : item.month ? 'month:' + item.month : item.range));
+  const keys = new Set(chosen.map(item => item.day ? 'day:' + item.day : item.month ? 'month:' + item.month : item.week ? 'week:' + item.week : item.range));
   if (keys.size !== 1) return null;
-  const first = chosen[0], range = first.day ? 'day' : first.month ? 'month' : first.range;
+  const first = chosen[0], range = first.day ? 'day' : first.month ? 'month' : first.week ? 'week' : first.range;
   let residual = '', cursor = 0;
   for (const item of chosen) { residual += normalized.slice(cursor, item.start) + ' '; cursor = item.end; }
   residual += normalized.slice(cursor);
   residual = residual.replace(/\s+/gu, ' ').trim().replace(/^[，。、；：,!?;:.]+|[，。、；：,!?;:.]+$/gu, '').trim();
-  const bounds = first.day || first.month ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
-  return { query: residual, range, ...(first.day ? { date: first.day } : {}), ...(first.month ? { month: first.month } : {}), timeZone, ...bounds };
+  const bounds = first.day || first.month || first.week ? first.bounds : resolveRelativeTimeRange(range, timeZone, acceptedAt);
+  return { query: residual, range, ...(first.day ? { date: first.day } : {}), ...(first.month ? { month: first.month } : {}), ...(first.week ? { week: first.week } : {}), timeZone, ...bounds };
 }
