@@ -192,6 +192,12 @@ A second pass covered the secondary flows left open above.
 - **Generated UI arrival feedback.** Structured answer view cards appeared with no entrance transition, leaving generated UI feeling abrupt next to the other quiet motion in the product. `.answer-view` now runs a 180ms fade-and-rise (`translateY(4px)` to rest) using the shared ease-out curve, and `prefers-reduced-motion: reduce` disables it.
 - **Verification.** The json-render conversation test asserts the computed `animationName` is `answer-view-arrive`; existing interaction checks still pass unchanged.
 
+## Twenty-fifth pass: First-run welcome guide contrast
+
+- **Welcome card muted copy.** On a fresh account the Getting started card sits on the light Notes canvas (`#f2f4ef`). Its intro sentence, Connect Notion control and note, and Skip for now action used `#6d746b` (4.35:1), just under AA for their 13–16px sizes. Inside the light feed only, the guide now maps muted text to secondary ink `#59655b` (5.52:1 on the note canvas); dark appearance keeps its secondary token and the full-page guide on `#fffefa` paper is unchanged.
+- **Fresh-account coverage.** New synthetic accounts were registered against the local service to reach the real first-run guide: the welcome card at 1440, 390 and 320px in light and dark, the full Getting started page opened from Settings in both appearances, and the note-import source chooser. All report 0 low-contrast text and 0 horizontal overflow.
+- **Verification.** `tests/web/account-onboarding-integration.test.cjs` adds a test asserting the welcome guide copy and Skip action resolve to `rgb(89, 101, 91)` on the light canvas and `rgb(170, 182, 170)` in dark, with contrast above 4.5:1. The full file passes 16/16, `tests/web/onboarding.test.cjs` 9/9 and `tests/web/optional-guide-boot.test.cjs` 10/10; `npm run check` passes. Local 1440px, 390px and 320px captures were reviewed.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
@@ -203,3 +209,4 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Library Spaces/Collections/Memory, the Memory add panel, Notes inline edit mode, the capture place picker, mobile Agents / Connections / Trash at 390px and the Calendar day interaction.
 - Dark-mode bright-surface heuristic over Notes, Chat, Calendar, Library, Places and Settings: only the intentional light portrait avatar tiles remain.
 - Placeholder-aware pass over Notes (closed and opened composer), Chat, Library, Places, Settings, Tags, Trash, Share studio, Agents and Connections & Skills: no placeholder below 4.5:1.
+- First-run Getting started guide: fresh synthetic accounts in light and dark at 1440, 390 and 320px, the full guide page opened from Settings, and the note-import source chooser.
