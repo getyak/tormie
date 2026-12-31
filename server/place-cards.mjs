@@ -14,7 +14,10 @@ export class PlaceCards{
   if(!list)return {error:'Places are unavailable.'};
   const excluded=id=>this.store.library?.isExcluded?.(user,id)===true;
   let places=list.places.map(place=>{
-    const notes=place.notes.filter(note=>!excluded(note.id));
+    const notes=place.notes.filter(note=>{
+      if(excluded(note.id))return false;
+      try{this.store.requireAgentSource(user,note.id);return true;}catch{return false;}
+    });
     return {...place,notes,count:notes.length};
   }).filter(place=>place.count>0);
   if(parsed.data.query)places=searchPlaces(places,parsed.data.query);
@@ -40,5 +43,17 @@ export class PlaceCards{
   return {status:'ready',place_count:selected.length,place_names:selected.map(place=>place.label),message:'A Places card will appear below your reply. Summarize only these saved places; never claim unlocated notes have a place.'};
  }
  attach(user,message,drafts){for(const card of drafts||[])this.db.prepare('INSERT INTO place_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));}
- cards(user,message){return this.db.prepare('SELECT data FROM place_cards WHERE user_id=? AND message_id=? ORDER BY rowid').all(user,message).map(row=>JSON.parse(row.data));}
+ cards(user,message){
+  const cards=this.db.prepare('SELECT data FROM place_cards WHERE user_id=? AND message_id=? ORDER BY rowid').all(user,message);
+  return cards.map(row=>{
+   const card=JSON.parse(row.data);
+   const places=card.places.flatMap(place=>{
+    const notes=place.notes.filter(note=>{
+     try{this.store.readAgentSourceRevision(user,note.id,note.version);return true;}catch{return false;}
+    });
+    return notes.length?[{...place,notes,count:place.count-(place.notes.length-notes.length)}]:[];
+   });
+   return {...card,places};
+  }).filter(card=>card.places.length);
+ }
 }

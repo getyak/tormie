@@ -222,6 +222,7 @@ button.web-support-corner {
 .web-support-content summary { padding: 12px 0; color: #29392d; cursor: pointer; }
 .web-support-links { border-top: 1px solid #e4eae3; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .web-support-links a { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; color: #345b45; text-underline-offset: 3px; }
+#accountDialog:has(#productFeedbackButton) .dialog-actions { flex-wrap: wrap; }
 @media (prefers-color-scheme: dark) {
   #accountDialog:has(.web-support-content) {
     background: #202821;
@@ -239,6 +240,30 @@ button.web-support-corner {
   .web-support-links { border-top-color: #343f37; }
   #accountDialog .web-support-links a { color: #9cc9a8; border-bottom-color: #343f37; }
 }
+/* Device data and product feedback share the dialog surface with Help. */
+@media (prefers-color-scheme: dark) {
+  #accountDialog:has(#productFeedbackButton, #productFeedback) {
+    background: #202821;
+    color: #eef2ea;
+    border-color: #343f37;
+    box-shadow: 0 24px 80px #00000070;
+  }
+  #accountDialog:has(#productFeedbackButton, #productFeedback)::backdrop { background: #00000070; }
+  #accountDialog:has(#productFeedbackButton, #productFeedback) .dialog-heading h2 { color: #eef2ea; }
+  #accountDialog:has(#productFeedbackButton, #productFeedback) #closeDialog { color: #aab6aa; }
+  #accountDialog:has(#productFeedbackButton, #productFeedback) #closeDialog:hover { background: #263029; color: #eef2ea; }
+  #accountDialog:has(#productFeedbackButton, #productFeedback) .dialog-note { background: #1b221c; color: #aab6aa; }
+  #accountDialog:has(#productFeedbackButton) .dialog-actions .quiet-button { background: #1b221c; border: 1px solid #343f37; color: #eef2ea; }
+  #accountDialog:has(#productFeedbackButton) .dialog-actions .quiet-button:hover { background: #263029; color: #eef2ea; }
+  #accountDialog:has(#productFeedbackButton) .companion-gallery-link { color: #9cc9a8; border-bottom-color: #343f37; }
+  #accountDialog:has(#productFeedback) #productFeedback label { color: #eef2ea; }
+  #accountDialog:has(#productFeedback) #productFeedback :is(input, select, textarea) { background: #1b221c; border-color: #343f37; color: #eef2ea; }
+  #accountDialog:has(#productFeedback) #productFeedback :is(input, select, textarea)::placeholder { color: #aab6aa; }
+  #accountDialog:has(#productFeedback) #productFeedback :is(input, select, textarea):focus-visible { outline-color: #9cc9a8 !important; }
+  #accountDialog:has(#productFeedback) #sendProductFeedback { background: #9cc9a8; border-color: #9cc9a8; color: #10241a; }
+  #accountDialog:has(#productFeedback) #sendProductFeedback:hover { background: #b9dcc2; border-color: #b9dcc2; }
+  #accountDialog:has(#productFeedback) #feedbackStatus { color: #9cc9a8; }
+}
 @media (max-width: 699px) {
   .auth-screen .web-support-corner span { display: none; }
 }
@@ -246,4 +271,5 @@ button.web-support-corner {
 @media (pointer: coarse) {
   #accountDialog #closeDialog { min-width: 44px; min-height: 44px; }
   #accountDialog .web-support-links a { min-height: 44px; }
+  #accountDialog:has(#productFeedbackButton) .dialog-actions .quiet-button { min-width: 44px; min-height: 44px; }
 }

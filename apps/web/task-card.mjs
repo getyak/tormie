@@ -198,8 +198,10 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
     }
     if(action==='cancel'){cancelEdit();return;}
     if(action==='enable'||action==='pause'){
+      const expected=current.version;
       void act(async()=>{
         const task=await ensureDetail();
+        if(task.version!==expected)throw Object.assign(new Error(t('agent.taskChangedElsewhere')),{status:409});
         const saved=await saveRemote(task,{enabled:action==='enable'});
         detail=saved;queued=null;sync(saved);note=t('agent.taskSaved');focusRequest='[data-task-action="edit"]';
       });return;

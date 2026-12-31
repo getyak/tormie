@@ -124,6 +124,18 @@ test('Mac search resolves relative time clues and strips them from content match
  assert.deepEqual(searchHit(records[2],'昨天',{timeZone:'UTC',now}),{title:'昨天去了图书馆。'});
 });
 
+test('Mac search falls back to explicit date text when no note was captured that day',()=>{
+ const now=Date.parse('2026-12-31T12:00:00Z');
+ const records=[
+  {id:'planned',text:'计划在 2026-12-25 露营。',captured_at:'2026-12-31T10:00:00Z'},
+  {id:'other',text:'计划在 2026-12-25 聚餐。',captured_at:'2026-12-31T10:00:00Z'},
+  {id:'captured',text:'当天写的露营记录。',captured_at:'2026-12-24T10:00:00Z'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'2026-12-24 露营',timeZone:'UTC',now}).map(record=>record.id),['captured']);
+ assert.deepEqual(searchRecords(records,{query:'2026-12-25 露营',timeZone:'UTC',now}).map(record=>record.id),['planned']);
+ assert.deepEqual(searchRecords(records,{query:'2026-12-25 滑雪',timeZone:'UTC',now}),[]);
+});
+
 test('Mac search folds traditional and simplified Chinese together',()=>{
  const records=[
   {id:'trad',text:'整理記憶卡備份。',captured_at:'2026-12-30T10:00:00Z'},

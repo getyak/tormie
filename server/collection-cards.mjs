@@ -8,8 +8,8 @@ const profile=z.strictObject({
   summary:z.string().trim().max(1000),
   fields:z.record(z.string(),z.unknown())
 });
-const save=z.strictObject({card_id:id,profile});
-const cardID=z.strictObject({card_id:id});
+const cardID=z.strictObject({card_id:id,expected_revision:z.number().int().positive().optional()});
+const save=cardID.extend({profile});
 const putTool=collectionTools.find(tool=>tool.action==='put');
 const copy=value=>JSON.parse(JSON.stringify(value));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -119,7 +119,9 @@ export class CollectionCards {
     return this.collections.library.store.receipt(user,'collection-card:'+action,key,input,()=>{
       const row=this.db.prepare('SELECT * FROM collection_cards WHERE user_id=? AND id=?').get(user,input.card_id);
       if(!row)missing();
-      const card=JSON.parse(row.data);
+      const card=this.refresh(user,JSON.parse(row.data));
+      if(!card)missing();
+      if(!['refresh','dismiss'].includes(action)&&input.expected_revision!==card.target?.revision)changed();
       if(card.state==='dismissed'&&action==='dismiss')return card;
       if(action==='dismiss'){
         const receipt={id:card.id,state:'dismissed',...(!card.category?.id?{}:{category:{id:card.category.id,name:card.category.name||''}}),

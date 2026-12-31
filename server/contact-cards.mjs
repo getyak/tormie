@@ -34,8 +34,9 @@ export const contactTools=[
   {name:'tormie_contact_propose',input:z.strictObject({search_id:id,target_id:id.optional(),changes,replace_memory:z.boolean().optional()}),
     description:'Only for an explicit contact request. Draft a private editable contact card in this chat. Search first. Pass the matching target_id from that search to update, omit only for a new person. Distinguish namesakes, ask if uncertain. Use only supplied facts, omit unknown details. Leave name blank for anonymous mentions so the owner can fill it. Add relevant facts to changes.memory. It appends by default. For an explicit correction or removal, send the complete corrected memory with replace_memory true. Keep unrelated facts and tags. Never claim saved or sent. The owner must confirm.'}
 ];
-const save=z.strictObject({card_id:id.optional(),target:target.optional(),profile:fields});
-const dismiss=z.strictObject({card_id:id});
+const expected_revision=z.number().int().positive().optional();
+const save=z.strictObject({card_id:id.optional(),expected_revision,target:target.optional(),profile:fields});
+const dismiss=z.strictObject({card_id:id,expected_revision});
 const notesQuery=z.strictObject({title:short.min(1)});
 const noteAdd=z.strictObject({title:short.min(1),record_id:id,version:z.number().int().positive(),quote:z.string().min(1).max(1000)});
 const changed=()=>fail(409,'contact_changed','People changed. Review the latest contact before saving.');
@@ -334,7 +335,9 @@ export class ContactCards {
     return this.library.store.receipt(user,'contacts:'+action,key,input,()=>{
       const row=input.card_id&&this.db.prepare('SELECT * FROM contact_cards WHERE user_id=? AND id=?').get(user,input.card_id);
       if(input.card_id&&!row)missing();
-      const card=row&&JSON.parse(row.data);
+      const card=row&&this.refresh(user,JSON.parse(row.data));
+      if(row&&!card)missing();
+      if(card&&input.expected_revision!==(card.state==='saved'?card.target.revision:undefined))changed();
       if(card){
         if(action==='dismiss'&&card.state!=='pending')changed();
         if(action==='save'&&!['pending','saved'].includes(card.state))changed();

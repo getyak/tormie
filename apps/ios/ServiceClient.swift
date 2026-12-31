@@ -1747,7 +1747,10 @@ struct ServiceClient: Sendable {
   }
   func reviewPerson(_ card: PersonCard, profile: PersonProfile?, key: UUID) async throws -> PersonCard {
     var data: [String:Any] = [:]
-    if !card.id.isEmpty { data["card_id"] = card.id }
+    if !card.id.isEmpty {
+      data["card_id"] = card.id
+      if card.state == "saved" { data["expected_revision"] = card.target?.revision }
+    }
     else if let target = card.target {
       data["target"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(target))
     }
@@ -1760,6 +1763,7 @@ struct ServiceClient: Sendable {
   }
   func reviewMemoryCard(_ card: MemoryCard, action: String, profile: MemoryCardProfile? = nil, key: UUID) async throws -> MemoryCard {
     var data: [String: Any] = ["card_id": card.id]
+    if card.state == "saved" { data["expected_revision"] = card.target?.revision }
     if let profile { data["profile"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) }
     let result: MemoryCard = try await request("personal-memory/cards/" + action,
       method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
@@ -1769,6 +1773,7 @@ struct ServiceClient: Sendable {
   }
   func reviewCollectionCard(_ card: CollectionCard, action: String, profile: CollectionCardProfile? = nil, key: UUID) async throws -> CollectionCard {
     var data: [String: Any] = ["card_id": card.id]
+    if card.state == "saved" { data["expected_revision"] = card.target?.revision }
     if let profile { data["profile"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) }
     let result: CollectionCard = try await request("library/collections/cards/" + action,
       method: "POST", body: json(data), idempotency: key.uuidString, timeout: 20)
@@ -1777,8 +1782,9 @@ struct ServiceClient: Sendable {
     return result
   }
   func undoPerson(_ card: PersonCard, key: UUID) async throws -> PersonCard {
+    guard let revision = card.target?.revision else { throw WorkspaceError.invalidResponse }
     let result: PersonCard = try await request("library/contacts/undo", method: "POST",
-      body: json(["card_id": card.id]), idempotency: key.uuidString, timeout: 20)
+      body: json(["card_id": card.id, "expected_revision": revision]), idempotency: key.uuidString, timeout: 20)
     guard result.id == card.id, result.state == "saved" else { throw WorkspaceError.invalidResponse }
     return result
   }

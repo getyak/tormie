@@ -24,7 +24,7 @@ export async function chatToolsFixture(respond, options = {}) {
  const remoteURL=`http://127.0.0.1:${remote.address().port}/mcp`;
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
  config.connections={timeout_ms:2000,test_network:{allow_loopback:true}};
- config.ai={...config.ai,enabled:true,base_url:'https://synthetic-provider.invalid/v1',model:'synthetic',key:'synthetic-provider-only',input_budget:options.input_budget??18000,output_tokens:options.output_tokens??128,timeout_ms:5000};
+ config.ai={...config.ai,enabled:true,base_url:'https://synthetic-provider.invalid/v1',model:'synthetic',key:'synthetic-provider-only',input_budget:options.input_budget??config.ai.input_budget,output_tokens:options.output_tokens??128,timeout_ms:5000};
  const call=(name,args)=>({content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}]});
  const app=createApplication({config,fetchImpl:async(url,options)=>{
   if(!String(url).startsWith('https://synthetic-provider.invalid/'))return fetch(url,options);

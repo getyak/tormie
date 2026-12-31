@@ -8,7 +8,7 @@ const policyFields = [
   'memory_space_version','space_version','tools_authorized','builtin_tools_only',
   'card_tool_grant','conversation_tool_grant','capability_manifest','privacy_disclosure_version',
   'tool_origin','workspace_selection','workspace_tools_authorized','note_research','analyze_images',
-  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards','contact_cards','reminder_cards','answer_view_v1','note_edit_review'
+  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards','contact_cards','reminder_cards','reminder_card_states','personal_memory_allowed','answer_view_v1','note_edit_review'
 ];
 
 export function nativeConversation(input) {
@@ -28,7 +28,9 @@ export class DshSessions {
       'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
       'connection_grants','markdown_workspace_grants','library_settings','library_page_access','agent_page_grants','collection_settings','conversation_contexts',
       'agent_capability_selection','portable_skills','portable_skill_versions'];
-    for(const table of [...policies,'records','messages']){
+    // A restored provider log must not retain a card edited since its turn.
+    for(const table of [...policies,'records','messages','contact_cards','collection_cards',
+      'personal_memory_cards','collection_events','agent_tasks','personal_items','personal_settings']){
       if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;
       for(const action of policies.includes(table)?['INSERT','UPDATE','DELETE']:['UPDATE','DELETE']){
         const source=action==='INSERT'?'NEW':'OLD';

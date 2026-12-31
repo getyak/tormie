@@ -2966,6 +2966,28 @@ test('Main schedule cards open the reviewed task and follow external task change
  await page.waitForFunction(()=>!document.querySelector('.task-card'));
 });
 
+test('enabling a schedule stops when a different version is fetched before confirmation',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const draft={id:ids.record,title:'Original task',state:'draft',version:1,timezone:'UTC',
+   rrule:'DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1',scheduled_at:'2099-12-01T09:00:00Z'};
+  syntheticMessages[0].schedule_cards=[draft];
+  const original=window.request;
+  window.taskWrites=0;
+  window.request=async(path,options={})=>{
+   if(path!=='/agents/tormie/tasks/'+ids.record)return original(path,options);
+   if(options.method==='PUT')window.taskWrites++;
+   return {task:{...draft,title:'Revised task',version:2,prompt:'Different instructions.',pending_review:true}};
+  };
+  await makeChat({}).open({});
+ });
+ const card=page.locator('.task-card');
+ await card.locator('[data-task-action="enable"]').click();
+ await card.locator('.task-card-conflict').waitFor();
+ assert.equal(await page.evaluate(()=>window.taskWrites),0);
+ assert.match(await card.innerText(),/Revised task/);
+});
+
 test('a schedule card can inspect, enable, pause and edit the task in place with its version checked',async t=>{
  const {page}=await fixture(t);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));

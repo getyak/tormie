@@ -71,6 +71,7 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
     }
     if(action==='save'&&!profile.name){editing=true;draw();root.querySelector('input').focus();return;}
     const body=action==='undo'?{card_id:card.id}:card.id?{card_id:card.id}:card.target?{target:card.target}:{};
+    if(card.id&&card.state==='saved')body.expected_revision=card.target.revision;
     if(action==='save')body.profile=profile;
     busy=true;
     for(const el of form.elements)el.disabled=true;

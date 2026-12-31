@@ -4,8 +4,8 @@ import {fail} from './store.mjs';
 import {privateMaterial} from './personal-memory-tools.mjs';
 const uuid=z.string().uuid();
 const proposal=z.strictObject({value:z.string().trim().min(1).max(500),section:z.enum(['now','ongoing']),scope:z.string().trim().max(80).optional(),until:z.string().datetime({offset:true}).optional()});
-const save=z.strictObject({card_id:uuid,profile:proposal});
-const cardID=z.strictObject({card_id:uuid});
+const cardID=z.strictObject({card_id:uuid,expected_revision:z.number().int().positive().optional()});
+const save=cardID.extend({profile:proposal});
 const missing=()=>fail(404,'memory_card_missing','This Memory card is unavailable.');
 const changed=()=>fail(409,'memory_card_changed','This Memory card changed. Refresh before saving.');
 function normalize(input){
@@ -49,14 +49,8 @@ export class PersonalMemoryCards{
   return {...card,profile:{value:current.value,section:current.section,...(current.scope?{scope:current.scope}:{}),...(current.until?{until:current.until}:{})},target:{id:current.id,revision:current.revision},previous:null};
  }
  cards(user,message){return this.db.prepare('SELECT data FROM personal_memory_cards WHERE user_id=? AND message_id=? ORDER BY rowid').all(user,message).map(row=>this.refresh(user,JSON.parse(row.data)));}
- recent(user,conversationId,limit=3){
-  return this.db.prepare(`SELECT mc.data FROM personal_memory_cards mc
-    JOIN messages m ON m.id=mc.message_id AND m.user_id=mc.user_id
-    WHERE mc.user_id=? AND m.conversation_id=? AND m.role='assistant'
-    ORDER BY mc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(row=>this.refresh(user,JSON.parse(row.data)));
- }
  update(user,card){this.db.prepare('UPDATE personal_memory_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(card),user,card.id);return card;}
- current(user,id){return this.db.prepare("SELECT id,revision,value,section,scope,until FROM personal_items WHERE user_id=? AND id=? AND status='active'").get(user,id);}
+ current(user,id){return this.db.prepare("SELECT id,revision,value,section,scope,until FROM personal_items WHERE user_id=? AND id=? AND status='active' AND (until IS NULL OR until>?)").get(user,id,new Date().toISOString());}
  decide(user,action,value,key){
   if(!['save','dismiss','undo'].includes(action))fail(400,'invalid_memory_card','Choose a Memory card action.');
   const parsed=(action==='save'?save:cardID).safeParse(value);
@@ -65,7 +59,8 @@ export class PersonalMemoryCards{
   return this.memory.store.receipt(user,'personal-memory-card:'+action,key,input,()=>{
    const row=this.db.prepare('SELECT * FROM personal_memory_cards WHERE user_id=? AND id=?').get(user,input.card_id);
    if(!row)missing();
-   const card=JSON.parse(row.data);
+   const card=this.refresh(user,JSON.parse(row.data));
+   if(action!=='dismiss' && input.expected_revision!==card.target?.revision)changed();
    if(action==='dismiss'){
     if(card.state==='dismissed')return card;
     if(card.state!=='pending')changed();
@@ -77,22 +72,24 @@ export class PersonalMemoryCards{
     if(cleaned.error)fail(400,'invalid_memory',cleaned.error);
     const profile=cleaned.profile;
     if(card.state==='pending'){
-     this.memory.edit(user,{action:'save',...profile});
-     const saved=this.db.prepare("SELECT id,revision FROM personal_items WHERE user_id=? AND status='active' AND value=? AND section=? AND COALESCE(scope,'')=? AND COALESCE(until,'')=? ORDER BY updated DESC,rowid DESC LIMIT 1").get(user,profile.value,profile.section,profile.scope||'',profile.until||'');
+     const id=this.memory.edit(user,{action:'save',...profile});
+     const saved=this.current(user,id);
      if(!saved)missing();
      return this.update(user,{...card,state:'saved',profile,target:{id:saved.id,revision:saved.revision},previous:null});
     }
     const current=this.current(user,card.target.id);
     if(!current||current.revision!==card.target.revision)fail(409,'memory_changed','Memory changed. Reload it before saving.');
     this.memory.edit(user,{action:'save',id:current.id,revision:current.revision,...profile});
-    return this.update(user,{...card,state:'saved',profile,target:{id:current.id,revision:current.revision+1},previous:card.profile});
+    const saved=this.current(user,current.id);
+    if(saved.revision===current.revision)return card;
+    return this.update(user,{...card,state:'saved',profile,target:{id:current.id,revision:saved.revision},previous:card.profile});
    }
    if(card.state!=='saved'||!card.previous)fail(409,'memory_unchanged','There is no earlier Memory version to restore.');
    const current=this.current(user,card.target.id);
    if(!current||current.revision!==card.target.revision)fail(409,'memory_changed','Memory changed. Reload it before restoring.');
    const previous=card.previous;
    this.memory.edit(user,{action:'save',id:current.id,revision:current.revision,...previous});
-   return this.update(user,{...card,state:'saved',profile:previous,target:{id:current.id,revision:current.revision+1},previous:null});
+   return this.update(user,{...card,state:'saved',profile:previous,target:{id:current.id,revision:this.current(user,current.id).revision},previous:null});
   });
  }
 }
