@@ -2152,9 +2152,15 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(message.role==='assistant'&&Array.isArray(message.place_cards)&&!message.evidence_withheld){
         const owner=copy(bound),token=epoch;
         for(const card of message.place_cards){
-          const panel=renderPlaceCard(card,{onOpen:source=>{
-            if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
-          }});
+          if(!card?.id)continue;
+          let panel=retained?.row.querySelector(':scope > .place-card[data-place-card-id="'+CSS.escape(card.id)+'"]');
+          if(panel?.updateCard){panel.updateCard(card);}
+          else{
+            panel=renderPlaceCard(card,{onOpen:source=>{
+              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)})).catch(error=>{if(current(owner,token))announce(error.message,true);});
+            }});
+            if(panel)panel.dataset.placeCardId=card.id;
+          }
           if(panel)row.append(panel);
         }
       }

@@ -318,3 +318,10 @@ Checks: the reminder browser E2E now sends a follow-up after saving a reminder a
 The native iPhone client now builds the same bounded `reminder_card_states` field when creating a chat message: it scans up to eight recent assistant reminder cards, checks the shared `RecordReminders` local store for an active scheduled reminder, falls back to the per-account UserDefaults dismissed flag, and otherwise reports `pending`. `ServiceClient.messageBody` includes the field only for AI-requesting messages, and `WorkspaceStore` passes it when freezing the queued message body so retries keep the snapshot. This lets iPhone users' local reminder decisions reach the next model turn on the same owner-data envelope as Web/Mac without creating any server reminder.
 
 Checks: `ServiceClient` compiles with `ChatTimelineTests` (**42 checks, 0 failures**), including that AI-requesting message bodies serialize `reminder_card_states` while non-AI messages omit the field; `swiftc -parse` passes on `WorkspaceStore.swift` and `ServiceClient.swift`. Simulator delivery and a full app typecheck remain open.
+
+
+## Twenty-fifth pass — Place cards keep open rows across refresh
+
+`renderPlaceCard` previously rebuilt its rows on every projection update, so a background message refresh collapsed any expanded place and lost the reader's position. The card now keeps its current data, records open place IDs before redrawing, restores matching `open` rows, exposes `updateCard`, and `account-conversation` reuses mounted place cards across message refreshes like the other card types. No server data or network behavior changed.
+
+Checks: the browser place test now expands a place, opens a note, then pushes a synthetic assistant message and calls `chat.refresh()`; it asserts the expanded `details.place-row[open]` and both note buttons remain. It passes in the main workspace and PR worktree (about 1 s).

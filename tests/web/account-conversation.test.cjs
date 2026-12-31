@@ -3153,6 +3153,13 @@ test('place cards expand saved notes and open the exact cited version',async t=>
  assert.equal(source.record_id,'11111111-1111-4111-8111-111111111111');
  assert.equal(source.version,3);
  assert.equal(source.quote,'A quiet morning in Kyoto.');
+ await page.evaluate(async()=>{
+  syntheticMessages.push({id:crypto.randomUUID(),role:'assistant',text:'Another quiet note.',status:'complete',created_at:'2026-12-31T04:00:00Z'});
+  await chat.refresh();
+ });
+ await page.getByText('Another quiet note.',{exact:true}).waitFor({timeout:5000});
+ assert.equal(await card.locator('details.place-row[open]').count(),1);
+ assert.equal(await card.locator('.place-note').count(),2);
  assert.deepEqual(errors,[]);
 });
 
