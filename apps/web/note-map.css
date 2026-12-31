@@ -160,7 +160,8 @@ dialog.note-map {
 }
 @media (max-width:759px) {
   .nm-top,.nm-foot {gap:7px;padding:0 12px;height:62px;background:#f6f8f4}
-  .nm-top button,.nm-legend button,.nm-camera button {min-width:38px;min-height:40px}
+  .nm-top button,.nm-legend button,.nm-camera button,.nm-sheet header button {min-width:44px;min-height:44px}
+  .nm-sheet button[data-nm=original] {min-height:44px}
   .nm-name {font-size:14px;gap:6px}
   .nm-direction {padding:0}
   .nm-direction::before,.nm-path {display:none}
@@ -181,13 +182,17 @@ dialog.note-map {
   .nm-top {gap:3px;padding:0 8px}
   .nm-legend button {padding:5px;gap:4px}
   .nm-legend button:not(:first-child):before {width:12px}
-  .nm-camera button {min-width:32px}
-  .nm-camera button:last-child {width:32px}
+  .nm-camera button {min-width:44px}
+  .nm-camera button:last-child {width:44px}
+}
+@media (max-width:380px) {
+  .nm-legend button:not(:first-child):before {display:none}
 }
 @media (max-width:365px) {
-  .nm-name,.nm-legend button:not(:first-child):before {display:none}
+  .nm-name {display:none}
   .nm-legend button {padding-inline:4px}
   .nm-foot {padding:0 4px}
+  .nm-camera button[data-nm=fit] {display:none}
 }
 @media (prefers-reduced-motion:reduce) {
   .note-map * {transition:none!important;animation:none!important}
