@@ -581,7 +581,7 @@ export class CardTools {
     const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
     const defaultTimeZone = typeof extra.contextTimeZone === 'string' && validTimeZone(extra.contextTimeZone) ? extra.contextTimeZone : 'UTC';
     const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : defaultTimeZone;
-    const timeClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
+    const timeClue = !extra.words && !extra.seedRefs && !extra.ignoreTimeClue && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
     const queryText = timeClue ? timeClue.query : rawQuery;
@@ -986,18 +986,36 @@ export class CardTools {
   search(user, args, scope, budget, excludedSources, contextTimeZone) {
     const mode = args.mode;
     const auto = mode === undefined || mode === 'auto';
+    let result;
     if (auto && args.cursor != null) {
-      try { return this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
+      try { result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
       catch (error) {
         if (error.code !== 'invalid_card_cursor') throw error;
-        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
+        try { result = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
         catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
       }
+    } else {
+      result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
+      if (auto && !result.items.length && args.cursor == null && String(args.query ?? args.q ?? '').trim()) {
+        const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
+        if (fallback.items.length) result = { ...fallback, fallback_from: 'auto' };
+      }
     }
-    const result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
-    if (!auto || result.items.length || args.cursor != null || !String(args.query ?? args.q ?? '').trim()) return result;
-    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
-    return fallback.items.length ? { ...fallback, fallback_from: 'auto' } : result;
+    if (result.items.length || args.cursor != null || !['auto', 'hybrid'].includes(mode ?? 'auto')) return result;
+    const raw = String(args.query ?? args.q ?? '').trim();
+    const filtersInput = args.filters && typeof args.filters === 'object' && !Array.isArray(args.filters) ? args.filters : null;
+    const explicitDates = Boolean(filtersInput && ['captured_at','created_at','updated_at','relative'].some(key => filtersInput[key] !== undefined));
+    if (!raw || explicitDates) return result;
+    const timeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone
+      : typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC';
+    if (!parseRelativeTimeQuery(raw, { timeZone })?.explicit) return result;
+    const contentOptions = { excludedSources, contextTimeZone, ignoreTimeClue: true };
+    let content = this.query(user, args, scope, budget, contentOptions);
+    if (auto && !content.items.length) {
+      const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, contentOptions);
+      if (fallback.items.length) content = { ...fallback, fallback_from: 'auto' };
+    }
+    return content.items.length ? { ...content, time_clue_fallback: 'content_date' } : result;
   }
   onDate(user, args, scope, budget, excludedSources, contextTimeZone) {
     const timezone = args.timezone ?? args.filters?.timezone ?? (typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC'), formatter = timezoneFormatter(timezone);
