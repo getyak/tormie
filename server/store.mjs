@@ -156,8 +156,8 @@ export class Store {
         this.indexTags(record);
       }
     });
-    installNoteIndex(this);
     installPlaces(this);
+    installNoteIndex(this);
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
@@ -612,7 +612,7 @@ export class Store {
     if (!q) return filter;
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     if (match === 'keywords') {
-      const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
+      const text = noteFeedTextFilter(this, user, q, { spelling: !exact, includePlaces: filter.includePlaces });
       const mediaKind = mediaQueryKind(q), mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
       const mixed = mixedMediaQuery(q);
       const branches = text.where.length ? ['(' + text.where.join(' AND ') + ')'] : [];
@@ -621,7 +621,7 @@ export class Store {
       const parameters = [...text.parameters, ...(place && text.where.length ? place.parameters : [])];
       let spelling = text.spelling;
       if (mixed) {
-        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact });
+        const mixedText = noteFeedTextFilter(this, user, mixed.terms.join(' '), { spelling: !exact, includePlaces: filter.includePlaces });
         const mixedMedia = mediaCondition(mixed.mediaKind, 'records.assets');
         if (mixedMedia && mixedText.where.length) {
           branches.push('((' + mixedText.where.join(' AND ') + ') AND ' + mixedMedia + ')');
@@ -753,8 +753,8 @@ export class Store {
   async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null, mediaKind = null }) {
     const { q, where, args, responseScope } = filter;
     const initialPosition = position;
-    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
-    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
+    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false, includePlaces:filter.includePlaces });
+    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false, includePlaces:filter.includePlaces });
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     const spellingOnly = `(${fuzzy.where.join(' AND ')}) AND NOT ((${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''})`;
     const order = `ORDER BY captured_at ${direction},id ${direction} LIMIT 192`;
@@ -794,7 +794,7 @@ export class Store {
   conceptRecordPage(user, filter, { concept, mediaKind = null, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
     if (!concept) return null;
     const { where, args, responseScope } = filter;
-    const condition = noteFeedConceptFilter(concept);
+    const condition = noteFeedConceptFilter(concept, { includePlaces: filter.includePlaces });
     const mediaSql = mediaKind ? mediaCondition(mediaKind, 'records.assets') : null;
     const matchWhere = [...where, condition.where, ...(mediaSql ? [mediaSql] : [])];
     const values = [...args, ...condition.parameters];
