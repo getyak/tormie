@@ -254,3 +254,9 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Mobile dark bright-surface heuristic at 390px over Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions: no unintended light panels and no horizontal overflow.
 - 320px secondary pages in light and dark: Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions report 0 low-contrast text and 0 horizontal overflow.
 - Films at 320px in light and dark: two-column gallery, 288px Add film form and film detail all report 0 low-contrast text and 0 horizontal overflow.
+
+## Wrap-up
+
+- **Scope delivered.** Shared Web/Mac account workspace visual language: semantic light/dark paper and ink tokens, display serif page titles, quiet controls and unified empty states across Notes, Chat, Calendar, Library (including Films, Spaces and Memory), Places, Settings, Agents, Connections & Skills, Share studio, Trash, the first-run guide and dialogs.
+- **Evidence.** The thirty passes above record each fix and its regression checks; the coverage confirmations record clean light/dark and multi-width sweeps at 320, 390, 768 and 1440px. Checks run in the final passes include `npm run check`, `tests/web/capability-settings.test.cjs` (45/45) and `tests/web/settings-refinement.test.cjs` (17/17).
+- **Documented boundaries.** Native iOS SwiftUI visual verification (no simulator runtime available here), a rebuilt Mac app window pass, a manual appearance override, rendered share-image canvas themes, live Places basemap tiles and legacy non-desktop services keeping their light layout remain outside the verified scope.
