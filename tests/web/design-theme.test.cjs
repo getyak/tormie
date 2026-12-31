@@ -546,7 +546,7 @@ test('Places browsing and editor keep 44px touch targets on narrow phones', asyn
     const smallControls = selector => page.evaluate(selector => {
       const root = document.querySelector(selector);
       if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
-      return [...root.querySelectorAll('button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(node => {
+      return [...root.querySelectorAll('button, summary, .places-editor-role label, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(node => {
         const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
         return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
       }).map(node => {
