@@ -230,11 +230,12 @@ try {
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
-  store.library.collections.write(owner,'put',{category:'film',title:'桂花茶之夜',summary:'林知秋推荐的电影',fields_json:JSON.stringify({status:'Want to watch'})},'owner');
+  store.library.collections.write(owner,'put',{category:'film',title:'桂花茶之夜',summary:'林知秋推荐的生日礼物电影',fields_json:JSON.stringify({status:'Want to watch'})},'owner');
   const collectionCases=[
     ['原名','林知秋',['collection']],
     ['别名','小秋',['collection']],
     ['关系','跑友',['collection']],
+    ['概念','birthday gift',['collection']],
     ['无此条目','小秋 咖啡',[]]
   ];
   const collectionResults=collectionCases.map(([type,query,expected])=>{

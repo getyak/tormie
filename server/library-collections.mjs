@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {noteFilterTerms} from '../apps/web/note-filter-terms.mjs';
-import {aliasQueryPlan} from './card-search.mjs';
+import {aliasQueryPlan, conceptQuery, matchConceptLayer} from './card-search.mjs';
 import {fail} from './store.mjs';
 import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
 
@@ -277,11 +277,18 @@ export class LibraryCollections {
     };
     const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(aliasPlan?.query||query):null;
     const haystack=group=>normalize([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
-    const matchesSearch=group=>!search||literalHit(group)||(fallback&&fallback.every(term=>haystack(group).includes(term)));
+    const rawHaystack=group=>[group.title,...group.events.map(e=>e.summary+' '+e.fields)].join('\n');
+    const fallbackHit=group=>Boolean(fallback&&fallback.every(term=>haystack(group).includes(term)));
+    const directMatch=group=>!search||literalHit(group)||fallbackHit(group);
+    const hasDirect=search?[...groups.values()].some(directMatch):true;
+    const concept=search?conceptQuery(aliasPlan?.query||query):null;
     const counts=new Map(),matches=[],filmCounts={all:0,'Want to watch':0,Watching:0,Watched:0};
     for(const group of groups.values()){
       counts.set(group.category,(counts.get(group.category)||0)+1);
-      if(!matchesSearch(group))continue;
+      const direct=directMatch(group);
+      const conceptMatch=!direct&&!hasDirect&&concept?matchConceptLayer(rawHaystack(group),[],concept):null;
+      if(!direct&&!conceptMatch)continue;
+      if(conceptMatch)group.match_kind='concept';
       group.events.sort((a,b)=>Number(b.actor==='contact')-Number(a.actor==='contact')||b.occurred_at.localeCompare(a.occurred_at));
       if(group.category==='film'){
         group.film=filmOverview(group.events);
@@ -299,7 +306,7 @@ export class LibraryCollections {
     const items=[];
     let bytes=0;
     for(const item of list.slice(offset,offset+limit)){
-      const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{})};
+      const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{}),...(item.match_kind?{match_kind:item.match_kind}:{})};
       bytes+=Buffer.byteLength(json(data));
       if(actor!=='owner'&&items.length&&bytes>22000)break;
       items.push(data);

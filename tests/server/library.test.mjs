@@ -487,6 +487,12 @@ test('structured collection entries resolve saved People aliases and relationshi
   assert.deepEqual(browse('跑友').map(item=>item.title),['桂花茶之夜']);
   assert.equal(browse('小秋 咖啡').length,0);
   assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
+  library.collections.write(user,'put',{
+    category:'book',title:'生日备忘',summary:'生日准备的伴手礼',fields_json:JSON.stringify({status:'Reading'})
+  },'owner');
+  const books=library.collections.browse(user,{query:'birthday souvenir',category:'book'},library.collections.types(user),'owner').items;
+  assert.deepEqual(books.map(item=>item.title),['生日备忘']);
+  assert.equal(books[0].match_kind,'concept');
   library.collections.settings(user,{mode:'off'});
   assert.equal(browse('小秋').length,0);
   assert.deepEqual(browse('林知秋').map(item=>item.title),['桂花茶之夜']);
