@@ -27,6 +27,10 @@ test('extractAttachmentText reads text-like files, Flate PDFs and CID ToUnicode 
   const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length ' + Buffer.byteLength(content) + ' >>\nstream\n' + content + '\nendstream\nendobj\n2 0 obj\n<< /Length ' + Buffer.byteLength(cmap) + ' >>\nstream\n' + cmap + '\nendstream\nendobj\n%%EOF');
   assert.deepEqual(extractAttachmentText({ filename: 'cid.pdf', mimeType: 'application/pdf', bytes: pdf }), { provider: 'pdf-text', text: '青柠' });
   assert.deepEqual(extractAttachmentText({ filename: 'empty.pdf', mimeType: 'application/pdf', bytes: pdfWithContent('BT ( ) Tj ET') }), null);
+  const brokenPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\nnot-zlib\nendstream\nendobj');
+  assert.equal(extractAttachmentText({ filename: 'broken.pdf', mimeType: 'application/pdf', bytes: brokenPdf }), null);
+  const brokenZip = Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(48, 0xff)]);
+  assert.equal(extractAttachmentText({ filename: 'broken.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', bytes: brokenZip }), null);
 });
 
 
@@ -74,6 +78,8 @@ test('PDF attachment text is searchable and scoped like other attachments', t =>
   const store = new Store(directory), tools = new CardTools(store);
   t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
   const user = store.createUser('pdf-text@example.invalid', 'synthetic-password').id;
+  const broken = store.createAsset(user, { filename: 'broken.pdf', mimeType: 'application/pdf', bytes: Buffer.from('%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\nnot-zlib\nendstream\nendobj') });
+  assert.equal(store.db.prepare('SELECT count(*) AS count FROM asset_texts WHERE asset_id=?').get(broken.id).count, 0);
   const asset = store.createAsset(user, { filename: 'report.pdf', mimeType: 'application/pdf', bytes: pdfWithContent('BT /F1 12 Tf (Synthetic mangrove PDF report) Tj ET', true) });
   const note = store.createRecord(user, { text: '报告归档', kind: 'file', assets: [asset] }, 'pdf-note');
   assert.equal(store.db.prepare('SELECT provider FROM asset_texts WHERE asset_id=?').get(asset.id).provider, 'pdf-text');

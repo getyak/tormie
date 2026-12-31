@@ -238,13 +238,17 @@ export function extractAttachmentText({ filename, mimeType, bytes } = {}) {
   const mime = String(mimeType ?? '').split(';')[0].trim().toLowerCase();
   const name = String(filename ?? '');
   if (mime === 'application/pdf' || /\.pdf$/iu.test(name)) {
-    const text = extractPdfText(bytes);
-    return text ? { provider: 'pdf-text', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    try {
+      const text = extractPdfText(bytes);
+      return text ? { provider: 'pdf-text', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    } catch { return null; }
   }
   if (officeTypes.has(mime) || officeExtension.test(name)) {
     if (bytes.length > MAX_PDF_BYTES) return null;
-    const text = extractOfficeText(bytes);
-    return text ? { provider: 'office-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    try {
+      const text = extractOfficeText(bytes);
+      return text ? { provider: 'office-xml', text: [...text].slice(0, MAX_CHARS).join('') } : null;
+    } catch { return null; }
   }
   if (!textTypes.has(mime) && !textExtension.test(name)) return null;
   let text;

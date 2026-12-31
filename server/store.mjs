@@ -1117,11 +1117,13 @@ export class Store {
     return result.changes > 0;
   }
   captureAssetText(user, id, bytes) {
-    const asset = this.asset(user, id);
-    const extracted = extractAttachmentText({ filename: asset.filename, mimeType: asset.mime_type, bytes });
-    if (!extracted) return null;
-    this.saveAssetText(user, id, extracted.provider, extracted.text);
-    return extracted;
+    try {
+      const asset = this.asset(user, id);
+      const extracted = extractAttachmentText({ filename: asset.filename, mimeType: asset.mime_type, bytes });
+      if (!extracted) return null;
+      this.saveAssetText(user, id, extracted.provider, extracted.text);
+      return extracted;
+    } catch { return null; }
   }
   createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
     if (typeof filename !== 'string' || !filename || filename.length > 512 || /[\r\n\0]/.test(filename)) fail(400, 'invalid_filename', 'Use a short original filename.');
