@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../../server/store.mjs';
+import { LibraryPages } from '../../server/library-pages.mjs';
+import { pageTools } from '../../packages/knowledge/page-tools.mjs';
+
+test('page list query matches page content in blocks and HTML and returns an excerpt', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-page-search-'));
+  const store = new Store(directory), pages = new LibraryPages(store);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('page-search@example.invalid', 'synthetic-password').id;
+  const tool = action => pageTools.find(item => item.action === action);
+  const create = (title, format, text) => pages.execute(user, tool('create'), { title, format, content: text }, { key: randomUUID() }).id;
+  const html = create('季度回顾', 'html', '<h1>预算规划</h1><p>报销流程说明会 &amp; 附件</p>');
+  const blocks = create('旅行清单', 'blocks', JSON.stringify([{ type: 'heading', text: '青岛行程' }, { type: 'text', text: '记得带充电器' }]));
+  const list = query => pages.execute(user, tool('list'), query === undefined ? {} : { query }).items;
+  assert.equal(list().length, 2);
+  assert.deepEqual(list('报销流程').map(item => item.id), [html]);
+  const htmlHit = list('预算规划')[0];
+  assert.equal(htmlHit.id, html);
+  assert.match(htmlHit.match_excerpt, /预算规划/);
+  assert.deepEqual(list('充电器').map(item => item.id), [blocks]);
+  assert.match(list('充电器')[0].match_excerpt, /充电器/);
+  assert.deepEqual(list('青岛 充电器').map(item => item.id), [blocks]);
+  assert.deepEqual(list('预算 附件').map(item => item.id), [html]);
+  assert.deepEqual(list('不存在的词'), []);
+  assert.equal(list('充电器')[0].content, undefined);
+});

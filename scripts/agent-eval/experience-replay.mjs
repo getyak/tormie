@@ -11,6 +11,8 @@ import {CardTools} from '../../server/card-tools.mjs';
 import {createNoteLinks} from '../../server/note-links.mjs';
 import {RunService} from '../../server/runs.mjs';
 import {searchCuratedMemory} from '../../server/memory-search.mjs';
+import {LibraryPages} from '../../server/library-pages.mjs';
+import {pageTools} from '../../packages/knowledge/page-tools.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'tormie-recall-'));
 const store=new Store(directory);
@@ -200,6 +202,32 @@ try {
   }
   const timeRange={hit:timeHit,total:timeTotal,extra:timeExtra,positive:timePositive,complete:timeComplete,
     results:timeRangeResults};
+  const pageStorePages=new LibraryPages(store), pageTool=action=>pageTools.find(item=>item.action===action);
+  const pageCreate=(title,format,text)=>pageStorePages.execute(owner,pageTool('create'),{title,format,content:text},{key:randomUUID()}).id;
+  const htmlPage=pageCreate('季度回顾','html','<h1>预算规划</h1><p>报销流程说明会 &amp; 附件</p>');
+  const blockPage=pageCreate('旅行清单','blocks',JSON.stringify([{type:'heading',text:'青岛行程'},{type:'text',text:'记得带充电器'}]));
+  const pageCases=[
+    ['标题','季度回顾',[htmlPage]],
+    ['正文','报销流程',[htmlPage]],
+    ['多词','预算 附件',[htmlPage]],
+    ['块文本','充电器',[blockPage]],
+    ['无此页','不存在的词',[]]
+  ];
+  const pageResults=pageCases.map(([type,query,expected])=>{
+    const found=pageStorePages.execute(owner,pageTool('list'),{query}).items.map(item=>item.id);
+    return {type,query,expected,found};
+  });
+  let pageHit=0,pageTotal=0,pageReturned=0,pageExtra=0,pageComplete=0,pagePositive=0;
+  for(const row of pageResults){
+    const found=new Set(row.found);
+    pageTotal+=row.expected.length;
+    pageReturned+=found.size;
+    pageHit+=row.expected.filter(id=>found.has(id)).length;
+    pageExtra+=row.found.filter(id=>!row.expected.includes(id)).length;
+    if(row.expected.length){pagePositive++;if(row.expected.every(id=>found.has(id)))pageComplete++;}
+  }
+  const pages={hit:pageHit,total:pageTotal,returned:pageReturned,extra:pageExtra,
+    positive:pagePositive,complete:pageComplete};
   const memoryItems=[
     {id:'travel',title:'旅行偏好',text:'坐飞机时喜欢靠窗座位。'},
     {id:'drink',title:'饮品',text:'平时喝乌龙茶。'},
@@ -277,7 +305,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,pages,pageResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});
