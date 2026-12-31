@@ -766,9 +766,14 @@ export class CardTools {
       if (!place) return null;
       const haystack = [fold(text), ...tags.map(tag => fold(tag)), place].join('\n');
       const termsMatch = terms => terms?.length && terms.every(term => haystack.includes(term));
-      const terms = mixedMedia
-        ? termsMatch(mixedMedia.terms) ? mixedMedia.terms : null
-        : termsMatch(plan.literal) ? plan.literal : plan.segmented && termsMatch(plan.terms) ? plan.terms : null;
+      const mediaFree = terms => terms?.filter(term => mediaQueryKind(term) === null);
+      const matchPlan = candidate => {
+        const literal = mediaFree(candidate?.literal);
+        if (termsMatch(literal)) return literal;
+        const segmented = candidate?.segmented ? mediaFree(candidate.terms) : null;
+        return termsMatch(segmented) ? segmented : null;
+      };
+      const terms = matchPlan(plan) || matchPlan(aliasPlan);
       if (!terms) return null;
       const placeTerm = terms.find(term => place.includes(term));
       if (!placeTerm) return null;
