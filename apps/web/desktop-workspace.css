@@ -279,7 +279,7 @@
   width: min(100%, var(--companion-width, 360px));
   max-width:100%;
   border-inline-start:1px solid var(--mac-line, #dce3d8);
-  box-shadow:-8px 0 28px #14291f14;
+  box-shadow:-12px 0 36px #14291f29;
 }
 .workspace[data-companion-full] > [data-card-discussion-slot] > .card-discussion-pane[open] {
   border:0;
@@ -292,7 +292,12 @@
   border:0;
   border-radius:0;
   padding:0;
-  background:rgb(19 34 27 / 6%);
+  background:rgb(16 28 22 / 22%);
+  backdrop-filter:blur(2px);
+}
+@media (prefers-color-scheme:dark) {
+  :root:has(.common-desktop-root) .companion-backdrop { background:rgb(0 0 0 / 46%); }
+  :root:has(.common-desktop-root) .workspace[data-card-discussion-layout=drawer] > [data-card-discussion-slot] > .card-discussion-pane[open] { box-shadow:-12px 0 36px #00000066; }
 }
 .companion-divider {
   position:absolute;
