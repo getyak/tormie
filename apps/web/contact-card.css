@@ -23,6 +23,9 @@
 .people-card footer button:hover {box-shadow:inset 0 0 0 1px currentColor}
 .people-card p {color:light-dark(#9e3522,#ffbaaa);font-size:13px}
 .cl>.people-card {margin:18px auto}
+:root :has(.common-desktop-root) .people-card {background:color-mix(in srgb,var(--paper,#fffefa) 96%,#558265);color:var(--ink,#232b25)}
+:root :has(.common-desktop-root) .people-card input,
+:root :has(.common-desktop-root) .people-card textarea {background:var(--paper,#fffefa);color:var(--ink,#232b25)}
 @media(pointer:coarse){.people-card footer button{min-height:44px}}
 .people-memory textarea {min-height:5.6em;max-height:18em;field-sizing:content;resize:vertical;line-height:1.5}
 .people-memory textarea:focus {outline:2px solid #548968;outline-offset:1px}

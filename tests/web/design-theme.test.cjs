@@ -329,6 +329,26 @@ test('Desktop inputs share readable placeholder ink in both appearances', async 
   assert.equal(dark.color, 'rgb(170, 182, 170)');
   assert.equal(dark.opacity, '1');
 });
+test('People cards follow desktop paper tokens in dark appearance', async t => {
+  const { page } = await desktop(t, { count: 1 });
+  await page.addStyleTag({ url: '/contact-card.css' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const colors = await page.evaluate(() => {
+    const card = document.createElement('section');
+    card.className = 'people-card';
+    card.innerHTML = '<form><input name="name" value="Synthetic"></form>';
+    document.querySelector('.common-desktop-root').append(card);
+    return {
+      ink: getComputedStyle(card).color,
+      inputBg: getComputedStyle(card.querySelector('input')).backgroundColor,
+      inputInk: getComputedStyle(card.querySelector('input')).color,
+    };
+  });
+  assert.equal(colors.ink, 'rgb(238, 242, 234)');
+  assert.equal(colors.inputBg, 'rgb(32, 40, 33)');
+  assert.equal(colors.inputInk, 'rgb(238, 242, 234)');
+});
+
 
 
 test('Help popover and annotation writer follow dark appearance without light islands', async t => {
