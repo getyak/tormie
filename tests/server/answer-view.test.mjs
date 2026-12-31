@@ -186,6 +186,28 @@ test('duplicate passage references produce an actionable layout warning',()=>{
   assert.match(prepared.layout.warnings.find(w=>w.includes('s1: shown in 2 places')),/Show a cited passage once/);
 });
 
+test('a repaired ui_present spec replaces the warned draft before commit',()=>{
+  const turn=input();
+  const draft=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['one','two']},
+    one:{type:'Passage',props:{ref:'s1'}},
+    two:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(draft.status,'prepared');
+  assert.ok(draft.layout.warnings.some(w=>w.includes('s1: shown in 2 places')));
+  const repaired=prepare(turn,{root:'root',elements:{
+    root:{type:'Stack',props:{},children:['title','pick']},
+    title:{type:'Heading',props:{text:'Repaired reading page',level:1}},
+    pick:{type:'PassageList',props:{groups:[{id:'draft',label:'Draft',refs:['s1']}]}}
+  }});
+  assert.equal(repaired.status,'prepared');
+  assert.ok(!repaired.layout.warnings);
+  assert.ok(!turn.answer_view.spec.elements.one);
+  finishAnswer(store,'owner',turn,[source]);
+  assert.equal(turn.answer_view.spec.elements.title.props.text,'Repaired reading page');
+  assert.equal(turn.answer_view.refs.s1,ref.record_id+':2:derived_transcript');
+});
+
 test('Checklist binds unique boolean state keys and validates with the shared fixture',()=>{
   const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-checklist.json',import.meta.url),'utf8'));
   const {dates,...candidate}=view;

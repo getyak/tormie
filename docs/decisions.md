@@ -1,5 +1,9 @@
 # Decisions
 
+## 2027-01-01 — Shared SwiftUI card chrome on iPhone
+
+The five native chat card views now share one private `ChatCardChrome` modifier for paper surface, padding, tint and disabled state, plus one conflict-message helper, while keeping their labels, controls and accessibility identifiers. Web and server cards already share the action contract from the twenty-seventh pass. See the [quality record](generative-ui-quality-2026-12-31.md).
+
 ## 2027-01-01 — Reading labels, inline estimate caveat and final blind check
 
 Passage/group labels are 13px green (dates and captions weight 500), the reading fixture uses one labelled themes line and states the capture-date caveat in the open estimate section, and the optional disclosure is named Estimate assumptions. A fair two-reviewer blind comparison after these changes rated the composed view 89 and 87 vs prose 62 and 83; both preferred the composed view. See the [quality record](generative-ui-quality-2026-12-31.md).
