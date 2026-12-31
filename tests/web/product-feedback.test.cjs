@@ -26,6 +26,9 @@ test('feedback topics accept human phrases and normalize to stable server slugs'
  assert.notEqual(feedbackSubject('搜索后空白'),feedbackSubject('搜索没有结果'));
  assert.match(feedbackSubject('喜欢这个阅读页','positive-feedback'),/^praise-[0-9a-f]{8}$/);
  assert.equal(feedbackSubject('123 ideas'),'topic-123-ideas');
+ assert.equal(feedbackSubject('Search','positive-feedback'),'praise-search');
+ assert.notEqual(feedbackSubject('Praise search'),feedbackSubject('Search','positive-feedback'));
+ assert.equal(feedbackSubject('a'.repeat(80),'positive-feedback').length,64);
  assert.ok(feedbackSubject('a'.repeat(80)).length<=64);
 });
 
@@ -57,6 +60,15 @@ test('shared desktop settings open feedback with a human topic and return focus'
  const darkStyle=await dialog.evaluate(node=>{const style=getComputedStyle(node),button=getComputedStyle(node.querySelector('.solid-button')),note=getComputedStyle(node.querySelector('.dialog-note'));return {background:style.backgroundColor,color:style.color,buttonBackground:button.backgroundColor,buttonColor:button.color,noteBackground:note.backgroundColor};});
  assert.deepEqual(darkStyle,{background:'rgb(32, 40, 33)',color:'rgb(238, 242, 234)',buttonBackground:'rgb(156, 201, 168)',buttonColor:'rgb(32, 40, 33)',noteBackground:'rgb(42, 53, 44)'});
  await page.emulateMedia({colorScheme:'light'});
+ const close=await dialog.locator('.product-feedback-close').boundingBox();
+ assert.ok(close.width>=44&&close.height>=44);
+ for (const topic of ['   ','person@example.invalid','123 456 7890','https://example.invalid']){
+   await dialog.getByLabel('Topic',{exact:true}).fill(topic);
+   await dialog.getByRole('button',{name:'Send feedback',exact:true}).click();
+   await dialog.getByRole('alert').waitFor();
+   assert.equal(sent.length,0);
+ }
+ await dialog.getByLabel('Topic',{exact:true}).fill('搜索后空白');
  await dialog.getByRole('button',{name:'Send feedback',exact:true}).click();
  await dialog.getByText('Feedback sent.',{exact:true}).waitFor();
  assert.equal(sent.length,1);
@@ -76,4 +88,18 @@ test('feedback does not submit on open, rejects contact details locally and comp
  await page.getByLabel('Topic',{exact:true}).fill('quiet-reading');await page.getByLabel('Public summary',{exact:true}).fill('Contact person@example.invalid.');
  await page.getByRole('button',{name:'Send feedback',exact:true}).click();await page.getByRole('alert').filter({hasText:'public sentence'}).waitFor();assert.equal(posts,0);
  await page.getByLabel('Public summary',{exact:true}).fill('The reading controls are easy to use.');await page.getByLabel('Feedback type',{exact:true}).selectOption('positive-feedback');await page.getByRole('button',{name:'Send feedback',exact:true}).focus();await page.keyboard.press('Enter');await page.getByText('Feedback sent.',{exact:true}).waitFor();assert.equal(posts,1);
+});
+
+for (const transition of ['switch','retire']) test('account feedback closes on workspace '+transition,async t=>{
+ const {settingsFixture}=require('./helpers/quiet-settings.cjs');
+ const {page}=await settingsFixture(t,require('playwright').chromium,{device:true});
+ await page.locator('[data-product-feedback]').click();
+ const dialog=page.locator('dialog.product-feedback-dialog');
+ await dialog.locator('#feedbackSubject').fill('Synthetic unsent topic');
+ await page.evaluate(transition=>{
+   if(transition==='retire') desktop.retire();
+   else window.identity={...identity,userId:'10000000-0000-4000-8000-000000000002',generation:2};
+ },transition);
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/feedback').length),0);
 });

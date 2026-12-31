@@ -16,7 +16,8 @@ export function feedbackSubject(value, kind = 'broken-behavior') {
     const ascii = phrase.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     const candidate = /^[0-9]/.test(ascii) ? 'topic-' + ascii : ascii;
-    const bounded = candidate.slice(0, 64).replace(/-+$/g, '');
+    const prefix = kind === 'positive-feedback' ? 'praise-' : candidate.startsWith('praise-') ? 'topic-' : '';
+    const bounded = (prefix + candidate).slice(0, 64).replace(/-+$/g, '');
     if (slugPattern.test(bounded)) return bounded;
   }
   let hash = 0x811c9dc5;
@@ -47,11 +48,11 @@ export function openProductFeedback({ owner, dialog, request }) {
   kind.addEventListener('change', changed);
   form.onsubmit = async event => {
     event.preventDefault(); if (draft.pending || draft.sent) return;
-    if (draft.summary.trim() !== draft.summary || draft.summary.length < 5 || privateText(draft.summary)) { draft.error = say('feedback.summaryInvalid'); paint(); return; }
+    if (!draft.subject.trim() || privateText(draft.subject) || draft.summary.trim() !== draft.summary || draft.summary.length < 5 || privateText(draft.summary)) { draft.error = say('feedback.summaryInvalid'); paint(); return; }
     draft.pending = true; draft.error = ''; paint();
     const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 90000);
     try {
-      const subject = feedbackSubject(draft.subject || draft.summary, draft.kind);
+      const subject = feedbackSubject(draft.subject, draft.kind);
       const result = await request('/feedback', { method: 'POST', body: { action: 'feedback_file', kind: draft.kind, subject, summary: draft.summary, confirmed_summary: draft.summary }, idempotencyKey: draft.key, expectedUserID: owner, signal: controller.signal });
       if (result.filed !== true) throw new Error(say('feedback.unconfirmed'));
       draft.sent = true;
@@ -64,7 +65,7 @@ export function openProductFeedback({ owner, dialog, request }) {
 // Shared Web/Mac account settings no longer live inside the legacy workspace
 // dialog. Use one native modal, preserve the draft by owner, and return focus.
 export function openProductFeedbackDialog({ owner, request, trigger: opener = null }) {
-  for (const open of document.querySelectorAll('dialog.product-feedback-dialog[open]')) open.close();
+  for (const open of document.querySelectorAll('dialog.product-feedback-dialog')) { open.close(); open.remove(); }
   const sheet = document.createElement('dialog');
   sheet.className = 'product-feedback-dialog';
   sheet.setAttribute('aria-labelledby', 'productFeedbackTitle');
@@ -90,6 +91,7 @@ export function openProductFeedbackDialog({ owner, request, trigger: opener = nu
     if (!sheet.open) sheet.showModal();
   };
   sheet.addEventListener('close', () => {
+    if (!sheet.isConnected) return;
     sheet.remove();
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   }, { once: true });

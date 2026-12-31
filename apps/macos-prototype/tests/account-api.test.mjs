@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import {handleAccountAPI} from '../account-api.mjs';
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 function fixture(){const store={},calls=[];const account={epoch:7,store,session:{user:{id,email:'synthetic@example.test'}},current(epoch,s){return epoch===this.epoch&&s===this.store;},async signedInRequest(path,options,epoch){calls.push({path,options,epoch});return {synthetic:true};}};return {account,store,epoch:7,calls};}
+test('Mac account feedback forwards only the confirmed form and its stable receipt',async()=>{
+ const f=fixture(),body={action:'feedback_file',kind:'broken-behavior',subject:'search',summary:'Synthetic search issue.',confirmed_summary:'Synthetic search issue.'};
+ const request={...f,path:'/feedback',method:'POST',body,headers:{'Idempotency-Key':'synthetic-review','X-Tormie-Chat-Tools':'1'}};
+ await handleAccountAPI(request);
+ assert.deepEqual(f.calls[0],{path:'feedback',options:{method:'POST',body,receipt:'synthetic-review',chatTools:false},epoch:7});
+ for(const change of [{method:'GET'},{headers:{}},{body:{...body,action:'feedback_draft'}},{body:{...body,confirmed_summary:'Different'}},{body:{...body,context_ref:id}}]){
+  await assert.rejects(handleAccountAPI({...request,...change}));
+ }
+ assert.equal(f.calls.length,1);
+});
+
 test('T-10 the Mac bridge carries original guards only on their intended routes',async()=>{
  const f=fixture(),body={text:'Synthetic',sources:[{record_id:id,version:1}]};
  const voice={'X-Tormie-Voice-Jobs':id},guard={'X-Tormie-Require-Unrestored':'1'};

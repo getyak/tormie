@@ -21,7 +21,16 @@ function validateDerivedTextWrite(body) {
   if (typeof body.provider !== 'string' || !/^[a-z0-9-]{1,40}$/u.test(body.provider.trim())) throw fail(400, 'invalid_derived_text', 'Use a short provider label.');
   if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 120000) throw fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
 }
+function validateProductFeedback(body) {
+  if (!onlyKeys(body, ['action', 'kind', 'subject', 'summary', 'confirmed_summary']) ||
+      body.action !== 'feedback_file' || typeof body.summary !== 'string' || !body.summary.trim() ||
+      body.confirmed_summary !== body.summary || typeof body.subject !== 'string' || typeof body.kind !== 'string') {
+    throw fail('Review the feedback before sending it.');
+  }
+}
+
 const routes = [
+  ['POST', /^feedback$/, [], { checkBody: validateProductFeedback, chatTools: false, requiresReceipt: true }],
   ['GET|POST', /^reading-links$/],
   ['POST', /^reading-links\/revoke$/],
   ['GET|POST', /^personal-memory$/],
@@ -257,6 +266,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
         !/^[a-f0-9-]{36}(?:,[a-f0-9-]{36}){0,63}$/i.test(jobs)) throw fail('Choose the recordings for this message.');
     options.voiceJobs = jobs;
   }
+  if (policy.requiresReceipt && !options.receipt) throw fail('Use a stable request identity.');
   if (options.receipt !== undefined && (typeof options.receipt !== 'string' || !/^[\x21-\x7e]{1,200}$/.test(options.receipt))) throw fail('Use a valid stable request identity.');
   if (method === 'POST' && (pathname === 'assets' || (pathname === 'voice/transcribe' && (Buffer.isBuffer(body) || body instanceof Uint8Array)))) {
     if (!(Buffer.isBuffer(body) || body instanceof Uint8Array) || !body.length || body.length > MAX_ACCOUNT_ASSET_BYTES) throw fail('Choose an original file up to 32 MB.', 413);
