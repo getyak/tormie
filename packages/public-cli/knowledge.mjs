@@ -113,6 +113,16 @@ export function createKnowledgeClient(env = process.env, fetchImpl = fetch) {
   }
 
   async function read(command, input) {
+    if (command === 'search' && input && typeof input === 'object' && !Array.isArray(input)) {
+      let zone = 'UTC';
+      try {
+        const candidate = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (typeof candidate === 'string' && candidate.length <= 100 && !/^[+-]/.test(candidate)) zone = candidate;
+      } catch { /* keep UTC fallback */ }
+      if (input.filters === undefined) input = {...input, filters: {timezone: zone}};
+      else if (input.filters && typeof input.filters === 'object' && !Array.isArray(input.filters) && input.filters.timezone === undefined)
+        input = {...input, filters: {...input.filters, timezone: zone}};
+    }
     const {result} = await client.request('/card-tools/call', {method: 'POST', body: {name: actions[command], arguments: input}});
     if (!result || typeof result !== 'object' || Array.isArray(result) || Buffer.byteLength(JSON.stringify(result)) > 10_000) {
       throw new PreviewError('invalid_result', 'Tormie did not return a bounded source result. Run tormie auth status and try again.');
