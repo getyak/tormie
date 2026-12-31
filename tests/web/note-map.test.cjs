@@ -140,6 +140,11 @@ for(const engine of [chromium,webkit]) test(engine.name()+': explore a citation,
  }));
  assert.ok(bounds.scroll<=bounds.width,JSON.stringify(bounds));
  assert.deepEqual(bounds.outside,[]);
+ // A wrapped toolbar must not run underneath the overview.
+ await page.setViewportSize({width:320,height:690});
+ assert.ok(await map.evaluate(el=>el.querySelector('.nm-overview').getBoundingClientRect().bottom
+  <= el.querySelector('.nm-foot').getBoundingClientRect().top));
+ await page.setViewportSize({width:390,height:820});
  await link.click();
  await map.locator('.nm-results button').filter({hasText:a.text}).click();
  await map.locator('.nm-sheet p button').click();

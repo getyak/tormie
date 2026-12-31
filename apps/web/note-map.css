@@ -171,11 +171,12 @@ dialog.note-map {
   .nm-legend button {padding:6px 8px;font-size:12px}
   .nm-legend button:not(:first-child):before {width:14px}
   .nm-camera {gap:0}
-  .nm-foot {gap:2px;padding:0 8px}
-  .nm-message {bottom:88px;max-width:58%;text-align:center;left:12px;transform:none}
-  .nm-overview {bottom:86px;right:10px;width:102px;height:62px}
-  .nm-pages {bottom:86px;left:12px;transform:none}
-  .nm-shell:has(.nm-pages:not(:empty)) .nm-message {bottom:137px}
+  .nm-foot {position:relative;gap:2px;padding:0 8px}
+  .nm-overview,.nm-message {grid-area:2 / 1;bottom:10px}
+  .nm-message {max-width:58%;text-align:center;left:12px;transform:none}
+  .nm-overview {right:10px;width:102px;height:62px}
+  .nm-pages {bottom:calc(100% + 10px);left:12px;transform:none}
+  .nm-shell:has(.nm-pages:not(:empty)) .nm-message {bottom:61px}
 }
 @media (max-width:420px) {
   .nm-name {min-width:0;overflow:hidden}
