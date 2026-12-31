@@ -2980,6 +2980,24 @@ test('Settings opened from Library or Places returns to the same view and state'
  assert.equal(await page.locator('.desktop-places input[type=search]').inputValue(),'Synthetic');
 });
 
+test('Agent space reopens on the last selected tab', async t => {
+ const {page}=await current(t,{count:1});
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor();
+ const tasks=page.locator('.agent-workspace header nav button[data-tab="tasks"]');
+ await tasks.click();
+ assert.equal(await tasks.getAttribute('aria-pressed'),'true');
+ await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor({state:'detached'}).catch(()=>{});
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor();
+ assert.equal(await page.locator('.agent-workspace header nav button[data-tab="tasks"]').getAttribute('aria-pressed'),'true');
+});
+
 test('Agent space opened from Library returns to Library after closing', async t => {
  const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true}});
  await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
