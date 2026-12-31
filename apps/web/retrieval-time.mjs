@@ -78,6 +78,20 @@ const dayCluePattern = /(上上(?:个|個)?(?:周|週|星期)|上个星期|上�
 const weekBeforeLastPattern = /(?:上上(?:个|個)?(?:周|週|星期)(?![一二三四五六日天])|(?:the\s+)?week\s+before\s+last)/giu;
 const previousDayPattern = new RegExp('(?:大前天|前天|大前日|前日)' + dayPeriod, 'gu');
 const englishDayBeforePattern = /\b(?:the\s+)?day\s+before\s+yesterday(?:\s+(?:morning|afternoon|evening|night))?\b/giu;
+const chineseDaysAgoPattern = /(?<!\d)(\d{1,3}|[一二两三四五六七八九十百]{1,4})天前(?:[里裡内內])?/gu;
+const englishDaysAgoPattern = /\b(\d{1,3})\s+days?\s+ago\b/giu;
+const chineseDigits = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+function chineseNumber(value) {
+  if (/^\d+$/.test(value)) return Number(value);
+  let total = 0, current = 0;
+  for (const char of value) {
+    if (char in chineseDigits) current = chineseDigits[char];
+    else if (char === '十') { total += (current || 1) * 10; current = 0; }
+    else if (char === '百') { total += (current || 1) * 100; current = 0; }
+    else return null;
+  }
+  return total + current;
+}
 const explicitDateRules = [
   { kind: 'day', pattern: /\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/gu },
   { kind: 'day', pattern: /(\d{4})年(\d{1,2})月(\d{1,2})[日号號]?(?!\d)/gu },
@@ -123,7 +137,8 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
   const dayMatches = [...normalized.matchAll(dayCluePattern)];
   const previousDayMatches = [...normalized.matchAll(previousDayPattern), ...normalized.matchAll(englishDayBeforePattern)];
   const weekBeforeLastMatches = [...normalized.matchAll(weekBeforeLastPattern)];
-  if (dayMatches.length || previousDayMatches.length || weekBeforeLastMatches.length) {
+  const daysAgoMatches = [...normalized.matchAll(chineseDaysAgoPattern), ...normalized.matchAll(englishDaysAgoPattern)];
+  if (dayMatches.length || previousDayMatches.length || weekBeforeLastMatches.length || daysAgoMatches.length) {
     const formatter = formatterFor(timeZone), today = formatter.format(acceptedAt);
     const mondayOffset = -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7);
     for (const match of dayMatches) {
@@ -145,6 +160,14 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
       const week = calendarShift(today, mondayOffset - 14);
       const bounds = { gte: dateBoundary(week, formatter), lt: dateBoundary(calendarShift(week, 7), formatter) };
       matches.push({ range: 'week', week, bounds, start: match.index, end: match.index + match[0].length });
+    }
+    for (const match of daysAgoMatches) {
+      if (!match[0]) continue;
+      const days = chineseNumber(match[1]);
+      if (!Number.isInteger(days) || days < 1 || days > 3660) continue;
+      const date = calendarShift(today, -days);
+      const bounds = { gte: dateBoundary(date, formatter), lt: dateBoundary(calendarShift(date, 1), formatter) };
+      matches.push({ range: 'day', day: date, bounds, start: match.index, end: match.index + match[0].length });
     }
   }
   const explicitMatches = [];
