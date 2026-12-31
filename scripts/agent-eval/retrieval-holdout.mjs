@@ -123,6 +123,8 @@ try {
     { type: '歧义别名', query: '小满 胶片', expected: [] },
     { type: '其他账号', query: '隔壁账号标记', expected: [] },
     { type: '时间线索', query: '最近7天 海边', expected: ['recentClue'] },
+    { type: '时间线索近几天', query: '最近几天 海边', expected: ['recentClue'] },
+    { type: '时间线索英文', query: 'last few days 海边', expected: ['recentClue'] },
     { type: '繁简', query: '记忆卡', expected: ['traditionalCard', 'simplifiedCard'] },
     { type: '时间线索繁简', query: '最近7天 图书馆', expected: ['libraryRecent'] },
     { type: '显式日期', query: '2026-11-15 合成日期', expected: ['dated'] }
