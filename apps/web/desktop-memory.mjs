@@ -19,7 +19,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   const {signal}=controller;
   let state,mode='',selected,history,merged=[],similar=[],past,query=typeof initial?.query==='string'?initial.query:'',timer,busy=false,serial=0,error=false;
   let pendingScroll=Number.isSafeInteger(initial?.scroll)&&initial.scroll>0?initial.scroll:0;
-  let pendingMode=['add','edit','controls','access'].includes(initial?.mode)?initial.mode:'';
+  let pendingMode=['add','edit','controls','access','read'].includes(initial?.mode)?initial.mode:'';
   let pendingSelectedId=typeof initial?.selectedId==='string'?initial.selectedId:null;
   let formDraft=initial?.draft&&typeof initial.draft==='object'?{...initial.draft}:null;
   let credential;
@@ -270,6 +270,14 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
               selected=state.items.find(row=>row.id===pendingSelectedId);
               if(selected)mode='edit';else{formDraft=null;selected=undefined;}
             }else if(pendingMode==='controls'||pendingMode==='access')mode=pendingMode;
+            else if(pendingMode==='read'){
+              selected=state.items.find(row=>row.id===pendingSelectedId);
+              if(selected){
+                mode='read';
+                const detailSeq=seq;
+                loadDetail(selected.id,detailSeq).then(ok=>{if(ok&&live()&&serial===detailSeq&&mode==='read'&&selected)render();}).catch(()=>{if(live()&&serial===detailSeq&&mode==='read'){error=true;render();}});
+              }else selected=undefined;
+            }
             pendingMode='';pendingSelectedId=null;
           }
           if(mode==='controls'&&!historyWork())past=undefined;
@@ -447,7 +455,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     if(savedMode==='add'||savedMode==='edit')draft=draftFromForm();
     else if(savedMode==='controls'){const settings=settingsFromForm();draft=settings?{settings}:null;}
     else if(savedMode==='access'){const access=accessFromForm();draft=access?{access}:null;}
-    return {query,mode:['add','edit','controls','access'].includes(savedMode)?savedMode:'',draft,
-      ...(savedMode==='edit'&&(selected?.id||pendingSelectedId)?{selectedId:selected?.id||pendingSelectedId}:{})};
+    return {query,mode:['add','edit','controls','access','read'].includes(savedMode)?savedMode:'',draft,
+      ...((savedMode==='edit'||savedMode==='read')&&(selected?.id||pendingSelectedId)?{selectedId:selected?.id||pendingSelectedId}:{})};
   },moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
 }

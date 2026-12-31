@@ -780,3 +780,25 @@ test('Memory preserves unsaved learning and sharing choices across view switches
   assert.equal(await accessForm.locator('button.pm-primary').isDisabled(), false);
 });
 
+test('Memory restores an opened memory detail after switching views', async t => {
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [], items: [{ id: 'memory-1', revision: 1, section: 'ongoing', basis: 'owner', value: 'Existing memory', scope: 'existing scope', updated: '2026-10-30T12:00:00Z' }] };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/personal-memory**', route => route.fulfill({ json: memory }));
+    await context.route('**/api/v1/personal-memory/*', route => route.fulfill({ json: { history: [{ source: null, updated: '2026-10-30T12:00:00Z', value: 'Existing memory', scope: 'existing scope' }], merged: [], similar: [] } }));
+  }, { capabilities: { library_pages: true, personal_context_v1: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .library-sections button').filter({ hasText: /^Memory$/ }).click();
+  await page.locator('.desktop-library input[data-mem-query]').waitFor();
+  await page.locator('.desktop-library [data-mem="read"]').first().click();
+  await page.locator('.desktop-library [data-mem="edit"]').first().waitFor();
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library [data-mem="edit"]').first().waitFor();
+  assert.equal(await page.locator('.desktop-library [data-mem="read"]').first().getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('.desktop-library .pm-evidence').isVisible(), true);
+});
+
