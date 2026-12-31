@@ -1055,7 +1055,15 @@ export class RunService {
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
     const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
-    const compiled = compileContext({ personalMemory, messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
+    const currentTimezone = input.dsh_timezone || 'UTC';
+    let currentDate = new Date().toISOString().slice(0, 10);
+    try {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: currentTimezone, year: 'numeric', month: '2-digit', day: '2-digit' })
+        .formatToParts(new Date()).map(part => [part.type, part.value]));
+      currentDate = parts.year.padStart(4, '0') + '-' + parts.month + '-' + parts.day;
+    } catch { /* invalid stored timezone falls back to UTC date */ }
+    const currentDay = row.kind === 'feedback' ? null : { date: currentDate, timezone: currentTimezone };
+    const compiled = compileContext({ currentDay, personalMemory, messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
       chatBubbles:!!input.chat_sequence,steeredFrom:input.steered_from,
       scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
       researchSkill:input.research_skill,
