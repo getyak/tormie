@@ -2,6 +2,7 @@ import {readingLinks} from './reading-links.mjs';
 import {createNoteLinks} from './note-links.mjs';
 import {withHistoryReads} from './history-reads.mjs';
 import {visibleAnswerView} from './answer-view.mjs';
+import { searchCuratedMemory } from './memory-search.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
 import {seedReflectionGuide} from './proactive-guide.mjs';
 import {searchBinding} from './notes-research.mjs';
@@ -483,6 +484,7 @@ function assembleApplication({
         ...(liveCalls.openai && mayCall(owner) ? {live_calls:true} : {}),
         ...(liveCalls.seed && mayCall(owner) ? {live_seeduplex:true} : {}),
         ...(liveCalls.seed && owner && mayCall(owner) && config.ai.enabled ? {live_seeduplex_tools:true} : {}),
+        memory_search_aliases: true,
       },
     };
   }
@@ -974,6 +976,21 @@ function assembleApplication({
       }
       const input=await data(request,16000);
       return json(response,200,spaces.changeMemory(user,agentID,itemID,input,key(request)));
+    }
+    if (path === '/agent-space/memory/search' && method === 'POST') {
+      scope(session, 'space:read');
+      scope(session, 'records:read');
+      const input = await data(request, 16000);
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => key !== 'query') ||
+          typeof input.query !== 'string' || !input.query.trim() || input.query.length > 500)
+        fail(400, 'invalid_memory_query', 'Provide one bounded Memory search query.');
+      const document = agents.readSpace(user, agentID);
+      const eligible = memoryItemsView(session, document.memory).filter(item => item.enabled === true && item.source_available === true);
+      const aliasDirectory = library?.contacts && library.collections?.settings?.(user)?.mode !== 'off'
+        ? library.contacts.identities(user) : [];
+      const matched = searchCuratedMemory(eligible, input.query.trim(), { aliasDirectory });
+      return json(response, 200, { schema_version: 1, layer: 'curated_memory', derived: true,
+        agent_id: agentID, space_version: document.version, matched_ids: matched.map(item => item.id) });
     }
     if (path === '/agent-space' && method === 'GET') {
       scope(session, 'space:read');

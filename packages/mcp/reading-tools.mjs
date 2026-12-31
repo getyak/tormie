@@ -24,7 +24,7 @@ function cursorOffset(cursor, signature, count) {
   return saved.offset;
 }
 
-async function memory(client, mode, input) {
+async function memory(client, mode, input, capabilities = {}) {
   const {agent} = input;
   const {space} = await client.request(`/agents/${agent}/space`);
   if (!Array.isArray(space?.memory) || !Number.isSafeInteger(space.version)) throw new ApiError(503, 'memory_unavailable');
@@ -50,13 +50,28 @@ async function memory(client, mode, input) {
   }
   const query = input.query ?? '';
   const plan = historyQueryPlan(query);
-  let matches = eligible.filter(item => Boolean(historyTextMatch(`${item.title}\n${item.text}`, plan)));
-  const concept = query ? conceptQuery(query) : null;
-  if (!matches.length && concept) {
-    matches = eligible.filter(item => conceptTextMatches(`${item.title}\n${item.text}`, [], concept));
+  let matches;
+  if (mode === 'search' && capabilities.memory_search_aliases === true) {
+    if (!eligible.length) {
+      matches = [];
+    } else {
+      const result = await client.request(`/agents/${encodeURIComponent(agent)}/space/memory/search`, {
+        method: 'POST', body: { query },
+      });
+      if (!Array.isArray(result?.matched_ids)) throw new ApiError(502, 'memory_search_unavailable');
+      const order = new Map(result.matched_ids.filter(id => typeof id === 'string').map((id, index) => [id, index]));
+      matches = eligible.filter(item => order.has(item.id)).sort((left, right) => order.get(left.id) - order.get(right.id));
+    }
+  } else {
+    matches = eligible.filter(item => Boolean(historyTextMatch(`${item.title}\n${item.text}`, plan)));
+    const concept = query ? conceptQuery(query) : null;
+    if (!matches.length && concept) {
+      matches = eligible.filter(item => conceptTextMatches(`${item.title}\n${item.text}`, [], concept));
+    }
   }
   const signature = fingerprint([client.expectedUserId, agent, space.version,
-    eligible.map(item => [item.id, item.revision]), mode, plan.literal, plan.terms]);
+    eligible.map(item => [item.id, item.revision]), mode, plan.literal, plan.terms,
+    ...(mode === 'search' && capabilities.memory_search_aliases === true ? [matches.map(item => item.id)] : [])]);
   const start = cursorOffset(input.cursor, signature, matches.length);
   const items = matches.slice(start, start + input.limit).map(item => {
     const view = summary(item);
@@ -108,8 +123,8 @@ export function registerReadingTools({tool, client, capabilities}) {
     const scopes = ['space:read', 'records:read'];
     tool('tormie_memory_list', scopes, 'List available curated interpretations. Use read_args for a revision-pinned read.',
       paging, args => memory(client, 'list', args), true, 'agent_space');
-    tool('tormie_memory_search', scopes, 'Search curated Memory by literal phrase or meaningful query terms, including segmented Chinese words, with a bounded local concept fallback when direct matching finds nothing. Previews are interpretations, not evidence.',
-      {...paging, query: z.string().trim().min(1).max(500)}, args => memory(client, 'search', args), true, 'agent_space');
+    tool('tormie_memory_search', scopes, 'Search curated Memory by literal phrase or meaningful query terms, including segmented Chinese words, with unambiguous saved People alias or relationship resolution when the service supports it and a bounded local concept fallback when direct matching finds nothing. Previews are interpretations, not evidence.',
+      {...paging, query: z.string().trim().min(1).max(500)}, args => memory(client, 'search', args, capabilities), true, 'agent_space');
     tool('tormie_memory_read', scopes, 'Use exact read_args. Follow next_offset for more. Inspect sources with tormie_notes_read before citing originals.',
       {agent, id: z.string().min(1).max(240), revision: z.string().regex(/^[a-f0-9]{64}$/), offset,
         length: z.number().int().min(1).max(6000).default(1600)}, args => memory(client, 'read', args), true, 'agent_space');
