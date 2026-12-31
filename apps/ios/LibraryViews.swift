@@ -836,7 +836,7 @@ private struct PersonalMemoryPage: View {
   struct Retired: Identifiable, Decodable {
     let id, section, basis, value, updated: String
     let revision: Int
-    let scope, retiredAt: String?
+    let scope, retiredAt, until: String?
   }
   struct Stopped: Decodable { let topic: String }
   struct Settings: Decodable {
@@ -1073,12 +1073,16 @@ private struct PersonalMemoryPage: View {
       Section(language.text(.personalArchived)) {
         ForEach(retired) { item in
           let closed = item.retiredAt.map { language.text(.personalRetiredAt).replacingOccurrences(of: "{time}", with: stamp($0)) } ?? stamp(item.updated)
+          let deadline = item.until.map { language.text(.personalUntil) + " " + stamp($0) }
+          let expired = item.section == "now" && item.until.flatMap { RecordTimestamp.date($0) }.map { $0 <= Date() } == true
           VStack(alignment: .leading, spacing: 6) {
             Text(item.value).foregroundStyle(.secondary)
-            Text([item.scope, closed].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+            Text([item.scope, deadline, closed].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             HStack {
-              Button(language.text(.personalRestore)) {
-                submit(["action": "reopen", "id": item.id, "revision": item.revision])
+              if !expired {
+                Button(language.text(.personalRestore)) {
+                  submit(["action": "reopen", "id": item.id, "revision": item.revision])
+                }
               }
               Button(language.text(.personalForget), role: .destructive) { forgettingRetired = item }
             }.font(.footnote).buttonStyle(.borderless)

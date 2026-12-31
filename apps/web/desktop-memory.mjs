@@ -172,12 +172,17 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const noMatches=!!query.trim()&&state&&!state.items.some(row=>textMatches(row.value,row.scope))
       &&!(state.conflicts||[]).some(row=>textMatches(row.value,row.scope,row.current?.value,row.current?.scope,row.source?.quote))
       &&!retiredAll.some(row=>textMatches(row.value,row.scope));
-    const retiredHTML=retired.length?`<section class="pm-list pm-retired"><h2>${t('archived')}</h2>${retired.map(row=>`<article data-retired-id="${row.id}">
+    const retiredHTML=retired.length?`<section class="pm-list pm-retired"><h2>${t('archived')}</h2>${retired.map(row=>{
+      const deadline=row.section==='now'&&row.until?t('until')+' · '+date(row.until,true):'';
+      const expired=row.section==='now'&&row.until&&Date.parse(row.until)<=Date.now();
+      const closed=row.retired_at?t('retiredAt',{time:date(row.retired_at,true)}):date(row.updated);
+      return `<article data-retired-id="${row.id}">
       <div class="pm-retired-row"><span>${esc(row.value)}${row.scope?` <span class="pm-scope">${esc(row.scope)}</span>`:''}
-        <small>${row.retired_at?t('retiredAt',{time:date(row.retired_at,true)}):date(row.updated)}</small></span>
-        <div class="pm-actions"><button type="button" data-mem="reopen" data-id="${row.id}" data-revision="${row.revision}">${t('restore')}</button>
+        <small>${[deadline,closed].filter(Boolean).join(' · ')}</small></span>
+        <div class="pm-actions">${expired?'':`<button type="button" data-mem="reopen" data-id="${row.id}" data-revision="${row.revision}">${t('restore')}</button>`}
         <button type="button" data-mem="forget-retired" data-id="${row.id}" data-revision="${row.revision}">${t('forget')}</button></div></div>
-    </article>`).join('')}</section>`:'';
+    </article>`;
+    }).join('')}</section>`:'';
     root.innerHTML=`<div class="library-content personal-memory">
       <header class="library-title library-heading"><h1 tabindex="-1">${esc(activeTranslator()('nav.library'))}</h1>${state?controls:''}</header>
       ${sections}<div class="pm-body"><div role="alert" data-pm-error></div>

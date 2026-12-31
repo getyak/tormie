@@ -858,6 +858,34 @@ test('retired memories stay visible, can be restored, and can be forgotten indiv
   assert.ok(!memory.rows(user).some(item=>item.value==='Travel stories start with the route.'));
 });
 
+test('retired current items keep their deadline and refuse reopening after expiry',async t=>{
+  const {setup,req,change,memory,user,choose}=await fixture(t);
+  await setup();
+  const until=new Date(Date.now()+60000).toISOString();
+  const quote='Finish the atlas by tomorrow.';
+  choose(()=>[{value:'Finish the atlas.',quote,basis:'stated',section:'now',until,date_phrase:'tomorrow'}]);
+  await req('/records',{body:{text:quote,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  const [first]=memory.rows(user);
+  assert.ok(first);
+  const done='I finished the atlas.';
+  choose(()=>[{tool:'tormie_memory_retire',id:first.id,quote:done}]);
+  await req('/records',{body:{text:done,kind:'text',meta:{source:'web'}}});
+  await memory.processNext();
+  let view=await req('/personal-memory');
+  assert.equal(view.retired.length,1);
+  assert.equal(view.retired[0].until,until);
+  const pastDue=new Date(Date.now()-60000).toISOString();
+  memory.db.prepare('UPDATE personal_items SET until=? WHERE user_id=? AND id=?').run(pastDue,user,first.id);
+  view=await req('/personal-memory');
+  assert.equal(view.retired[0].until,pastDue);
+  const refused=await change({action:'reopen',id:view.retired[0].id,revision:view.retired[0].revision});
+  assert.equal(refused.status,400);
+  assert.equal(refused.error.code,'invalid_expiry');
+  assert.equal(memory.rows(user).length,0);
+  assert.equal(memory.inspect(user).retired.length,1);
+});
+
 
 
 

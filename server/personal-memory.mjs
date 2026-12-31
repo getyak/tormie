@@ -238,7 +238,7 @@ export class PersonalMemory {
   }
 
   retired(user){
-    return this.db.prepare(`SELECT id,revision,section,basis,value,updated,scope,retired_at FROM personal_items
+    return this.db.prepare(`SELECT id,revision,section,basis,value,updated,scope,retired_at,until FROM personal_items
       WHERE user_id=? AND status='replaced' AND retired_at IS NOT NULL AND value IS NOT NULL
       ORDER BY retired_at DESC,rowid DESC LIMIT 50`).all(user);
   }
