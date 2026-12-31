@@ -6588,7 +6588,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesDraftUpdate: return ["Draft updated wording for this note based on what we just found.","根据刚找到的信息，帮我起草这条笔记的更新文字。","根據剛找到的資訊，幫我起草這則筆記的更新文字。","さっき見つけた情報をもとに、このノートの更新文を下書きしてください。"]
     case .notesMain: return ["Main chat","主对话","主對話","メインチャット"]
     case .notesFollowUp: return ["Ask a follow-up…","继续追问…","繼續追問…","追加で質問…"]
-    case .notesAskAgent: return ["Ask Agent","Ask Agent","Ask Agent","Ask Agent"]
+    case .notesAskAgent: return ["Ask Agent","问智能体","詢問代理程式","エージェントに聞く"]
     case .notesAgentHint: return ["Explore related notes within your filters","在当前筛选范围内查找相关笔记","在目前篩選範圍內尋找相關筆記","絞り込み条件の範囲で関連ノートを探す"]
     case .notesMatchesOnly: return ["Ask about these results only","只分析当前匹配的笔记","只分析目前符合的筆記","この検索結果だけを分析"]
     case .notesInquiry: return ["Notes research","笔记调研","筆記調研","ノート調査"]

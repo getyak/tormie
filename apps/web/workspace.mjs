@@ -905,7 +905,7 @@ async function openSession(result, probe) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
-  document.title = wtext('Tormie · Records');
+  document.title = presentation({origin:location.origin,userId:state.user.id,generation:epoch}).t('workspace.documentTitle');
   api.bindUser(state.user.id);
   if (probe?.user === state.user.id && probe.valid()) capabilitySession.probe = probe;
   else probe?.abort();
