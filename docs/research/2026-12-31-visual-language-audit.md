@@ -165,3 +165,9 @@ A second pass covered the secondary flows left open above.
 - **Remaining native placeholders.** Extending the placeholder sweep found three fields still using the browser default grey: Tags "Find a tag" (3.94:1 light, 3.95:1 dark), Share studio "Chapter title" (4.19:1 light, 3.92:1 dark) and Connections & Skills link "https://…" (4.19:1 light, 3.92:1 dark). A single desktop-scoped rule on `:is(input, textarea)::placeholder` now applies `var(--mac-secondary, #59655b)` at full opacity across the app, including dialogs appended outside the desktop root; component rules keep the same token values.
 - **Full placeholder sweep.** Notes (closed and opened composer), Chat, Library, Places, Settings, Tags directory, Trash, Share studio, Agents and Connections & Skills now report 0 placeholder fields below 4.5:1 in both appearances.
 - **Verification.** `tests/web/design-theme.test.cjs` adds a desktop placeholder test asserting `rgb(89, 101, 91)` light and `rgb(170, 182, 170)` dark with opacity 1.
+
+## Twentieth pass: Memory empty state mark
+
+- **Memory empty states.** The Library Memory empty and search-empty views showed only a centered serif question and one line of guidance, unlike Collections, Places, Trash, Search and Spaces which lead with a rounded icon tile. Both Memory states now include the same 43px rounded mark: an insight sparkle for no memories and a search glyph for no matches, built from `--library-surface` / `--library-accent` tokens (light `#f2f4ef` / `#3e6650`, dark `#26382e` / `#9cc9a8`) with a 14px bottom margin.
+- **Trash item audit.** A delete/restore round trip with one synthetic note confirmed populated Trash items and the deletion notice pass contrast and overflow checks in light and dark before restoring the synthetic data.
+- **Verification.** `tests/web/personal-memory.test.cjs` now asserts the 43px mark on the empty state; the targeted Library Memory test passes 1/1 and local 1440px light/dark captures were reviewed.
