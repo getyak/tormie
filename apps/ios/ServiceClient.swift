@@ -1393,6 +1393,8 @@ struct ServiceClient: Sendable {
     if !query.isEmpty {
       items.append(URLQueryItem(name: "q", value: query))
       items.append(URLQueryItem(name: "match", value: "keywords"))
+      let timeZone = TimeZone.current.identifier
+      if !timeZone.isEmpty { items.append(URLQueryItem(name: "timezone", value: timeZone)) }
     }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
     if let day {

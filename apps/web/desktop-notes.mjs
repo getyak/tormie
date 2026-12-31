@@ -462,7 +462,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const size=host.openingPageSize && !query && !tag && !from && !before && sort==='newest' ? host.openingPageSize : 50;
   const params=new URLSearchParams({limit:String(size),sort});
-  if(query){params.set('q',query);params.set('match','keywords');params.set('search_order','exact_first');}
+  if(query){params.set('q',query);params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');params.set('search_order','exact_first');}
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
   if(tag)params.set('tag',tag);

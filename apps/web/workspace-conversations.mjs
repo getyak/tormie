@@ -930,7 +930,7 @@ export function createConversationWorkspace(options) {
     let queryText='',requestNumber=0;
     async function load(pageCursor=null){
       const number=++requestNumber,params=new URLSearchParams({limit:'30',q:queryText});
-      if(queryText)params.set('match','keywords');
+      if(queryText){params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
       if(pageCursor)params.set('cursor',pageCursor);
       const {records,next_cursor}=await call('/records?'+params,{},token);if(number!==requestNumber)return;
       if(!pageCursor)choices.replaceChildren();

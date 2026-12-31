@@ -1359,7 +1359,7 @@ async function loadRecords(cursor = null, { silent = false, append = false, relo
   if (!silent && !append) setStatus('Loading records…');
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);
-  if (state.query) { params.set('q', state.query); params.set('match', 'keywords'); }
+  if (state.query) { params.set('q', state.query); params.set('match', 'keywords'); params.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'); }
   if (state.tag) params.set('tag', state.tag);
   try {
     const result = await request('/records?' + params);

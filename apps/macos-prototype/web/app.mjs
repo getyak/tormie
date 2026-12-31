@@ -419,7 +419,7 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60',sort:filter.sort||'newest'});
-        if(filter.query)params.set('match','keywords');
+        if(filter.query){params.set('match','keywords');params.set('timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');}
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);
@@ -2503,7 +2503,9 @@ async function searchRecords(more = false) {
   const request = ++searchGeneration; const query = app.search; const key = app.state.workspaceKey;
   const offset = more ? (query ? app.searchNext || 0 : app.olderOffset || 80) : 0;
   if (!query && !more) { app.searchResult = null; render(); return; }
-  const result = await api('records/page?q=' + encodeURIComponent(query) + '&offset=' + offset);
+  const queryParams = new URLSearchParams({ q: query, offset: String(offset) });
+  if (query) { queryParams.set('match', 'keywords'); queryParams.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'); }
+  const result = await api('records/page?' + queryParams);
   if (request !== searchGeneration || view !== viewRequest || revision !== app.state.recordsRevision || key !== app.state.workspaceKey || app.search !== query) return;
   if (result.revision !== app.state.recordsRevision) { void refreshView(); return; }
   if(result.nextOffset!==null&&(!Number.isInteger(result.nextOffset)||result.nextOffset<=offset))throw new Error('The next page could not be verified. Try again.');

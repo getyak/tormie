@@ -852,7 +852,7 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
   }
   async function loadTags(append) {
     const token = revision, loading = ++loadRevision, search = new URLSearchParams({ tag: args.tag || '', q: args.query || '', limit: '30' });
-    if (args.query) search.set('match', 'keywords');
+    if (args.query) { search.set('match', 'keywords'); search.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'); }
     if (append && cursor) search.set('cursor', cursor);
     const [tags, page] = await Promise.all([call('/tags', {}, token), args.tag ? call('/records?' + search, {}, token) : Promise.resolve({ records: [], total: 0 })]);
     if (!valid(token) || loading !== loadRevision) return;
