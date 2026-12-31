@@ -485,7 +485,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) [data-place-remove] {
+:root :is(#app.common-desktop-root,#application.common-desktop-root,#mac-shortcut-capture) .icon-button[data-place-remove] {
   flex: none;
   width: 26px;
   height: 26px;

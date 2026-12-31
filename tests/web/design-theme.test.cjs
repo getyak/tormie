@@ -226,3 +226,46 @@ test('Saved originals follow dark appearance in the note detail dialog', async t
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.account-records')).backgroundColor === 'rgb(255, 255, 255)');
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.account-records')).color), 'rgb(37, 42, 40)');
 });
+
+test('Places editor follows dark appearance and keeps Remove fully readable', async t => {
+  const fixture = await desktop(t, { count: 1, capabilities: { note_places: true } });
+  const note = fixture.records[0];
+  const place = {
+    id: 'osm:N123', label: 'Kyoto Station', detail: 'Kyoto, Japan', category: 'Railway station',
+    latitude: 34.9858, longitude: 135.7588, precision: 'place',
+    notes: [{ id: note.id, title: 'Synthetic imported note 1.', kind: 'text', captured_at: note.captured_at, role: 'captured', roles: ['captured'] }],
+  };
+  await fixture.context.route('https://tiles.openfreemap.org/**', route => route.abort());
+  await fixture.context.route(/\/api\/v1\/places(\/search)?(\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/places/search')) return route.fulfill({ json: { places: [], discovery_available: false } });
+    return route.fulfill({ json: { places: [place], unlocated: [] } });
+  });
+  const { page } = fixture;
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem', { name: 'Places', exact: true }).click();
+  const row = page.locator('.places-panel .places-row').filter({ hasText: 'Kyoto Station' }).first();
+  await row.waitFor();
+  await row.click();
+  await page.locator('.places-note-edit').first().click();
+  const dialog = page.getByRole('dialog', { name: 'Edit places' });
+  await dialog.waitFor();
+  const surface = await dialog.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { bg: style.backgroundColor, ink: style.color };
+  });
+  assert.equal(surface.bg, 'rgb(32, 40, 33)', 'dark editor uses dark paper');
+  assert.equal(surface.ink, 'rgb(238, 242, 234)');
+  const known = await dialog.locator('[data-scope="saved"]').evaluate(node => {
+    const style = getComputedStyle(node);
+    return { color: style.color, background: style.backgroundColor };
+  });
+  assert.ok(contrast(known.color, known.background) > 4.5, 'known places scope stays readable');
+  const remove = dialog.locator('[data-place-remove]');
+  assert.equal(await remove.isVisible(), true);
+  const bounds = await remove.boundingBox();
+  const frame = await dialog.boundingBox();
+  assert.ok(bounds.width > 50, 'Remove keeps its text width');
+  assert.ok(bounds.x + bounds.width <= frame.x + frame.width - 24, 'Remove stays inside the dialog padding');
+});
