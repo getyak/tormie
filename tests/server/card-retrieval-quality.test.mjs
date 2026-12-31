@@ -297,6 +297,8 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   const peer = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } }, f.other.id);
   const photo = f.add('随手拍摄。', { kind: 'image', meta: { capture_context: { place_text: '老码头' } } });
   const audio = f.add('周会记录。', { kind: 'audio', meta: { capture_context: { selected_place: { id: 'osm:node/78', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'], latitude: 31.2, longitude: 121.4, precision: 'place' } } } });
+  const attachment = f.store.createAsset(f.user.id, { filename: '发票扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('synthetic') });
+  const fileNote = f.add('附件归档。', { kind: 'file', assets: [attachment], meta: { capture_context: { place_text: '老码头' } } });
   const found = (query, mode = 'auto') => f.run('tormie_notes_search', { query, mode }, { budget: 10000 }).items.map(item => item.ref.record_id);
   assert.ok(found('老码头').includes(typed.id));
   assert.ok(found('老码头 见闻').includes(typed.id));
@@ -308,6 +310,8 @@ test('auto and hybrid search match capture place metadata and place-plus-content
   assert.ok(found('老码头 照片').includes(photo.id));
   assert.equal(found('老码头 照片').includes(typed.id), false);
   assert.ok(found('云栖公园 语音').includes(audio.id));
+  assert.ok(found('老码头 发票').includes(fileNote.id));
+  assert.equal(found('老码头 发票').includes(typed.id), false);
   assert.equal(found('老码头', 'literal').length, 0);
 });
 
