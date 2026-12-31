@@ -196,3 +196,33 @@ test('Places map follows system appearance until the reader picks a style', asyn
   assert.equal(await night.getAttribute('aria-pressed'), 'true');
   assert.equal(await paper.getAttribute('aria-pressed'), 'false');
 });
+
+test('Saved originals follow dark appearance in the note detail dialog', async t => {
+  const { page } = await desktop(t, { count: 2 });
+  await page.locator('.note-card').first().click();
+  await page.keyboard.press('Enter');
+  await page.locator('.desktop-workspace-dialog[open] .account-records').waitFor();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.account-records')).backgroundColor === 'rgb(32, 40, 33)');
+  const dark = await page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const panel = style('.account-records');
+    const button = style('.account-records button');
+    const field = style('.account-records select');
+    const original = style('.account-records .ar-original');
+    return {
+      panel: { bg: panel.backgroundColor, ink: panel.color },
+      button: { bg: button.backgroundColor, ink: button.color },
+      field: { bg: field.backgroundColor, ink: field.color },
+      original: { bg: original.backgroundColor, ink: original.color }
+    };
+  });
+  assert.equal(dark.panel.bg, 'rgb(32, 40, 33)');
+  assert.ok(contrast(dark.panel.ink, dark.panel.bg) > 10, 'dark original text contrast');
+  assert.ok(contrast(dark.original.ink, dark.panel.bg) > 10, 'dark original body contrast');
+  assert.ok(contrast(dark.button.ink, dark.button.bg) > 4, 'dark action contrast');
+  assert.ok(contrast(dark.field.ink, dark.field.bg) > 10, 'dark version field contrast');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.account-records')).backgroundColor === 'rgb(255, 255, 255)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.account-records')).color), 'rgb(37, 42, 40)');
+});
