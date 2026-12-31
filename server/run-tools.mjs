@@ -407,6 +407,17 @@ export class RunTools {
       return policy.scope;
     }catch{return null;}
   }
+  retainNoteCardSources(refs,summary=false) {
+    const {row,input,service}=this;
+    const sources=service.cardTools.retainedSources(row.user_id,{},refs);
+    service.requireAllowed(input,sources);
+    input.card_record_sources=unique([...(input.card_record_sources||[]),...sources]);
+    const tools=(summary?['tormie_notes_list','tormie_notes_read']:['tormie_notes_read']).map(name=>{
+      const {generation,schema_hash}=service.cardTools.toolPolicy(row.user_id,input.agent_id,name,input.card_tool_grant);
+      return {connection_id:CARD_CONNECTION_ID,name,generation,schema_hash};
+    });
+    mergeCapabilityEvidence(input,{tools});
+  }
   placeCardDefinitions() {
     const {input,service}=this;
     if(!service.store.recordPlaces?.cards||!input.tools_authorized||this.readsOnly()||input.proactive||input.task_trigger||
@@ -468,6 +479,10 @@ export class RunTools {
     return (!this.service.config.ai.tool_namespaces && !this.automaticCard()) || this.state.listed_skills ? skillTools : skillTools.slice(0,1);
   }
   validateEvidence() {
+    if(this.state.place_drafts?.length&&!this.placeCardDefinitions().length)
+      fail(403,'places_denied','Places access changed.');
+    if(this.state.reminder_drafts?.length&&!this.reminderCardDefinitions().length)
+      fail(403,'reminders_denied','Reminder access changed.');
     if(this.state.contact_searches?.length && !this.contactDefinitions().length)
       fail(403,'collections_denied','Contact access changed.');
     if(this.state.collection_actions?.some(action=>!this.collectionDefinitions().some(t=>t.function.name===action.name)))
@@ -1267,14 +1282,21 @@ export class RunTools {
     const placeCard=placeCardTools.find(item=>item.name===name);
     if(placeCard){
       if(!this.placeCardDefinitions().some(t=>t.function.name===name))fail(403,'places_denied','Check Places access.');
-      const result=this.service.store.recordPlaces.cards.propose(this.row.user_id,this.state,args);
+      const result=this.service.store.recordPlaces.cards.propose(this.row.user_id,this.state,args,this.input.excluded_sources);
+      if(result.status==='ready'){
+        const {places}=this.state.place_drafts.at(-1);
+        this.retainNoteCardSources(places.flatMap(place=>place.notes.map(note=>({
+          record_id:note.id,version:note.version,coordinate:note.coordinate||'original_text'
+        }))),true);
+      }
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }
     const reminderCard=reminderCardTools.find(item=>item.name===name);
     if(reminderCard){
       if(!this.reminderCardDefinitions().some(t=>t.function.name===name))fail(403,'reminders_denied','Check Reminder access.');
-      const result=this.service.store.reminderCards.propose(this.row.user_id,this.state,args,this.noteCardScope());
+      const result=this.service.store.reminderCards.propose(this.row.user_id,this.state,args,this.noteCardScope(),this.input.excluded_sources);
+      if(result.status==='ready')this.retainNoteCardSources([this.state.reminder_drafts.at(-1).source]);
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }

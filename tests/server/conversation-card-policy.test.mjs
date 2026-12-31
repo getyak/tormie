@@ -113,3 +113,35 @@ test('a selected reminder needs the exact granted version, even when a newer ver
  assert.equal(store.reminderCards.propose(user,state,{record_id,version:1},scope).status,'ready');
  assert.equal(state.reminder_drafts[0].preview,'Synthetic revision one');
 });
+
+test('an in-turn collection edit finishes a resumed reply but retires the next checkpoint',async t=>{
+ const {app,store,user,message}=fixture(t);
+ const {DshSessions}=await import('../../server/dsh-sessions.mjs');
+ const sessions=new DshSessions(store.db);
+ const row={user_id:user,conversation_id:message.conversation_id};
+ const open=()=>sessions.open(row,{collection_access:'edit'},'synthetic',message,()=>({sources:[]}));
+ const save=session=>{
+  session.next={id:'synthetic',file:'session.jsonl',project:'synthetic',log:Buffer.from('synthetic')};
+  sessions.commit(session,message.id);
+ };
+ const entry=app.library.collections.insert(user,{category:'film',title:'Original',summary:'Test',fields:{}},'owner');
+ save(open());
+ const resumed=open();
+ assert.ok(resumed.checkpoint);
+ store.db.prepare('UPDATE collection_events SET revision=revision+1 WHERE user_id=? AND id=?').run(user,entry.id);
+ sessions.check(resumed);
+ save(resumed);
+ assert.equal(open().checkpoint,undefined);
+});
+
+test('a place or reminder from an excluded source stays out of this conversation',t=>{
+ const {store,user}=fixture(t),state={};
+ const note=store.createRecord(user,{text:'Private trip',meta:{capture_context:{place:{city:'Kyoto'}}}},randomUUID());
+ const excluded=[{record_id:note.id,version:1,coordinate:'original_text'}];
+ const places=store.recordPlaces.cards;
+ assert.equal(places.propose(user,{},{}).place_count,1);
+ assert.equal(places.propose(user,state,{},excluded).places,0);
+ assert.ok(store.reminderCards.propose(user,state,{record_id:note.id,version:1},{kind:'library'},excluded).error);
+ assert.equal(state.place_drafts,undefined);
+ assert.equal(state.reminder_drafts,undefined);
+});

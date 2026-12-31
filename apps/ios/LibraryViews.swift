@@ -1662,6 +1662,7 @@ struct ChatMemoryCard: View {
   init(store: WorkspaceStore, card: MemoryCard) {
     self.store = store
     self.card = card
+    _receipt = State(initialValue: card)
     _editing = State(initialValue: card.state == "pending")
     let profile = card.profile
     _value = State(initialValue: profile?.value ?? "")
@@ -1764,12 +1765,14 @@ struct ChatMemoryCard: View {
   }
   private func startEdit(_ target: MemoryCard) {
     failure = nil
+    receipt = target
     syncDraft(target.profile)
     editing = true
     key = UUID()
   }
   private func cancelEdit() {
     failure = nil
+    if (card.target?.revision ?? 0) > (current.target?.revision ?? 0) { receipt = card }
     syncDraft(current.profile)
     editing = false
     key = UUID()
@@ -2191,10 +2194,12 @@ struct ChatCollectionCard: View {
     conflict = false
     note = ""
     noteError = false
+    receipt = current
     loadDraft(profile)
     editing = true
   }
   private func cancelEdit() {
+    if (card.target?.revision ?? 0) > (current.target?.revision ?? 0) { receipt = card }
     conflict = false
     note = ""
     noteError = false
@@ -2612,7 +2617,7 @@ struct ChatPlaceCard: View {
 
 private struct PersonEditor: View {
   let access: LibraryAccess
-  let card: PersonCard
+  @State private var card: PersonCard
   let applied: (PersonCard) -> Void
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
@@ -2622,7 +2627,9 @@ private struct PersonEditor: View {
   @State private var failure: String?
   @State private var key = UUID()
   init(access: LibraryAccess, card: PersonCard, applied: @escaping (PersonCard) -> Void) {
-    self.access = access; self.card = card; self.applied = applied
+    self.access = access
+    _card = State(initialValue: card)
+    self.applied = applied
     _profile = State(initialValue: card.profile ?? PersonProfile())
     _tags = State(initialValue: card.profile?.tags.joined(separator: ", ") ?? "")
   }

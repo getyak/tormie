@@ -2966,7 +2966,7 @@ test('Main schedule cards open the reviewed task and follow external task change
  await page.waitForFunction(()=>!document.querySelector('.task-card'));
 });
 
-test('enabling a schedule stops when a different version is fetched before confirmation',async t=>{
+for(const inspect of [false,true])test('a changed task requires review before '+(inspect?'reading instructions':'enabling a schedule'),async t=>{
  const {page}=await fixture(t);
  await page.evaluate(async()=>{
   const draft={id:ids.record,title:'Original task',state:'draft',version:1,timezone:'UTC',
@@ -2982,7 +2982,7 @@ test('enabling a schedule stops when a different version is fetched before confi
   await makeChat({}).open({});
  });
  const card=page.locator('.task-card');
- await card.locator('[data-task-action="enable"]').click();
+ await card.locator(inspect?'details.task-card-instructions>summary':'[data-task-action="enable"]').click();
  await card.locator('.task-card-conflict').waitFor();
  assert.equal(await page.evaluate(()=>window.taskWrites),0);
  assert.match(await card.innerText(),/Revised task/);
