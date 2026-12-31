@@ -114,6 +114,37 @@ test('schedule presents the appointment independently of the Agent check and sav
  await dialog.locator('.tm-plan').filter({hasText:'Updated trial'}).waitFor();
 });
 
+test('schedule dialog follows dark appearance in list and editor states', async t => {
+ const {app,page,user}=await fixture(t,{firstVisit:true});
+ const owner=user.id,{randomUUID}=require('node:crypto'),mode=app.store.proactive;
+ const record=app.store.createRecord(owner,{text:'Synthetic dark schedule',meta:{source:'web'}},randomUUID());
+ const start=new Date(Date.now()+86400000);start.setHours(15,0,0,0);
+ app.store.transaction(()=>{
+  mode.enroll(owner,record,0);
+  mode.agenda.put(owner,{record_id:record.id,version:1},{title:'Synthetic dark schedule',start:start.toISOString(),end:null},false);
+ });
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.evaluate(()=>{document.documentElement.style.colorScheme='dark';});
+ await page.locator('[data-month-schedule]').click();
+ const dialog=page.locator('dialog.tm-agenda');
+ await dialog.locator('.tm-plan').click();
+ await dialog.locator('[data-title]').waitFor();
+ const colors=await dialog.evaluate(node=>{
+  const style=selector=>{const s=getComputedStyle(node.querySelector(selector));return {bg:s.backgroundColor,ink:s.color};};
+  return {dialog:{bg:getComputedStyle(node).backgroundColor,ink:getComputedStyle(node).color},source:style('.tm-source'),input:style('[data-title]'),exportButton:style('[data-export] button'),save:style('.tm-save')};
+ });
+ assert.equal(colors.dialog.bg,'rgb(32, 40, 33)');
+ assert.equal(colors.dialog.ink,'rgb(238, 242, 234)');
+ assert.equal(colors.source.bg,'rgb(26, 33, 27)');
+ assert.equal(colors.source.ink,'rgb(170, 182, 170)');
+ assert.equal(colors.input.bg,'rgb(26, 33, 27)');
+ assert.equal(colors.input.ink,'rgb(238, 242, 234)');
+ assert.equal(colors.exportButton.bg,'rgb(156, 201, 168)');
+ assert.equal(colors.exportButton.ink,'rgb(16, 36, 26)');
+ assert.equal(colors.save.bg,'rgb(127, 184, 148)');
+ assert.equal(colors.save.ink,'rgb(16, 36, 26)');
+});
+
 test('Tormie overview opens the editable proactive instructions in the real AGENTS.md',async t=>{
  const {page,app,user}=await fixture(t,{firstVisit:true});
  await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);

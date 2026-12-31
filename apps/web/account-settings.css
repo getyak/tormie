@@ -599,6 +599,17 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings .ac-name input { background: var(--as-field); color: var(--as-ink); border-color: var(--as-line); }
   .account-settings .as-connected::before { background: #8ec2a0; }
   .account-guide.note-import small { color: var(--as-muted); }
+  dialog.tm-agenda { background: var(--mac-paper, #202821); color: var(--mac-ink, #eef2ea); border-color: var(--mac-line, #343f37); box-shadow: 0 22px 72px #00000073; }
+  .tm-agenda::backdrop { background: #000a; }
+  .tm-agenda button { background: #263029; color: var(--mac-ink, #eef2ea); }
+  .tm-agenda button:hover { background: #2f3a33; }
+  .tm-agenda .tm-save { background: #7fb894; color: #10241a; }
+  .tm-agenda input:not([type=checkbox]) { background: #1a211b; color: var(--mac-ink, #eef2ea); border-color: var(--mac-line, #343f37); }
+  .tm-agenda input[type=checkbox] { accent-color: #9cc9a8; }
+  .tm-agenda [data-checks] { border-color: var(--mac-line, #343f37); }
+  dialog.tm-agenda .tm-source { background: #1a211b; color: var(--mac-secondary, #aab6aa); }
+  dialog.tm-agenda [data-close] { background: transparent; color: var(--mac-secondary, #aab6aa); }
+  dialog.tm-agenda [data-export] button { background: #9cc9a8; color: #10241a; }
 }
 
 /* Coarse pointers keep Settings navigation, forms and actions at 44px. */
