@@ -1399,7 +1399,7 @@ private struct PersonalMemoryPage: View {
             }
           }
         }
-      } header: { Text(language.text(.personalHistory)) }
+      } header: { Text(language.text(.personalPastNotes)) }
     }
   }
 

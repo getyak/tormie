@@ -59,6 +59,11 @@ test('Library Memory preserves sources, moves past expired work and shares only 
   await press('edit');await p.locator('textarea[name=value]').fill('Start travel stories with a map.');
   await p.locator('.pm-panel .pm-primary').click();
   await p.getByText('Start travel stories with a map.',{exact:false}).first().waitFor();
+  await p.locator('.pm-row',{hasText:'Start travel stories with a map.'}).click();
+  await p.locator('.pm-evidence').waitFor();
+  const changedProof=await p.locator('.pm-evidence').innerText();
+  assert.match(changedProof,/Previous wording/);
+  assert.doesNotMatch(changedProof,/Past notes/);
   await press('access');await p.locator('.pm-pick input[name=item]').first().check();
   await p.locator('.pm-panel [name=name]').fill('Writer');
   await p.locator('.pm-panel .pm-primary').click();

@@ -45,6 +45,7 @@ enum InterfaceMessage: CaseIterable {
   case personalExport
   case personalSharing
   case personalSkipped
+  case personalPastNotes
   case personalHistoryHint
   case personalHistoryReview
   case personalHistoryNone
@@ -6252,7 +6253,7 @@ enum InterfaceMessage: CaseIterable {
     case .personalLoading: return ["Loading…","正在载入…","正在載入…","読み込み中…"]
     case .personalError: return ["Could not save or load Memory. Refresh and check the current version.","记忆读取或保存失败，请刷新核对最新版本。","記憶讀取或儲存失敗，請重新整理並確認最新版本。","読み込みまたは保存に失敗しました。最新の状態を確認してください。"]
     case .personalAgain: return ["Refresh","刷新","重新整理","更新"]
-    case .personalHistory: return ["Past notes","过去的笔记","過去的筆記","過去のノート"]
+    case .personalHistory: return ["Previous wording","以前的说法","以前的說法","以前の内容"]
     case .personalOriginal: return ["Open original","打开原笔记","開啟原筆記","元のノートを開く"]
     case .personalGrant: return ["Create read-only access","创建只读授权","建立唯讀授權","読み取り専用で共有"]
     case .personalRecipient: return ["Assistant name","助手名称","助手名稱","アシスタント名"]
@@ -6264,6 +6265,7 @@ enum InterfaceMessage: CaseIterable {
     case .personalExport: return ["Export selected Markdown","导出所选 Markdown","匯出所選 Markdown","選択項目を Markdown で書き出す"]
     case .personalSharing: return ["Shared with","已授权给","已授權給","共有先"]
     case .personalSkipped: return ["No lasting memory found in the last entry.","上次新增的内容里没有需要长期保留的信息。","上次新增的內容裡沒有需要長期保留的資訊。","前回の記録には保持する情報がありませんでした。"]
+    case .personalPastNotes: return ["Past notes","过去的笔记","過去的筆記","過去のノート"]
     case .personalHistoryHint: return ["Review older text notes saved before learning was on. Only original text notes are included; imports, attachments and save-only notes are skipped. {provider} reads them oldest first, {count} at a time.","从开启学习前保存的旧文字笔记中提炼。只包含原创文字笔记，跳过导入、附件和仅保存的笔记；{provider} 会从最早开始，每次处理 {count} 条。","從開啟學習前儲存的舊文字筆記中提煉。只包含原創文字筆記，略過匯入、附件和僅儲存的筆記；{provider} 會從最早開始，每次處理 {count} 筆。","学習を有効にする前に保存した古いテキストノートを確認します。元のテキストノートのみで、インポート・添付・保存のみのノートは除きます。{provider} が古い順に {count} 件ずつ処理します。"]
     case .personalHistoryReview: return ["Review past notes","查看过去的笔记","查看過去的筆記","過去のノートを確認"]
     case .personalHistoryNone: return ["No eligible past notes are waiting.","没有等待提炼的旧笔记。","沒有等待提煉的舊筆記。","確認待ちの古いノートはありません。"]
