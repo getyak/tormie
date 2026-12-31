@@ -358,3 +358,20 @@
   .share-studio .share-preview-tools .quiet-button { min-height:44px; }
   .share-studio .edition-reader select { min-height:44px; }
 }
+
+/* Narrow phones keep the edition selector legible and the footer labels whole. */
+@media (max-width: 380px) {
+  .share-studio .share-settings .edition-head { flex-wrap: wrap; gap: 4px 5px; }
+  .share-studio .share-settings .edition-head select { flex: 1 1 112px; min-width: 112px; }
+  .share-studio .share-settings .edition-head > .quiet-button:last-child { margin-inline-start: auto; }
+  .share-studio .share-actions,
+  .share-studio .share-text-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px 12px;
+    padding: 10px 14px;
+  }
+  .share-studio .share-actions :is(button, summary),
+  .share-studio .share-text-actions button { white-space: nowrap; }
+  .share-studio .share-current { margin-inline-start: auto; }
+}
