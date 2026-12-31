@@ -802,3 +802,35 @@ test('Memory restores an opened memory detail after switching views', async t =>
   assert.equal(await page.locator('.desktop-library .pm-evidence').isVisible(), true);
 });
 
+test('Library restores an opened space and its list search after switching views', async t => {
+  const space = { id: 'space-1', title: 'Synthetic Space', revision: 2, pinned: false, format: 'blocks', updated_at: '2026-10-30T12:00:00Z', created_at: '2026-10-30T12:00:00Z', viewed_at: null };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [space], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/pages/read*', route => route.fulfill({ json: { ...space, content: JSON.stringify([{ type: 'text', text: 'Synthetic space body' }]), state_revision: 0, deleted: false, reviewed: false } }));
+  }, { capabilities: { library_pages: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .space-card .space-open').first().click();
+  await page.locator('.desktop-library .space-toolbar').waitFor();
+  assert.match(await page.locator('.desktop-library .space-toolbar').innerText(), /Synthetic Space/);
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library .space-toolbar').waitFor();
+  assert.match(await page.locator('.desktop-library .space-toolbar').innerText(), /Synthetic Space/);
+  await page.locator('.desktop-library .library-back').first().click();
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library [data-page="find"]').click();
+  const search = page.locator('.desktop-library form[data-search] input');
+  await search.fill('Synthetic');
+  await search.press('Enter');
+  await page.waitForTimeout(400);
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  const restored = page.locator('.desktop-library form[data-search] input');
+  await restored.waitFor();
+  assert.equal(await restored.inputValue(), 'Synthetic');
+});
+
