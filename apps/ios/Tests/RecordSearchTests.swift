@@ -85,6 +85,25 @@ import Foundation
     precondition(RecordSearchHit.local([placeNote], query: "park", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
     precondition(RecordSearchHit.local([placeNote], query: "老码头 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
     precondition(RecordSearchHit(placeNote, query: "老码头").excerpt?.contains("老码头") == true)
+    var photo = placeNote
+    photo.id = "place-photo"
+    photo.kind = "image"
+    photo.text = "随手拍摄。"
+    var audio = placeNote
+    audio.id = "place-audio"
+    audio.kind = "audio"
+    audio.text = "周会记录。"
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 语音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片 咖啡", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "语音 照片", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    let traditional = ServiceRecord(id: "trad", text: "年度清单\n整理記憶卡備份。", kind: "text", capturedAt: date, version: 1)
+    precondition(RecordSearchHit.local([traditional], query: "记忆卡", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["trad"])
+    precondition(RecordSearchHit.local([traditional], query: "記憶卡", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["trad"])
+    precondition(RecordSearchHit(traditional, query: "记忆卡").excerpt?.contains("記憶卡") == true)
+    precondition(RecordSearchHit.local([placeNote], query: "老碼頭 見聞", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老碼頭 語音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 
