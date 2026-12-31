@@ -560,7 +560,7 @@ test('Mac scheduled tasks keep the next run visible, preserve rules and retain s
    const date=new Date(Date.now()+[1440,12,95,1440][i]*60000);
    date.setUTCSeconds(0,0);
    if(i===0||i===3)date.setUTCHours(1,0);
-   if(i===0)date.setUTCDate(date.getUTCDate()+(12-date.getUTCDay())%7);
+   if(i===0){const days=(5-date.getUTCDay()+7)%7;date.setUTCDate(date.getUTCDate()+(days||7));}
    const start=new Date(date.getTime()+8*3600000).toISOString().slice(0,19).replace(/[-:]/g,'');
    return {id:crypto.randomUUID(),title,agent_id:'tormie',version:1,prompt:'Suggest one question to ask a first-time reader.',
     timezone:'Asia/Shanghai',rrule:'DTSTART;TZID=Asia/Shanghai:'+start+'\nRRULE:FREQ='+(i===0?'WEEKLY;BYDAY=FR':i===1?'DAILY;COUNT=1':'DAILY'),
