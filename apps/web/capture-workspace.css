@@ -39,3 +39,37 @@
 @media(max-width:480px) { .capture-workspace {padding:12px;} .capture-workspace-actions label {width:100%;} }
 .capture-workspace .vditor-toolbar { display:none; }
 .capture-workspace .capture-live { border-radius:8px; border-color:#e3e8e3; }
+/* The annotation and capture writer follows the shared dark paper. */
+@media (prefers-color-scheme: dark) {
+  .capture-workspace {
+    --writing-ink: #eef2ea;
+    --writing-muted: #aab6aa;
+    --writing-rule: #343f37;
+    --accent: #a6cfb3;
+    --ink: #eef2ea;
+    --muted: #aab6aa;
+    --surface: #263029;
+    --paper: #1b221c;
+    --action: #9cc9a8;
+    background: #202821;
+    color: #eef2ea;
+    border-color: #343f37;
+  }
+  .capture-workspace button { color: #9cc9a8; background: #263029; border-color: #343f37; }
+  .capture-workspace button:not(:disabled):hover { background: #2f3e33; }
+  .capture-workspace button:focus-visible, .capture-workspace input:focus-visible { outline-color: #a6cfb3; }
+  .capture-workspace .capture-editor { background: #1b221c; border-color: #343f37; }
+  .capture-workspace .capture-editor:focus-within { border-color: #9cc9a8; box-shadow: 0 0 0 2px #a6cfb326; }
+  .capture-workspace .capture-editor textarea { background: #1b221c; color: #eef2ea; }
+  .capture-workspace .capture-editor textarea::placeholder { color: #aab6aa; }
+  .capture-workspace .capture-editor .capture-live { border-color: #343f37; }
+  .capture-workspace .capture-editor .capture-live,
+  .capture-workspace .capture-editor .capture-live .vditor-reset { background: transparent; color: #eef2ea; }
+  .capture-workspace .capture-editor .capture-live .vditor-ir__marker,
+  .capture-workspace .capture-editor .capture-live .vditor-ir__link { color: #aab6aa; }
+  .capture-workspace .capture-editor .capture-live .vditor-reset li::marker { color: #aab6aa; }
+  .capture-workspace .capture-workspace-save { background: #9cc9a8; color: #10271c; border-color: #9cc9a8; }
+  .capture-workspace .capture-workspace-save:not(:disabled):hover { background: #b9dcc2; border-color: #b9dcc2; }
+  .capture-workspace-status, .capture-workspace-pending { color: #aab6aa; }
+  .capture-workspace .capture-media-originals li { background: #263029; }
+}
