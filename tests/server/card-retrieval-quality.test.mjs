@@ -389,6 +389,31 @@ test('card search combines People aliases and relationships with capture place m
   assert.equal(found('阿晚 老码头').length, 0);
 });
 
+test('hybrid relaxed partial matches keep mixed media constraints and place metadata aliases', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-place-media-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('alias-place-media@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  let sequence = 0;
+  const add = (text, extra = {}) => store.createRecord(owner, { text, ...extra }, 'alias-place-media-' + (++sequence));
+  const found = (query, mode) => tools.execute(owner, 'tormie_notes_search', { query, mode, limit: 10 }, { scope: { kind: 'library' }, budget: 10000 }).items.map(item => item.ref.record_id);
+  library.collections.settings(owner, { mode: 'read' });
+  library.contacts.decide(owner, 'save', { profile: { name: '林晚秋', alias: '阿晚', relationship: '书友', tags: [], company: '', email: '', phone: '', notes: '' } }, randomUUID());
+  const ferry = add('青石湾的渡轮晚点两小时，只好改坐慢船。');
+  const linked = add('傍晚在堤边散步。', { meta: { capture_context: { place_text: '青石湾' } } });
+  const photo = add('林晚秋拍的海边照片。', { kind: 'image', meta: { capture_context: { place_text: '青石湾' } } });
+  store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(owner, linked.id, 'captured', 'osm:node/9', JSON.stringify({ id: 'osm:node/9', label: '青石湾', aliases: ['青石湾'] }), JSON.stringify(['青石湾']));
+  for (const mode of ['auto', 'hybrid']) {
+    const items = found('阿晚 青石湾 照片', mode);
+    assert.ok(items.includes(photo.id), mode);
+    assert.equal(items.includes(ferry.id), false, mode);
+  }
+  assert.equal(found('阿晚 青石湾 照片', 'literal').length, 0);
+});
+
 test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {
   const f = fixture(t);
   const at = Date.parse('2026-12-31T12:00:00Z');
