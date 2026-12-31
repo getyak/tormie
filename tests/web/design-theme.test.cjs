@@ -127,3 +127,40 @@ test('Related notes follows dark appearance for the map and its reading sheet', 
   const light = await page.evaluate(() => getComputedStyle(document.querySelector('dialog.note-map')).backgroundColor);
   assert.equal(light, 'rgb(246, 248, 244)');
 });
+
+test('Places map follows system appearance until the reader picks a style', async t => {
+  const fixture = await desktop(t, { count: 2, capabilities: { note_places: true } });
+  await fixture.context.route('https://tiles.openfreemap.org/**', route => route.abort());
+  await fixture.context.route('**/api/v1/places', route => route.fulfill({ json: {
+    places: [{
+      id: 'osm:N123', label: 'Kyoto Station', detail: 'Kyoto, Japan', category: 'Railway station',
+      latitude: 34.9858, longitude: 135.7588, precision: 'place',
+      notes: [{ id: fixture.records[0].id, title: 'Synthetic imported note 1.', kind: 'text', captured_at: fixture.records[0].captured_at, roles: ['captured'] }],
+    }],
+    unlocated: [],
+  } }));
+  const { page } = fixture;
+  const canvas = page.locator('.places-canvas');
+  const night = page.locator('[data-map-style="night"]');
+  const paper = page.locator('[data-map-style="paper"]');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem', { name: 'Places', exact: true }).click();
+  await page.locator('.places-canvas[data-map-style-active="night"]').waitFor();
+  await page.locator('.places-style').waitFor({ state: 'visible' });
+  assert.equal(await night.getAttribute('aria-pressed'), 'true', 'dark appearance starts on Night');
+  assert.equal(await paper.getAttribute('aria-pressed'), 'false');
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.locator('.places-canvas[data-map-style-active="paper"]').waitFor();
+  assert.equal(await paper.getAttribute('aria-pressed'), 'true', 'system change updates an untouched map');
+  assert.equal(await night.getAttribute('aria-pressed'), 'false');
+
+  await night.click();
+  await page.locator('.places-canvas[data-map-style-active="night"]').waitFor();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  assert.equal(await canvas.getAttribute('data-map-style-active'), 'night', 'manual style is kept for the session');
+  assert.equal(await night.getAttribute('aria-pressed'), 'true');
+  assert.equal(await paper.getAttribute('aria-pressed'), 'false');
+});
