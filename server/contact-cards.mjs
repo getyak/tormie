@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './store.mjs';
+import {attachCardRows, cardReceipt, defineCardTable, readCardRow, readCardRows, readRecentCardRows, writeCardRow} from './card-contract.mjs';
 import {libraryNameKey, anonymousPerson} from './library-types.mjs';
 import {simplifyChinese} from '../apps/web/retrieval-simplified.mjs';
 
@@ -34,8 +35,9 @@ export const contactTools=[
   {name:'tormie_contact_propose',input:z.strictObject({search_id:id,target_id:id.optional(),changes,replace_memory:z.boolean().optional()}),
     description:'Only for an explicit contact request. Draft a private editable contact card in this chat. Search first. Pass the matching target_id from that search to update, omit only for a new person. Distinguish namesakes, ask if uncertain. Use only supplied facts, omit unknown details. Leave name blank for anonymous mentions so the owner can fill it. Add relevant facts to changes.memory. It appends by default. For an explicit correction or removal, send the complete corrected memory with replace_memory true. Keep unrelated facts and tags. Never claim saved or sent. The owner must confirm.'}
 ];
-const save=z.strictObject({card_id:id.optional(),target:target.optional(),profile:fields});
-const dismiss=z.strictObject({card_id:id});
+const expected_revision=z.number().int().positive().optional();
+const save=z.strictObject({card_id:id.optional(),expected_revision,target:target.optional(),profile:fields});
+const dismiss=z.strictObject({card_id:id,expected_revision});
 const notesQuery=z.strictObject({title:short.min(1)});
 const noteAdd=z.strictObject({title:short.min(1),record_id:id,version:z.number().int().positive(),quote:z.string().min(1).max(1000)});
 const changed=()=>fail(409,'contact_changed','People changed. Review the latest contact before saving.');
@@ -69,13 +71,9 @@ export class ContactCards {
   constructor(library){
     this.library=library;
     this.db=library.db;
+    defineCardTable(this.db,'contact_cards','contact_message');
     this.db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS collection_contact ON collection_events(user_id,title_key) WHERE actor='contact';
-      CREATE TABLE IF NOT EXISTS contact_cards(
-        id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-        data TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS contact_message ON contact_cards(user_id,message_id);
       CREATE TABLE IF NOT EXISTS contact_history(
         id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         contact_id TEXT NOT NULL REFERENCES collection_events(id) ON DELETE CASCADE,
@@ -308,9 +306,7 @@ export class ContactCards {
     return {status:'pending_owner_review',operation:existing?'update':'create',needs_name:!profile.name,
       message:'An editable card will appear with your reply. Invite the owner to review it. Nothing saved yet.'};
   }
-  attach(user,message,drafts){
-    for(const card of drafts||[])this.db.prepare('INSERT INTO contact_cards VALUES(?,?,?,?)').run(card.id,user,message,JSON.stringify(card));
-  }
+  attach(user,message,drafts){attachCardRows(this.db,'contact_cards',user,message,drafts);}
   refresh(user,card){
     if(card.state!=='saved'||!card.target?.id)return card;
     const row=this.db.prepare("SELECT title,revision,fields FROM collection_events WHERE user_id=? AND id=? AND actor='contact'")
@@ -320,21 +316,20 @@ export class ContactCards {
     return {...card,profile:JSON.parse(row.fields),target:{id:card.target.id,revision:row.revision,title:row.title},previous:null};
   }
   cards(user,message){
-    return this.db.prepare('SELECT data FROM contact_cards WHERE user_id=? AND message_id=? ORDER BY rowid')
-      .all(user,message).map(r=>this.refresh(user,JSON.parse(r.data))).filter(Boolean);
+    return readCardRows(this.db,'contact_cards',user,message).map(card=>this.refresh(user,card)).filter(Boolean);
   }
   recent(user,conversationId,limit=3){
-    return this.db.prepare(`SELECT cc.data FROM contact_cards cc
-      JOIN messages m ON m.id=cc.message_id AND m.user_id=cc.user_id
-      WHERE cc.user_id=? AND m.conversation_id=? AND m.role='assistant'
-      ORDER BY cc.rowid DESC LIMIT ?`).all(user,conversationId,limit).map(r=>this.refresh(user,JSON.parse(r.data))).filter(Boolean);
+    return readRecentCardRows(this.db,'contact_cards',user,conversationId,limit).map(card=>this.refresh(user,card)).filter(Boolean);
   }
   decide(user,action,value,key){
     const input=parse(action==='save'?save:dismiss,value);
-    return this.library.store.receipt(user,'contacts:'+action,key,input,()=>{
-      const row=input.card_id&&this.db.prepare('SELECT * FROM contact_cards WHERE user_id=? AND id=?').get(user,input.card_id);
-      if(input.card_id&&!row)missing();
-      const card=row&&JSON.parse(row.data);
+    return cardReceipt(this.library.store,user,'contacts',action,key,input,()=>{
+      const stored=input.card_id?readCardRow(this.db,'contact_cards',user,input.card_id):null;
+      if(input.card_id&&!stored)missing();
+      const row=stored?.row;
+      const card=row&&this.refresh(user,stored.card);
+      if(row&&!card)missing();
+      if(card&&input.expected_revision!==(card.state==='saved'?card.target.revision:undefined))changed();
       if(card){
         if(action==='dismiss'&&card.state!=='pending')changed();
         if(action==='save'&&!['pending','saved'].includes(card.state))changed();
@@ -385,7 +380,7 @@ export class ContactCards {
         if(saved)this.recordHistory(user,saved.id,saved.revision,saved.title,p,'chat');
         result={id:card.id,state:'saved',profile:p,target:identity(saved),previous:null};
       }
-      if(row)this.db.prepare('UPDATE contact_cards SET data=? WHERE user_id=? AND id=?').run(JSON.stringify(result),user,row.id);
+      if(row)writeCardRow(this.db,'contact_cards',user,row.id,result);
       return result;
     });
   }

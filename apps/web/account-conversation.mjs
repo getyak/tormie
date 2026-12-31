@@ -1,4 +1,5 @@
-import {renderContact} from './contact-card.mjs';
+import {applyTaskCard} from './task-card.mjs';
+import {mountChatCards} from './chat-card-mount.mjs';
 import {openLiveCall} from './live-call.mjs';
 import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
@@ -245,7 +246,7 @@ function replyFailure(run){
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, onNavigate, request, assetURL, notePreview, latestNoteAction, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onTranscriptRecord=()=>{}, noteEditView=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, macChat=false, paneMode=null, source, onBack=null, onBackToMain=null, prepareContext=null, cardIO=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, onNavigate, request, assetURL, notePreview, latestNoteAction, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, reminders = null, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onTranscriptRecord=()=>{}, noteEditView=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, macChat=false, paneMode=null, source, onBack=null, onBackToMain=null, prepareContext=null, cardIO=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const localChat = !!cardIO || source === 'macos' && !!readLocalChat && (chatPage || !!prepareContext);
   let mainSnapshot=null, previousAI=false, accessLost=false;
@@ -2093,32 +2094,49 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
       if(!userVoice||writtenText.trim())row.append(body);
       renderVoiceReplies(row,message);
-      if(message.role==='assistant' && Array.isArray(message.contact_cards) && !message.evidence_withheld){
-        const owner=copy(bound),token=epoch;
-        for(const card of message.contact_cards){
-          const existing=retained?.row.querySelector('[data-contact-id="'+CSS.escape(card.id)+'"]');
-          const panel=existing?.dataset.contactState===card.state?existing:renderContact(card,(path,opts)=>call(path,opts,owner,token));
-          panel.dataset.contactId=card.id;panel.dataset.contactState=card.state;
-          row.append(panel);
+      if(message.role==='assistant'&&!message.evidence_withheld){
+        const cardFields=['contact_cards','collection_cards','memory_cards','place_cards','reminder_cards'];
+        if(cardFields.some(field=>Array.isArray(message[field]))){
+          const owner=copy(bound),token=epoch,messageID=message.id;
+          mountChatCards(row,retained,message,cardFields,{
+            request:(path,options)=>call(path,options,owner,token),
+            openSource:(source,anchor)=>{
+              if(!current(owner,token))return;
+              Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
+                .catch(error=>{if(current(owner,token))announce(error.message,true);});
+            },
+            patch:(field,next)=>{
+              const target=messages.find(item=>item.id===messageID);
+              if(target?.[field])target[field]=target[field].map(item=>item.id===next.id?next:item);
+            },
+            reminders,drafts
+          });
         }
       }
       if(message.answer_view){
         const owner=copy(bound),token=epoch;
-        const panel=renderAnswerView(message,{
-          lang:interfaceLang,translate:translateUI,
-          answered:message.role==='assistant'&&messageIndex<lastUserIndex,
-          onSource:(source,anchor)=>{
-            if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
-              .catch(error=>{if(current(owner,token))announce(error.message,true);});
-          },
-          onDraft:target?.researchHistory?undefined:text=>{
-            if(!current(owner,token)||!opened||sending||ui.input.disabled)return;
-            ui.input.value+=(ui.input.value?'\n':'')+text;
-            ui.input.dispatchEvent(new Event('input',{bubbles:true}));
-            ui.input.focus();
-          },
-          onOption:target?.researchHistory||research?undefined:text=>replyWithOption(text)
-        });
+        const answered=message.role==='assistant'&&messageIndex<lastUserIndex;
+        const viewKey=JSON.stringify([message.answer_view,message.citation_sources||message.sources||[]]);
+        const existing=retained?.row.querySelector(':scope > .answer-view');
+        let panel=existing?.dataset.viewKey===viewKey&&existing.dataset.answered===String(answered)?existing:null;
+        if(!panel){
+          panel=renderAnswerView(message,{
+            lang:interfaceLang,translate:translateUI,
+            answered,
+            onSource:(source,anchor)=>{
+              if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
+                .catch(error=>{if(current(owner,token))announce(error.message,true);});
+            },
+            onDraft:target?.researchHistory?undefined:text=>{
+              if(!current(owner,token)||!opened||sending||ui.input.disabled)return;
+              ui.input.value+=(ui.input.value?'\n':'')+text;
+              ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+              ui.input.focus();
+            },
+            onOption:target?.researchHistory||research?undefined:text=>replyWithOption(text)
+          });
+          if(panel){panel.dataset.viewKey=viewKey;panel.dataset.answered=String(answered);}
+        }
         if(panel)row.append(panel);
       }
       const action=message.transcript_action;
@@ -2138,19 +2156,15 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         }
       }
       if(message.role==='assistant'&&Array.isArray(message.schedule_cards)){
-        for(const card of message.schedule_cards){
-          if(!UUID.test(card?.id)||!card.rrule)continue;
-          const control=button('',runAction(()=>onAgentSpace({agentID:'tormie',tab:'tasks',taskID:card.id})),'chat-schedule-card');
-          control.dataset.scheduleId=card.id;
-          const label=translateUI('chat.'+(({draft:'scheduleDraft',active:'scheduleActive',paused:'schedulePaused',ended:'scheduleEnded'})[card.state]||'scheduleTask'));
-          const head=node('span',label);
-          head.insertAdjacentHTML('afterbegin',icon('clock',16));
-          const when=card.state==='ended'?'':scheduleDate(card.scheduled_at);
-          control.append(head,node('strong',card.title),
-            node('span',[ruleParts(card.rrule).repeat,when&&translateUI('chat.localTime',{time:when})].filter(Boolean).join(' · ')),
-            node('b',translateUI(card.state==='draft'?'chat.reviewEnable':'chat.manageTask')));
-          row.append(control);
-        }
+        const owner=copy(bound),token=epoch,messageID=message.id;
+        mountChatCards(row,retained,message,['schedule_cards'],{
+          request:(path,options)=>call(path,options,owner,token),
+          openTasks:onAgentSpace?detail=>{void runAction(()=>onAgentSpace(detail))();}:undefined,
+          patch:(field,next)=>{
+            const target=messages.find(item=>item.id===messageID);
+            if(target?.[field])target[field]=target[field].map(item=>item.id===next.id?next:item);
+          }
+        });
       }
       if(onOpenSpace&&message.role==='assistant'&&Array.isArray(message.spaces)){
         if(!retained&&run?.status==='complete'&&replyInk.has(run.id))onSpacesChanged?.();
@@ -3156,6 +3170,25 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     requestAnimationFrame(()=>{if(active())title.focus({preventScroll:true});});
     return false;
   }
+  async function collectReminderCardStates(){
+    const cards=[];
+    for(const message of [...messages].reverse()){
+      if(message.role!=='assistant'||message.evidence_withheld||!Array.isArray(message.reminder_cards))continue;
+      for(const card of message.reminder_cards){if(card?.id)cards.push(card);if(cards.length>=8)break;}
+      if(cards.length>=8)break;
+    }
+    if(!cards.length)return [];
+    const scheduled=new Map((reminders?.list?.()||[]).map(item=>[item.id,item]));
+    const states=[];
+    for(const card of cards){
+      const item=scheduled.get(card.id);
+      if(item){states.push({card_id:card.id,state:'saved',...(item.at?{at:new Date(item.at).toISOString()}:{})});continue;}
+      let dismissed=false;
+      if(drafts?.read){try{const stored=await drafts.read('reminder-card-dismissed:'+card.id);dismissed=stored?.dismissed===true;}catch{}}
+      states.push({card_id:card.id,state:dismissed?'dismissed':'pending'});
+    }
+    return states;
+  }
   function send(withoutNotes = false) {
     if (sending || permissionCard?.querySelector('.consent-accept:disabled')) return;
     if(!research&&agentID==='tormie'&&!remoteSelected()&&ui.input?.value.trim()==='/mcp'&&capability('connection_management')){
@@ -3310,6 +3343,10 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           !attachments.length && !body.sources.length && !body.reply_to_message_id && !body.card_context &&
           !body.note_research && !body.writing_draft && !retainedComposer.prepared.writingDraft){
         body.chat_sequence=chatSequence??=crypto.randomUUID();
+      }
+      if(body.request_ai&&!messageOnly&&recipient==='tormie'){
+        const reminderStates=await collectReminderCardStates();
+        if(reminderStates.length)body.reminder_card_states=reminderStates;
       }
       queued=await delivery.enqueueMessage({body,orderAt:provisional.orderAt,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage||backgroundText,messageOnly,backgroundText,verifyBeforeDelivery});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;
@@ -3941,9 +3978,8 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       if(!Array.isArray(message.schedule_cards))continue;
       message.schedule_cards=message.schedule_cards.flatMap(card=>{
         if(card.id!==task.id||card.version>task.version)return [card];
-        return task.archived?[]:[{id:task.id,title:task.title,version:task.version,rrule:task.rrule,
-          timezone:task.timezone,scheduled_at:task.next_run_at??task.scheduled_at,
-          state:task.ended?'ended':task.enabled?'active':task.pending_review?'draft':'paused'}];
+        const next=applyTaskCard(card,task);
+        return next?[next]:[];
       });
     }
     renderMessages();

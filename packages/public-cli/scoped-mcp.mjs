@@ -2,7 +2,7 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {z} from 'zod';
 import {ApiError} from '../cli/client.mjs';
 import {cardToolDefinitions} from '../knowledge/card-schema.mjs';
-import {registerLibraryTools, registerWorkspaceTools, registerNoteProposals, key} from '../mcp/knowledge-tools.mjs';
+import {registerLibraryTools, registerWorkspaceTools, registerNoteProposals, withLocalTimeZone, key} from '../mcp/knowledge-tools.mjs';
 import {boundedResult, OutputBudgetError} from '../mcp/budget.mjs';
 import {registerReadingTools} from '../mcp/reading-tools.mjs';
 import {errorOutput, inputSchema, origin, pinnedClient, PreviewError, verifiedSession} from './knowledge.mjs';
@@ -130,7 +130,7 @@ export async function createScopedMcp(env, fetchImpl, version) {
     if (!cardReads.has(name)) continue;
     const input = name === 'tormie_notes_read' ? inputSchema('read') : z.fromJSONSchema(schema);
     tool(name, 'records:read', description, input,
-      async args => (await client.callCardTool(name, args)).result, true, 'card_tools');
+      async args => (await client.callCardTool(name, withLocalTimeZone(name, args))).result, true, 'card_tools');
   }
   tool('tormie_notes_create', 'records:write', 'Save one exact user-approved original. No chat message or AI request.',
     {text: z.string().min(1).max(1_000_000), tags: z.array(z.string().max(200)).max(100).default([]), idempotency_key: key},

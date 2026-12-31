@@ -1,0 +1,31 @@
+.memory-card{box-sizing:border-box;width:460px;max-width:100%;margin:12px 0;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;background:color-mix(in srgb,Canvas 96%,#558265);color:CanvasText;font:normal 14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;text-align:start}
+.memory-card,.memory-card *{box-sizing:border-box}
+.memory-card:focus-visible{outline:2px solid #4e6d5b;outline-offset:2px}
+.memory-body{margin:0;padding:16px;display:grid;gap:10px}
+.memory-head{display:flex;gap:10px;align-items:center}
+.memory-icon{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,#639779 15%,transparent);color:#295740}
+.memory-head strong{font-size:15px;font-weight:600}
+.memory-value{margin:0;font-size:15px;line-height:1.55;white-space:pre-wrap}
+.memory-meta{margin:0;font-size:13px;line-height:1.45;color:color-mix(in srgb,currentColor 66%,transparent)}
+.memory-form{display:grid;gap:10px}
+.memory-form label{display:grid;gap:4px;font-size:13px;line-height:1.4}
+.memory-row{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+@media(min-width:520px){.memory-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.memory-form [hidden]{display:none!important}
+.memory-card textarea,.memory-card select,.memory-card input{font:inherit;font-size:14px;padding:8px 10px;background:Canvas;color:inherit;border-radius:8px;box-sizing:border-box;width:100%;border:1px solid color-mix(in srgb,currentColor 19%,transparent)}
+.memory-card textarea{resize:vertical;min-height:76px;max-height:200px;line-height:1.5}
+.memory-card :is(textarea,select,input):focus-visible,.memory-card button:focus-visible{outline:2px solid #4e6d5b;outline-offset:1px}
+.memory-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-top:10px}
+.memory-spacer{flex:1 1 auto}
+.memory-card .memory-actions button,.account-conversation .memory-card button{font:inherit;font-size:13px;font-weight:500;line-height:1.4;color:#375a4b;min-height:36px;border:0;background:transparent;padding:6px 10px;border-radius:9px;cursor:pointer}
+.memory-card .memory-link,.account-conversation .memory-card .memory-link{color:color-mix(in srgb,currentColor 66%,transparent);padding-inline:2px}
+.memory-card .memory-primary,.account-conversation .memory-card .memory-primary{background:#295740;color:white;padding-inline:14px}
+.memory-card button:disabled{opacity:.55;cursor:default}
+.memory-note{margin:0;font-size:13px;line-height:1.45;color:#375a4b}
+.memory-note:empty{display:none}
+.memory-note[data-error="true"]{color:light-dark(#9e3522,#ffbaaa)}
+.memory-dismissed{display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;color:color-mix(in srgb,currentColor 68%,transparent)}
+@media(hover:hover){.memory-card button:not(:disabled):hover{box-shadow:inset 0 0 0 1px currentColor}.memory-card .memory-primary:not(:disabled):hover{box-shadow:none;filter:brightness(1.08)}}
+.memory-card.is-busy{opacity:.86}
+@media(pointer:coarse){.memory-card button{min-height:44px}}
+@media(max-width:420px){.memory-body{padding:14px}}

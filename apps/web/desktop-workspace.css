@@ -482,3 +482,8 @@ dialog[data-quick-reminder] .desktop-workspace-content { max-height:calc(100dvh 
     padding: 6px 14px;
   }
 }
+
+@media (pointer: coarse) {
+  .desktop-workspace-heading button { min-height: 44px; }
+  .desktop-workspace-heading [data-workspace-close] { min-width: 44px; }
+}

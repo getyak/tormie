@@ -607,3 +607,26 @@ dialog.skill-reader {
   .unified-capability-settings .unified-app-row,
   .unified-capability-settings .unified-app-featured { border-color: var(--mac-line, #343f37); }
 }
+
+@media (pointer: coarse) {
+  .unified-capability-settings :is(button, summary, select, input:not([type=checkbox]), textarea),
+  .unified-capability-settings nav > button:is([data-tab],[data-refresh]),
+  .unified-capability-settings .unified-app-row h4 button,
+  .unified-capability-settings :is(.unified-app-action,.unified-builtin,.unified-plugin-account-actions) button,
+  .unified-capability-settings .unified-actions button,
+  .unified-capability-settings .unified-save-controls button,
+  .unified-capability-settings .unified-library-row button,
+  .unified-capability-settings .unified-library-detail-controls button,
+  .unified-capability-settings .unified-disclosure > summary { min-height: 44px; }
+  .unified-capability-settings :is(button, summary, select),
+  .unified-capability-settings nav > button:is([data-tab],[data-refresh]),
+  .unified-capability-settings .unified-library-row button,
+  .unified-capability-settings .unified-library-detail-controls button { min-width: 44px; }
+  .unified-capability-settings label:has(input[type=checkbox]),
+  .unified-capability-settings .unified-tool label { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
+}
+
+@container plugins (max-width: 300px) {
+  .unified-page-header { flex-wrap: wrap; }
+  .unified-page-actions { flex-wrap: wrap; margin-inline-start: auto; }
+}

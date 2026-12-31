@@ -5,6 +5,7 @@ import {
 import { fail, sha, validateID } from './store.mjs';
 import { capturePlaceSelection } from '../apps/web/note-location.mjs';
 import { replyLanguage } from './reply-language.mjs';
+import { PlaceCards } from './place-cards.mjs';
 
 const roles = new Set(['captured', 'mentioned']);
 const featuredCities = featuredPlaces.filter(place => place.category === 'City');
@@ -121,8 +122,11 @@ export function recordPlaceFilter(user, query) {
           OR tormie_place_fold(json_extract(meta,'$.capture_context.place.district'))=?
           OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.label'))=?
           OR EXISTS (SELECT 1 FROM json_each(meta,'$.capture_context.selected_place.aliases') AS alias
-            WHERE tormie_place_fold(alias.value)=?)))`,
-    parameters: [user, user, name, user, ...cityNames, name, name, name],
+            WHERE tormie_place_fold(alias.value)=?)
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.place_text'))=?
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.detail'))=?
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.category'))=?))`,
+    parameters: [user, user, name, user, ...cityNames, name, name, name, name, name, name],
   };
 }
 
@@ -154,6 +158,7 @@ export class RecordPlaces {
   constructor(store, endpoint, fetchImpl) {
     this.store = store;
     this.discovery = new PublicPlaceSearch(endpoint, fetchImpl);
+    this.cards = new PlaceCards(store);
   }
 
   list(user, recordID) {
