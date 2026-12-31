@@ -5436,6 +5436,9 @@ enum InterfaceMessage: CaseIterable {
   case collectionsEntryLabel
   case collectionsMoreMentions
   case collectionsMoreMentionsHint
+  case collectionsMentionedTogether
+  case collectionsMentionedTogetherHint
+  case collectionsSharedNotes
   case collectionsAddToTimeline
   case collectionsOriginalsUnchanged
   case collectionsRemoveEntry
@@ -11656,6 +11659,9 @@ enum InterfaceMessage: CaseIterable {
     case .collectionsEntryLabel: return ["Entry","条目","項目","項目"]
     case .collectionsMoreMentions: return ["More notes mentioning {name}","更多提到 {name} 的笔记","更多提到 {name} 的筆記","{name} に言及した他のノート"]
     case .collectionsMoreMentionsHint: return ["Found in your saved notes but not in this timeline yet. Open one, or add it with its original source.","这些笔记提到了这个人，但还没有进入时间线。可以打开原笔记，或连同原文来源加入。","這些筆記提到了這個人，但還沒有進入時間軸。可以開啟原筆記，或連同原文來源加入。","保存したノートに見つかりましたが、まだタイムラインにはありません。開いて確認するか、元の出典付きで追加できます。"]
+    case .collectionsMentionedTogether: return ["People mentioned together","一起出现在笔记里的人","一起出現在筆記裡的人","同じノートに登場する人"]
+    case .collectionsMentionedTogetherHint: return ["Saved people who appear in the same notes as {name}. Open one to review that connection.","与 {name} 出现在同一篇笔记里的已保存人物。打开即可查看这段联系。","與 {name} 出現在同一篇筆記裡的已儲存人物。開啟即可查看這段連結。","「{name}」と同じノートに登場する保存済みの人物です。開いてつながりを確認できます。"]
+    case .collectionsSharedNotes: return ["Shared notes: {count}","共同笔记：{count}","共同筆記：{count}","共通のノート：{count} 件"]
     case .collectionsAddToTimeline: return ["Add to timeline","加入时间线","加入時間軸","タイムラインに追加"]
     case .collectionsOriginalsUnchanged: return ["The original note and its saved version stay unchanged.","原始笔记及其已保存版本保持不变。","原始筆記及其已儲存版本保持不變。","元のノートと保存済みバージョンは変更されません。"]
     case .collectionsRemoveEntry: return ["Remove entry","移除条目","移除項目","項目を削除"]

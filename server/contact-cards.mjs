@@ -41,6 +41,25 @@ const parse=(schema,value)=>{const result=schema.safeParse(value);if(!result.suc
 const identity=row=>({id:row.id,revision:row.revision,title:row.title});
 const matches=(row,expected)=>row&&row.id===expected.id&&row.revision===expected.revision;
 const summary=p=>[p.relationship,p.company,p.alias,p.notes,p.phone,p.email,...p.tags].filter(Boolean).join(' · ').slice(0,600)||p.name;
+const foldText=value=>String(value||'').normalize('NFKC').toLowerCase();
+const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+function termMatcher(term){
+  const value=foldText(term);
+  if(!value)return null;
+  if(/^[a-z0-9][a-z0-9 '.-]*$/u.test(value)){
+    const pattern=new RegExp('(?:^|[^a-z0-9])'+escapeRegExp(value)+'(?:$|[^a-z0-9])','u');
+    return text=>pattern.test(text);
+  }
+  return text=>text.includes(value);
+}
+function noteExcerpt(text,term){
+  const clean=text.replace(/\s+/gu,' ').trim();
+  if(clean.length<=180)return clean;
+  const index=foldText(clean).indexOf(foldText(term));
+  if(index<0)return clean.slice(0,180);
+  const start=Math.max(0,index-60),end=Math.min(clean.length,index+String(term).length+100);
+  return (start?'…':'')+clean.slice(start,end)+(end<clean.length?'…':'');
+}
 
 export class ContactCards {
   constructor(library){
@@ -93,35 +112,36 @@ export class ContactCards {
     const identity=this.personIdentity(user,parsed.data.title);
     const result={title:identity.title,terms:[],items:[],total:0};
     const words=this.library.words;
-    if(!words)return {...result,history:this.profileHistory(user,identity)};
+    if(!words)return {...result,related:[],history:this.profileHistory(user,identity)};
     const base=identity.title.split(' · ')[0].trim();
-    let aliasSafe=false;
     const canonicalKey=libraryNameKey(identity.title),aliasKey=libraryNameKey(identity.alias||'');
-    if(identity.alias&&aliasKey&&aliasKey!==canonicalKey){
-      const surfaces=new Map();
-      for(const entry of this.identities(user)){
-        const owner=libraryNameKey(entry.name);
-        for(const surface of [entry.name,entry.alias]){
-          const key=libraryNameKey(surface||'');
-          if(!key)continue;
-          if(!surfaces.has(key))surfaces.set(key,new Set());
-          surfaces.get(key).add(owner);
-        }
+    const directory=this.identities(user);
+    const surfaces=new Map();
+    for(const entry of directory){
+      const owner=libraryNameKey(entry.name);
+      for(const surface of [entry.name,entry.alias]){
+        const key=libraryNameKey(surface||'');
+        if(!key)continue;
+        if(!surfaces.has(key))surfaces.set(key,new Set());
+        surfaces.get(key).add(owner);
       }
-      aliasSafe=surfaces.get(aliasKey)?.size===1&&surfaces.get(aliasKey)?.has(canonicalKey);
     }
+    const aliasSafe=!!(identity.alias&&aliasKey&&aliasKey!==canonicalKey&&
+      surfaces.get(aliasKey)?.size===1&&surfaces.get(aliasKey)?.has(canonicalKey));
     const terms=[...new Set([base,aliasSafe?identity.alias:''].map(value=>String(value||'').trim()).filter(Boolean))].slice(0,2);
     const linked=new Set(this.db.prepare(`SELECT DISTINCT record_id FROM collection_events
       WHERE user_id=? AND category='person' AND title_key=? AND record_id IS NOT NULL`)
       .all(user,libraryNameKey(identity.title)).map(row=>row.record_id));
-    const seen=new Set();
+    const seen=new Set(),mentions=new Map();
     for(const term of terms){
       let found;
-      try{found=words.execute(user,'tormie_notes_search',{query:term,mode:'literal',limit:8,sort:'captured_desc'},
+      try{found=words.execute(user,'tormie_notes_search',{query:term,mode:'literal',limit:20,sort:'captured_desc'},
         {scope:{kind:'library'},budget:16000});}catch{continue;}
       for(const item of found.items||[]){
         const recordId=item?.ref?.record_id;
-        if(!recordId||linked.has(recordId)||seen.has(recordId))continue;
+        if(!recordId)continue;
+        if(!mentions.has(recordId))mentions.set(recordId,item);
+        if(linked.has(recordId)||seen.has(recordId))continue;
         seen.add(recordId);
         result.items.push({ref:item.ref,preview:item.preview||'',truncated:item.text_truncated===true,
           captured_at:item.captured_at,match_term:term,via_alias:term===identity.alias});
@@ -132,7 +152,51 @@ export class ContactCards {
       ||String(a.ref.record_id).localeCompare(String(b.ref.record_id)));
     result.total=result.items.length;
     result.items=result.items.slice(0,8);
-    return {...result,history:this.profileHistory(user,identity)};
+    return {...result,related:this.coMentions(user,canonicalKey,mentions,directory,surfaces),
+      history:this.profileHistory(user,identity)};
+  }
+  coMentions(user,canonicalKey,mentions,directory,surfaces){
+    if(!mentions?.size)return [];
+    const people=new Map();
+    for(const entry of directory){
+      const owner=libraryNameKey(entry.name);
+      if(!owner||owner===canonicalKey)continue;
+      const aliasKey=libraryNameKey(entry.alias||'');
+      const aliasSafe=!!(entry.alias&&aliasKey&&aliasKey!==owner&&
+        surfaces.get(aliasKey)?.size===1&&surfaces.get(aliasKey)?.has(owner));
+      const base=entry.name.split(' · ')[0].trim();
+      const person=people.get(owner)||{title:entry.name||entry.alias,matchers:[]};
+      for(const term of [base,aliasSafe?entry.alias:''].map(value=>String(value||'').trim()).filter(Boolean)){
+        const needle=foldText(term);
+        if(!needle||person.matchers.some(matcher=>matcher.needle===needle))continue;
+        const test=termMatcher(term);
+        if(test)person.matchers.push({term,needle,test});
+      }
+      if(person.matchers.length)people.set(owner,person);
+    }
+    if(!people.size)return [];
+    const notes=[...mentions.values()].sort((a,b)=>String(b.captured_at).localeCompare(String(a.captured_at))).slice(0,20);
+    const found=new Map();
+    for(const item of notes){
+      let record;
+      try{record=this.library.currentRecord(user,item.ref.record_id);}catch{continue;}
+      if(!record||record.version!==item.ref.version)continue;
+      const text=item.ref.coordinate==='derived_transcript'?(record.meta?.transcript?.text||''):record.text;
+      if(typeof text!=='string'||!text.trim())continue;
+      const folded=foldText(text);
+      for(const [owner,person] of people){
+        const matcher=person.matchers.find(entry=>entry.test(folded));
+        if(!matcher)continue;
+        const entry=found.get(owner)||{title:person.title,count:0,latest:null};
+        entry.count++;
+        if(!entry.latest||String(item.captured_at)>String(entry.latest.captured_at))
+          entry.latest={ref:item.ref,preview:noteExcerpt(text,matcher.term),captured_at:item.captured_at};
+        found.set(owner,entry);
+      }
+    }
+    return [...found.values()]
+      .sort((a,b)=>b.count-a.count||String(b.latest.captured_at).localeCompare(String(a.latest.captured_at))||a.title.localeCompare(b.title))
+      .slice(0,5);
   }
   addMention(user,input,key){
     const parsed=noteAdd.safeParse(input);

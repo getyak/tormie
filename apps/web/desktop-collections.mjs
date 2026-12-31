@@ -121,10 +121,20 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         </button>
         ${item.ref.coordinate==='original_text'?`<button type="button" class="cl-mention-add" data-collection="add-mention" data-i="${index}">${esc(tr('collections.addToTimeline'))}</button>`:''}
       </article>`).join('')}</section>`:'';
+    const relatedPeople=title&&category==='person'&&Array.isArray(mentions?.related)?mentions.related:[];
+    const relatedSection=relatedPeople.length?`<section class="cl-mentions cl-related"><h2>${esc(tr('collections.mentionedTogether'))}</h2>
+      <p>${esc(tr('collections.mentionedTogetherHint',{name:title}))}</p>
+      ${relatedPeople.map(item=>`<article class="cl-mention cl-related-person">
+        <button type="button" class="cl-mention-open" data-collection="person-link" data-title="${esc(item.title)}">
+          <span><strong>${esc(item.title)}</strong></span>
+          <small>${esc(tr('collections.sharedNotes',{count:item.count}))}${item.latest?.captured_at?' · '+esc(date(item.latest.captured_at)):''}</small>
+          ${item.latest?.preview?`<span>${esc(item.latest.preview)}</span>`:''}
+        </button>
+      </article>`).join('')}</section>`:'';
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
       <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>
-      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${mentionSection}`:'';
+      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${relatedSection}${mentionSection}`:'';
     const tools=`<div class="cl-tools">
       <nav class="cl-tabs library-filters" aria-label="${esc(tr('collections.categories'))}">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
@@ -511,6 +521,10 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         return load();
       }
       case 'source':return onOriginal(items[i].source);
+      case 'person-link':{
+        title=control.dataset.title;category='person';offset=0;formType=null;previousOffset=0;
+        return load();
+      }
       case 'mention':{
         const item=mentions?.items?.[Number(i)];
         if(item)return onOriginal({...item.ref,quote:item.preview});

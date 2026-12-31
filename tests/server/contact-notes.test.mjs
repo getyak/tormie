@@ -149,3 +149,37 @@ test('People Memory keeps previous versions across edits and renames, and remove
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM contact_history WHERE user_id=? AND contact_id=?').get(owner,legacy.id).n,0);
 });
 
+test('People details surface saved people mentioned in the same notes',async t=>{
+  const {library,store,owner,peer,req}=await fixture(t);
+  const save=(name,alias='')=>library.contacts.decide(owner,'save',{profile:{name,alias,relationship:'',company:'',email:'',phone:'',notes:'',tags:[]}},crypto.randomUUID());
+  save('林知秋','小秋');
+  save('周明');
+  const add=(text,date,extra={},user=owner)=>store.createRecord(user,{text,kind:'text',captured_at:date,...extra},crypto.randomUUID());
+  const linked=add('今天和林知秋、周明去松柏桥晨跑。','2026-09-03T01:00:00Z');
+  library.collections.write(owner,'put',{category:'person',title:'林知秋',summary:'今天和林知秋、周明去松柏桥晨跑。',
+    fields_json:JSON.stringify({observation:'今天和林知秋、周明去松柏桥晨跑。'}),
+    source:{record_id:linked.id,version:linked.version,quote:'今天和林知秋、周明去松柏桥晨跑。'}},'owner');
+  add('小秋和周明约了周末看展。','2026-09-05T01:00:00Z');
+  add('周六录音','2026-09-02T01:00:00Z',{kind:'audio',meta:{text_layer:'original_text',
+    transcript:{text:'林知秋把票给了周明。',derived:true,provider:'doubao'}}});
+  add('周明说下周再约。','2026-09-06T01:00:00Z');
+  const removed=add('林知秋和周明去过的旧书店。','2026-09-07T01:00:00Z');
+  store.deleteRecord(owner,removed.id,{expected_version:1},crypto.randomUUID());
+  add('林知秋和周明去了另一座城。','2026-09-08T01:00:00Z',{},peer);
+
+  const result=await req('/library/contacts/notes',{body:{title:'林知秋'}});
+  assert.equal(result.status,200,JSON.stringify(result));
+  assert.ok(!result.items.some(item=>item.ref.record_id===linked.id));
+  assert.deepEqual(result.related.map(item=>item.title),['周明']);
+  const [ming]=result.related;
+  assert.equal(ming.count,3);
+  assert.match(ming.latest.captured_at,/^2026-09-05T01:00:00/);
+  assert.match(ming.latest.preview,/小秋和周明约了周末看展/);
+  assert.ok(!JSON.stringify(result).includes('另一座城'));
+  assert.ok(!JSON.stringify(result).includes('旧书店'));
+
+  const reverse=await req('/library/contacts/notes',{body:{title:'周明'}});
+  assert.ok(reverse.related.some(item=>item.title==='林知秋'&&item.count===3));
+  assert.ok(!reverse.related.some(item=>item.title==='小秋'));
+});
+
