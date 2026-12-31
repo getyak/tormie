@@ -30,7 +30,7 @@ export function poster(title,film,assetURL,caption=false){
 }
 export function stars(value){
   return Number.isInteger(value)&&value>0&&value<=5?
-    `<span class="film-stars" role="img" aria-label="${tr('film.outOfFive',{value})}">${'★'.repeat(value)}<span>${'★'.repeat(5-value)}</span></span>`:'';
+    `<span class="film-stars" role="img" aria-label="${tr('film.outOfFive',{value})}">${'★'.repeat(value)}<span>${'☆'.repeat(5-value)}</span></span>`:'';
 }
 export function filmCard(item,i,assetURL,date){
   const {title,film}=item;

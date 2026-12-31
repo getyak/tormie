@@ -198,6 +198,12 @@ A second pass covered the secondary flows left open above.
 - **Fresh-account coverage.** New synthetic accounts were registered against the local service to reach the real first-run guide: the welcome card at 1440, 390 and 320px in light and dark, the full Getting started page opened from Settings in both appearances, and the note-import source chooser. All report 0 low-contrast text and 0 horizontal overflow.
 - **Verification.** `tests/web/account-onboarding-integration.test.cjs` adds a test asserting the welcome guide copy and Skip action resolve to `rgb(89, 101, 91)` on the light canvas and `rgb(170, 182, 170)` in dark, with contrast above 4.5:1. The full file passes 16/16, `tests/web/onboarding.test.cjs` 9/9 and `tests/web/optional-guide-boot.test.cjs` 10/10; `npm run check` passes. Local 1440px, 390px and 320px captures were reviewed.
 
+## Twenty-sixth pass: Film rating stars
+
+- **Filled star contrast.** Film shelf cards, list rows and the film detail header drew ratings in hardcoded `#b97819`, measuring 3.61:1 on light paper `#fffefa` and 4.16:1 on dark paper `#202821` at 14px. Filled stars now use a deeper amber `#8a5e12` in light appearance (5.64:1) and `#d9a45a` in dark appearance (6.79:1), with one dark override beside the existing `.cl .film-stars` rule.
+- **Empty star visibility and shape.** Remaining rating slots shared the filled-star glyph and drew it in `var(--library-rule)` (1.25:1 light, 1.38:1 dark), so the denominator was almost invisible. Empty slots now render as outline stars (`☆`) in the library muted token (`#59655b` light, `#aab6aa` dark; 6.06:1 and 7.20:1), so the rating reads by shape as well as color while the `role="img"` label stays unchanged.
+- **Verification.** `tests/web/design-theme.test.cjs` adds a light/dark test asserting the filled and empty star colors and their contrast against the library paper. Local synthetic captures of the film shelf in both themes report 0 contrast offenders and 0 horizontal overflow; the earlier shelf, detail and list scans at 1440px and 390px found only these star colors; `npm run check` passes.
+
 ## Coverage confirmations
 
 Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
@@ -210,3 +216,4 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Dark-mode bright-surface heuristic over Notes, Chat, Calendar, Library, Places and Settings: only the intentional light portrait avatar tiles remain.
 - Placeholder-aware pass over Notes (closed and opened composer), Chat, Library, Places, Settings, Tags, Trash, Share studio, Agents and Connections & Skills: no placeholder below 4.5:1.
 - First-run Getting started guide: fresh synthetic accounts in light and dark at 1440, 390 and 320px, the full guide page opened from Settings, and the note-import source chooser.
+- Library Collections Films: seven synthetic films across the gallery shelf, list view and film detail at 1440px and 390px in light and dark; after the star fix the shelf reports no low-contrast text or horizontal overflow.
