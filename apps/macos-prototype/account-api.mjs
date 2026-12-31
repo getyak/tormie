@@ -16,6 +16,11 @@ const placeSearch = {
   discover: value => value === '1',
   saved: value => value === '1',
 };
+function validateDerivedTextWrite(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['provider', 'text'].includes(key))) throw fail(400, 'invalid_derived_text', 'Provide derived text and a provider label.');
+  if (typeof body.provider !== 'string' || !/^[a-z0-9-]{1,40}$/u.test(body.provider.trim())) throw fail(400, 'invalid_derived_text', 'Use a short provider label.');
+  if (typeof body.text !== 'string' || !body.text.trim() || [...body.text].length > 120000) throw fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+}
 const routes = [
   ['GET|POST', /^reading-links$/],
   ['POST', /^reading-links\/revoke$/],
@@ -67,6 +72,7 @@ const routes = [
   ['PUT', /^agenda$/],
   ['GET', /^sync$/, page],
   ['GET', /^assets$/, [...page, 'unattached']],
+  ['PUT', new RegExp(`^assets/${uuid}/derived-text$`, 'i'), [], { checkBody: validateDerivedTextWrite }],
   ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
     values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
   }],

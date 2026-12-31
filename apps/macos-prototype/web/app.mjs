@@ -38,6 +38,7 @@ import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import { isStopReplyCommand } from '/workspace-chat-tools.mjs';
 import { replyActivityCharacter } from '/account-conversation.mjs';
+import { createMacImageOcr, OCR_PROVIDER } from './image-ocr.mjs';
 import { loadWorkspaceStyles } from '/desktop-workspace.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
@@ -121,6 +122,12 @@ const capabilityDrafts = new Map(); let capabilitySequence = 0; let capabilityMo
 app.libraryView = {tab:'skills',search:''}; app.capabilityBusy = false;
 let composing = false; let compositionSession = null; let deferredRender = false;
 const native = new URLSearchParams(location.search).get('native') === '1';
+const imageOcr = createMacImageOcr({
+  getState: () => app.state,
+  nativeRequest: native ? (kind, payload) => nativeRequest(kind, payload) : undefined,
+  fetchAsset: (asset, account) => fetch('/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(account.workspaceKey) + '&epoch=' + account.generation, { credentials: 'same-origin' }),
+  saveDerivedText: (asset, text) => accountWorkspace().voiceRequest('/assets/' + encodeURIComponent(asset.id) + '/derived-text', { method: 'PUT', body: { provider: OCR_PROVIDER, text } })
+});
 let macUpdate = null;
 function syncMacUpdateButton() {
   if (!native) return;
@@ -2427,6 +2434,7 @@ function updateState(next) {
   const changed = recordsRevision !== next.recordsRevision;
   recordsRevision = next.recordsRevision; app.state = next;
   applyAccountStatus();
+  imageOcr.scan();
   const visual = JSON.stringify({...next, account:{...next.account,lastSyncedAt:undefined}});
   if(changed)tagNavigation.dirty();
   if (changed && !tagNavigation.state.scope && (app.search || app.reviewMode || app.olderRecords?.length || app.selectedRecord)) void refreshView();
@@ -2480,7 +2488,7 @@ async function adoptWorkspace(account) {
   if(!opened)throw new Error('The workspace is still opening. Reopen Tormie to retry.');
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
-  connectEvents();render();
+  connectEvents();render();imageOcr.scan();
   const readyAccount=app.state.account;
   if(readyAccount.status==='signed_in'&&readyAccount.hasLocalNotes){
     const owner=cardOwner();
