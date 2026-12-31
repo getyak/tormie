@@ -1027,6 +1027,7 @@
 }
 :root :is(#app,#application).common-desktop-root .capture textarea::placeholder,
 :root :is(#app,#application).common-desktop-root .capture-live .vditor-reset[data-writing-empty]::before { color: var(--mac-secondary); }
+:root:has(.common-desktop-root) :is(input, textarea)::placeholder { color: var(--mac-secondary, #59655b); opacity: 1; }
 /* Reserve the action group first. The remaining width belongs to note-tools.mjs. */
 :root :is(#app,#application).common-desktop-root :is(.capture-footer,.inline-edit-footer):has(.capture-tools) {
   flex-wrap: nowrap;

@@ -159,3 +159,9 @@ A second pass covered the secondary flows left open above.
 - **Places search placeholder.** The Places header and place-editor search inputs used the browser default placeholder grey `rgb(124,124,119)`, measuring 3.79:1 in light and 3.83:1 in dark. Both now use the Places muted token at full opacity (`#59655b` light on `#f2f4ef`, `#aab6aa` dark on `#1c231d`).
 - **Placeholder sweep.** A placeholder-aware contrast pass across Notes (closed and opened composer), Chat, Library, Places and Settings in light and dark now reports 0 inputs below 4.5:1.
 - **Verification.** `tests/web/design-theme.test.cjs` asserts the Places editor search placeholder is `rgb(170, 182, 170)` with opacity 1 in dark appearance; the placeholder audit returned empty offender lists in both themes.
+
+## Nineteenth pass: Desktop-wide placeholder token
+
+- **Remaining native placeholders.** Extending the placeholder sweep found three fields still using the browser default grey: Tags "Find a tag" (3.94:1 light, 3.95:1 dark), Share studio "Chapter title" (4.19:1 light, 3.92:1 dark) and Connections & Skills link "https://…" (4.19:1 light, 3.92:1 dark). A single desktop-scoped rule on `:is(input, textarea)::placeholder` now applies `var(--mac-secondary, #59655b)` at full opacity across the app, including dialogs appended outside the desktop root; component rules keep the same token values.
+- **Full placeholder sweep.** Notes (closed and opened composer), Chat, Library, Places, Settings, Tags directory, Trash, Share studio, Agents and Connections & Skills now report 0 placeholder fields below 4.5:1 in both appearances.
+- **Verification.** `tests/web/design-theme.test.cjs` adds a desktop placeholder test asserting `rgb(89, 101, 91)` light and `rgb(170, 182, 170)` dark with opacity 1.
