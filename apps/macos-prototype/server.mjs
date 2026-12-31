@@ -776,6 +776,21 @@ async function route(method, path, input, query, context) {
       return result;
     }
   }
+  const localDerivedText = method === 'PUT' && path.match(/^\/api\/account\/assets\/([a-f\d-]{36})\/derived-text$/i);
+  if (localDerivedText) {
+    if (account.status !== 'local_archive') throw error('Sign in to save derived text.', 403);
+    const provider = typeof input?.provider === 'string' ? input.provider.trim() : '';
+    if (!/^[a-z0-9-]{1,40}$/u.test(provider)) throw error('Use a short provider label.', 400);
+    const text = typeof input?.text === 'string' ? input.text : '';
+    if (!text.trim() || [...text].length > 120000) throw error('Use bounded non-empty derived text.', 400);
+    const record = store.data.records.find(item => recordVisible(store, item.id) && item.assets?.some(asset => asset?.id === localDerivedText[1]));
+    const asset = record?.assets?.find(item => item?.id === localDerivedText[1]);
+    if (!asset) throw error('Original unavailable.', 404);
+    asset.derived_text = text;
+    store.save();
+    publish();
+    return { asset_id: asset.id, provider, characters: [...text].length };
+  }
   if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
   if (method === 'POST' && path === '/api/account/moving-day/return') return {movingDay:movingDay.acknowledgeReturn()};
   if (method === 'POST' && path === '/api/account/moving-day') return {movingDay:movingDay.complete(input.reason)};

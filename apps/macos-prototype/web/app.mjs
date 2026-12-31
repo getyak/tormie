@@ -125,8 +125,10 @@ const native = new URLSearchParams(location.search).get('native') === '1';
 const imageOcr = createMacImageOcr({
   getState: () => app.state,
   nativeRequest: native ? (kind, payload) => nativeRequest(kind, payload) : undefined,
-  fetchAsset: (asset, account) => fetch('/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(account.workspaceKey) + '&epoch=' + account.generation, { credentials: 'same-origin' }),
-  saveDerivedText: (asset, text) => accountWorkspace().voiceRequest('/assets/' + encodeURIComponent(asset.id) + '/derived-text', { method: 'PUT', body: { provider: OCR_PROVIDER, text } })
+  fetchAsset: (asset, account) => fetch('/api/account/assets/' + encodeURIComponent(asset.id) + (account?.status === 'signed_in' ? '?workspace=' + encodeURIComponent(account.workspaceKey) + '&epoch=' + encodeURIComponent(account.generation ?? 0) : ''), { credentials: 'same-origin' }),
+  saveDerivedText: (asset, text, account) => account?.status === 'local_archive'
+    ? api('account/assets/' + encodeURIComponent(asset.id) + '/derived-text', { provider: OCR_PROVIDER, text }, 'PUT')
+    : accountWorkspace().voiceRequest('/assets/' + encodeURIComponent(asset.id) + '/derived-text', { method: 'PUT', body: { provider: OCR_PROVIDER, text } })
 });
 let macUpdate = null;
 function syncMacUpdateButton() {

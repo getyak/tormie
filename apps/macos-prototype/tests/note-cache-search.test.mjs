@@ -172,7 +172,20 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.equal(badOverlayTimezone.status, 400);
   const direct = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '语音' }), { headers })).json();
   assert.deepEqual(direct.records.map(record => record.id).sort(), [derived.id, edited.id, corrected.id, attached.id, budgetAudio.id].sort());
+  const ocrText = '合成截圖文字 藍莓酸奶';
+  const ocrResponse = await fetch(ready.url + '/api/account/assets/' + photo.assets[0].id + '/derived-text', {
+    method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'macos-vision', text: ocrText }),
+  });
+  assert.equal(ocrResponse.status, 200);
+  assert.deepEqual(await ids('蓝莓酸奶'), [photo.id]);
+  const badOcrProvider = await fetch(ready.url + '/api/account/assets/' + photo.assets[0].id + '/derived-text', {
+    method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'bad provider!', text: '合成文字' }),
+  });
+  assert.equal(badOcrProvider.status, 400);
   const state = await (await fetch(ready.url + '/api/state', { headers })).json();
+  assert.equal(state.records.find(record => record.id === photo.id).assets[0].derived_text, ocrText);
   assert.equal(state.records.find(record => record.id === derived.id).text, raw);
   assert.equal(state.records.find(record => record.id === derived.id).meta.transcript.text, raw);
 });

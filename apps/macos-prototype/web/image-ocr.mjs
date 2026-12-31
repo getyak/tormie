@@ -55,11 +55,13 @@ export async function imageBlobToOcrJpeg(blob, maxEdge = OCR_MAX_EDGE) {
 export function createMacImageOcr({ getState, nativeRequest, fetchAsset, saveDerivedText, maxAttempts = OCR_MAX_ATTEMPTS }) {
   const attempted = new Set(), queue = [];
   let running = false;
-  const key = (account, assetId) => JSON.stringify([account?.origin || '', account?.userId || '', account?.workspaceKey || '', account?.generation ?? 0, assetId]);
+  const supported = account => account?.status === 'signed_in' || account?.status === 'local_archive';
+  const identity = account => [account?.status || '', account?.origin || '', account?.userId || '', account?.workspaceKey || '', account?.generation ?? 0].join('|');
+  const key = (account, assetId) => JSON.stringify([identity(account), assetId]);
   const live = (account, workspaceKey, generation) => {
     const current = getState()?.account;
-    return current?.status === 'signed_in' && current.origin === account.origin && current.userId === account.userId
-      && current.workspaceKey === workspaceKey && current.generation === generation;
+    return supported(current) && identity(current) === identity(account)
+      && current.workspaceKey === workspaceKey && (current.generation ?? 0) === generation;
   };
   async function pump() {
     if (running) return;
@@ -87,13 +89,13 @@ export function createMacImageOcr({ getState, nativeRequest, fetchAsset, saveDer
   function scan() {
     if (!nativeRequest) return;
     const state = getState(), account = state?.account;
-    if (account?.status !== 'signed_in' || typeof account.workspaceKey !== 'string') return;
+    if (!supported(account) || typeof account.workspaceKey !== 'string') return;
     for (const asset of ocrCandidateAssets(state.records || [])) {
       if (attempted.size >= maxAttempts) break;
       const id = key(account, asset.id);
       if (attempted.has(id)) continue;
       attempted.add(id);
-      queue.push({ asset, account: { ...account }, workspaceKey: account.workspaceKey, generation: account.generation });
+      queue.push({ asset, account: { ...account }, workspaceKey: account.workspaceKey, generation: account.generation ?? 0 });
     }
     if (queue.length) void pump();
   }
