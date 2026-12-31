@@ -540,6 +540,17 @@ test('saved derived collections are searchable, readable and hide unavailable so
   assert.equal(read.sources.length,2);
   assert.equal(read.groups[0].title,'露营装备');
   assert.equal(read.evidence.length,2);
+  assert.equal(read.sources_changed,false);
+  assert.equal(byTitle.items[0].sources_changed,false);
+  store.updateRecord(user.id,first.id,{expected_version:first.version,text:'Synthetic camping checklist updated: tent, stove and lantern.'},'saved-source-edit');
+  const changed=run('tormie_saved_collections_read',{collection_id:id});
+  assert.equal(changed.sources_changed,true);
+  assert.equal(changed.changed_source_count,1);
+  assert.equal(changed.evidence.length,2);
+  assert.equal(changed.evidence[0].preview,firstText);
+  const changedSearch=run('tormie_saved_collections_search',{query:'露营'}).items[0];
+  assert.equal(changedSearch.sources_changed,true);
+  assert.equal(changedSearch.changed_source_count,1);
   const page=run('tormie_saved_collections_read',{collection_id:id,limit:1});
   assert.equal(page.evidence.length,1);
   assert.equal(page.next_evidence_offset,1);

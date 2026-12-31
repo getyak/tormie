@@ -1164,6 +1164,17 @@ export class CardTools {
     for (const item of Array.isArray(draft.evidence) ? draft.evidence : []) add(item?.ref);
     return refs;
   }
+  savedCollectionFreshness(user, snapshot) {
+    const refs = this.savedCollectionRefs(snapshot) ?? [];
+    if (!refs.length) return 0;
+    const current = this.store.db.prepare('SELECT version FROM records WHERE user_id=? AND id=? AND deleted_at IS NULL');
+    let changed = 0;
+    for (const ref of refs) {
+      const row = current.get(user, ref.record_id);
+      if (row && row.version !== ref.version) changed++;
+    }
+    return changed;
+  }
   savedCollectionAccess(user, scope, snapshot) {
     const refs = this.savedCollectionRefs(snapshot);
     if (!refs) return false;
@@ -1237,11 +1248,14 @@ export class CardTools {
     const result = { items: [], total: matched.length, next_offset: null, coverage: { derived: true, scope: scope.kind } };
     for (const { row, draft, snapshot } of matched.slice(offset, offset + limit)) {
       const task = typeof draft.task === 'string' ? draft.task : '';
+      const changed = this.savedCollectionFreshness(user, snapshot);
       result.items.push({
         collection_id: row.id, title: row.title, revision: row.revision,
         source_count: this.savedCollectionRefs(snapshot)?.length ?? 0,
         group_count: Array.isArray(draft.groups) ? draft.groups.length : 0,
         evidence_count: Array.isArray(draft.evidence) ? draft.evidence.length : 0,
+        sources_changed: changed > 0,
+        ...(changed ? { changed_source_count: changed } : {}),
         created_at: row.created_at, updated_at: row.updated_at,
         ...(task ? { task: clipPoints(task, 160) } : {})
       });
@@ -1268,6 +1282,7 @@ export class CardTools {
     try { snapshot = JSON.parse(saved.snapshot); } catch { fail(404, 'not_found', 'Saved collection revision not found.'); }
     if (!this.savedCollectionAccess(user, scope, snapshot)) fail(404, 'not_found', 'Saved collection not found.');
     const draft = plain(snapshot.draft) ? snapshot.draft : {};
+    const changed = this.savedCollectionFreshness(user, snapshot);
     const sources = this.savedCollectionRefs(snapshot).map(value => ({ record_id: value.record_id, version: value.version }));
     const groups = (Array.isArray(draft.groups) ? draft.groups : []).map(group => ({
       title: clipPoints(group?.title ?? '', 160),
@@ -1285,7 +1300,8 @@ export class CardTools {
       collection: { id: row.id, title: row.title, revision: wanted, derived: true, created_at: row.created_at, updated_at: row.updated_at, source_count: sources.length },
       task: typeof draft.task === 'string' ? clipPoints(draft.task, 800) : '',
       sources, groups, evidence: evidence.slice(offset, offset + limit),
-      evidence_total: evidence.length, next_evidence_offset: null, truncated: false
+      evidence_total: evidence.length, next_evidence_offset: null, truncated: false,
+      sources_changed: changed > 0, ...(changed ? { changed_source_count: changed } : {})
     };
     while (bytes(result) > budget) {
       const longRationale = result.groups.some(group => typeof group.rationale === 'string' && points(group.rationale).length > 80);

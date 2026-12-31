@@ -462,6 +462,9 @@ try {
   assert.equal(savedRead.task,'整理周末露营要带的装备');
   assert.equal(savedRead.groups[0].title,'露营装备');
   assert.equal(savedRead.evidence.length,2);
+  assert.equal(savedRead.sources_changed,true);
+  assert.equal(savedRead.changed_source_count,1);
+  assert.ok(savedRead.evidence.some(item=>item.preview===savedFerryText));
   const savedCollectionRead='passed';
   const relationshipCases=[
     ['关系线索','跑友 松柏桥',['run']],
