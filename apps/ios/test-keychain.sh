@@ -31,7 +31,7 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$TORMIE_KEYCHAIN_TMP/entitlements.plist" \
   InterfaceLanguage.swift InterfaceCatalog.swift InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift WorkspaceCleanup.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift \
   SystemCaptureCore.swift SystemRecordingCore.swift RecordReminderCore.swift RecordReminders.swift \
-  AgentGlance.swift RecordingActivity.swift AgentUpdates.swift \
+  AgentSpaceCore.swift AgentGlance.swift RecordingActivity.swift AgentUpdates.swift \
   ../watch/WatchProtocol.swift ../watch/WatchCaptureJournal.swift ../watch/WatchMessages.swift Tests/KeychainTests.swift \
   -o "$TORMIE_KEYCHAIN_TMP/keychain-tests"
 codesign --force --sign - "$TORMIE_KEYCHAIN_TMP/keychain-tests"
