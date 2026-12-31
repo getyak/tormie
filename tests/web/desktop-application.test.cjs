@@ -545,6 +545,28 @@ test('arrow keys move through Notes and enter the next loaded page',async t=>{
  assert.ok(await feed.locator('[data-record]').count()>=13);
 });
 
+test('typing after a save opens the next note without losing characters',async t=>{
+ const {page,records}=await current(t,{count:1});
+ const rest=page.locator('[data-capture-rest]');
+ await rest.click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('First synthetic note');
+ await editor.press('Control+Enter');
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await page.keyboard.type('Second quick note');
+ await page.waitForFunction(()=>document.querySelector('#captureForm')?.innerText.includes('Second quick note'));
+ assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#captureForm')),true);
+ assert.equal(records.some(record=>record.text.trim()==='Second quick note'),false);
+ const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST');
+ await page.keyboard.press('Control+Enter');
+ await saved;
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.getByText('First synthetic note',{exact:true}).waitFor();
+ await feed.getByText('Second quick note',{exact:true}).waitFor();
+ assert.equal(records.filter(record=>record.text.trim()==='Second quick note').length,1);
+});
+
 test('leaving a Notes result restores the exact draft insertion point and selection',async t=>{
  const {page,calls}=await current(t,{count:3});
  await page.locator('[data-capture-rest]').click();

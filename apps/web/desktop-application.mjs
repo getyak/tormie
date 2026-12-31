@@ -288,6 +288,27 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  }
  {
   restButton.addEventListener('click',()=>void focusCapture().catch(report),eventOptions);
+  // Keep the next note one thought away: typing on the focused compact
+  // writer opens it and keeps every character typed while it expands.
+  let typed='',openingTyped=false;
+  const composeTyped=async()=>{
+   if(openingTyped)return;
+   openingTyped=true;
+   try{
+    await focusCapture();
+    const value=typed;typed='';
+    if(value&&current()&&notesPane.hasAttribute('data-composer-open')&&!composePanel.inert)capture.insertText(value);
+   }catch(error){typed='';report(error);}
+   finally{openingTyped=false;if(typed)void composeTyped();}
+  };
+  restButton.addEventListener('keydown',event=>{
+   if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.altKey||event.ctrlKey||event.metaKey||
+      event.key.length!==1||event.key===' ')return;
+   if(notesPane.hidden||notesPane.hasAttribute('data-composer-open')||document.querySelector('dialog:modal'))return;
+   event.preventDefault();
+   typed+=event.key;
+   void composeTyped();
+  },eventOptions);
   const voice=notesPane.querySelector('[data-capture-voice]');
   voice.disabled=true;
   void capture.ready.then(()=>{
