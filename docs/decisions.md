@@ -1,5 +1,9 @@
 # Decisions
 
+## 2027-01-01 — Reading labels, inline estimate caveat and final blind check
+
+Passage/group labels are 13px green (dates and captions weight 500), the reading fixture uses one labelled themes line and states the capture-date caveat in the open estimate section, and the optional disclosure is named Estimate assumptions. A fair two-reviewer blind comparison after these changes rated the composed view 89 and 87 vs prose 62 and 83; both preferred the composed view. See the [quality record](generative-ui-quality-2026-12-31.md).
+
 ## 2027-01-01 — Optional local embedding recall for Agent note search
 
 Agent card search can optionally append a local-only semantic recall branch when `TORMIE_EMBEDDING_URL` (loopback HTTP(S), e.g. Ollama `/api/embed`) and `TORMIE_EMBEDDING_MODEL` are configured. Vectors live in a rebuildable `note_semantic` derived table keyed by owner, record version, revision hash and model; they are computed lazily from original text, derived transcript and tags, never from attachments or place metadata, and never replace originals or revisions. The route prepares a query vector and degrades silently to deterministic search on provider failure. Semantic candidates must satisfy explicit media constraints, account/scope exclusions and literal-mode rules; standalone candidates require a high similarity threshold and are capped, while existing literal/attachment hits may add at most one same-tag cross-language candidate. The deterministic lexical, concept, People, place, media and time paths remain unchanged by default. Evidence: `server/semantic-index.mjs`, `tests/server/semantic-index.test.mjs` 4/4, and `scripts/agent-eval/retrieval-scenarios.mjs` with local `qwen3-embedding:0.6b` raising note recall from 55/67 to 65/67 without extra records or negative leaks. Full `npm test`, browser and device acceptance were not run.

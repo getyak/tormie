@@ -42,7 +42,7 @@
             "intro",
             "two",
             "themes",
-            "three",
+            "themesLine",
             "detail",
             "closed"
           ]
@@ -89,31 +89,10 @@
             "level": 3
           }
         },
-        "three": {
-          "type": "Columns",
-          "props": {},
-          "children": [
-            "a",
-            "b",
-            "c"
-          ]
-        },
-        "a": {
+        "themesLine": {
           "type": "Text",
           "props": {
-            "text": "Home"
-          }
-        },
-        "b": {
-          "type": "Text",
-          "props": {
-            "text": "Cinema"
-          }
-        },
-        "c": {
-          "type": "Text",
-          "props": {
-            "text": "On the train"
+            "text": "Home · Cinema · On the train"
           }
         },
         "detail": {
@@ -139,7 +118,7 @@
         "basis": {
           "type": "Text",
           "props": {
-            "text": "Six hours of audio, rounded up to the next evening."
+            "text": "Six hours of audio, rounded up to the next evening. Only notes with a saved capture date count."
           }
         },
         "pace": {
@@ -175,7 +154,7 @@
         "closed": {
           "type": "Disclosure",
           "props": {
-            "label": "Original context"
+            "label": "Estimate assumptions"
           },
           "children": [
             "context"
@@ -184,7 +163,7 @@
         "context": {
           "type": "Text",
           "props": {
-            "text": "Only notes with a saved capture date shape this estimate."
+            "text": "The estimate assumes one editing pass and a six-hour recording. Adjust the slider to compare evenings."
           }
         }
       }
