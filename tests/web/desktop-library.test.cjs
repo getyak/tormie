@@ -303,3 +303,40 @@ test('the owner can choose a qualified match and separately stop Agent access to
   await page.locator('[data-record-text]').waitFor();
   assert.equal(await page.locator('[data-record-text]').textContent(), 'Synthetic imported note 1.');
 });
+
+test('Library returns to the last category after visiting another destination', async t => {
+  const memoryState = {
+    items: [], jobs: { queued: 0, processing: 0, failed: 0 },
+    settings: { notes: false, messages: false, chat: false },
+    provider: '', configured: false, ai_allowed: false, grants: [], paused: false, last: null
+  };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/config', route => route.fulfill({ json: {
+      auth: { providers: { email: true }, identity_policy: 'email-scoped-v1' },
+      capabilities: { desktop_application: true, shared_workspace: true, shared_library: true, record_tags: true, ai: false, personal_context_v1: true, note_words: true }
+    } }));
+    await context.route('**/api/v1/personal-memory**', route => route.fulfill({ json: memoryState }));
+  });
+  await openLibrary(page);
+  const memoryTab = page.locator('.library-sections [data-library-action="memory"]');
+  const spacesTab = page.locator('.library-sections [data-library-action="pages"]');
+  assert.equal(await spacesTab.getAttribute('aria-current'), 'page');
+  await memoryTab.click();
+  await page.locator('.pm-empty').waitFor();
+  assert.equal(await memoryTab.getAttribute('aria-current'), 'page');
+  await page.locator('#sidebar-nav-records').click();
+  await page.getByRole('region', { name: 'Saved notes' }).waitFor();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('.pm-empty').waitFor();
+  assert.equal(await memoryTab.getAttribute('aria-current'), 'page');
+  assert.equal(await spacesTab.getAttribute('aria-current'), null);
+  await spacesTab.click();
+  await page.locator('.space-open').first().waitFor();
+  assert.equal(await spacesTab.getAttribute('aria-current'), 'page');
+  await page.locator('#sidebar-nav-records').click();
+  await page.getByRole('region', { name: 'Saved notes' }).waitFor();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('.space-open').first().waitFor();
+  assert.equal(await spacesTab.getAttribute('aria-current'), 'page');
+  assert.equal(await memoryTab.getAttribute('aria-current'), null);
+});

@@ -68,6 +68,26 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   let pages;
   let disposed = false, active = false, stack = [], view, flight, pollTimer;
   let busy = false, loading = false, loadError = '', retryPage = false, message = '', edit = null, mutation = null;
+  // Remember the last top-level Library category for this workspace so returning
+  // from Notes, Chat or Calendar resumes the same tab. Spaces still opens its
+  // gallery; a pinned Space is an explicit target from the sidebar.
+  let lastView = null;
+
+  function rememberView(next) {
+    if (next.kind === 'pages') lastView = { kind: 'pages' };
+    else if (next.kind === 'memory') lastView = { kind: 'memory' };
+    else if (next.kind === 'collections') lastView = { kind: 'collections' };
+    else if (next.kind === 'browse') lastView = { kind: 'browse', type: next.type || '', query: next.query || '' };
+  }
+  function resumable() {
+    const saved = lastView;
+    if (!saved) return null;
+    if (saved.kind === 'pages') return spacesAvailable() ? { kind: 'pages' } : null;
+    if (saved.kind === 'memory') return memoryAvailable() ? { kind: 'memory' } : null;
+    if (saved.kind === 'collections') return customCollections() && collectionsAvailable() ? { kind: 'collections' } : null;
+    if (saved.kind === 'browse') return collectionsAvailable() ? { kind: 'browse', type: saved.type || '', query: saved.query || '' } : null;
+    return null;
+  }
 
   function call(path, options) {
     if (!current()) throw new Error(t('library.accountChanged'));
@@ -80,6 +100,7 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
     clearTimeout(pollTimer);
     pages?.dispose(); pages=undefined;
     view = next;
+    rememberView(next);
     if (view.cached) {
       view.cached = false;
       view.data = null;
@@ -137,10 +158,16 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   }
 
   function open({ record, changeID, showPages, pageID, newSpace } = {}) {
+    const explicit = Boolean(record || changeID || showPages || pageID || newSpace);
     close();
     active = true;
     view = null;
     stack = [];
+    const resume = explicit ? null : resumable();
+    if (resume) {
+      show(resume, { remember: false });
+      return;
+    }
     if(spacesAvailable() && (showPages||(!record&&!changeID))){
       show({kind:'pages',id:pageID,newSpace},{remember:false});
     } else if (record && sourceIsExact({ record_id: record.id, version: record.version })) {
