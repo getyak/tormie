@@ -3,6 +3,11 @@
   --av-muted:var(--muted,#637268);
   --av-paper:color-mix(in srgb,var(--av-green) 5%,var(--paper,#fff));
   margin-block:18px 6px;
+  padding:16px 18px 14px;
+  border:1px solid color-mix(in srgb,var(--av-green) 14%,transparent);
+  border-radius:18px;
+  background:var(--paper,#fff);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--av-green) 8%,transparent);
   line-height:1.55;
   text-align:start;
   min-width:0;
@@ -15,16 +20,22 @@
 .answer-view [hidden]{display:none!important}
 .answer-view .av-stack,.answer-view .av-passagelist,.answer-view .av-chart,.answer-view .av-timeline{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .answer-view .av-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,222px),1fr));gap:12px}
-.answer-view .av-disclosure>summary{cursor:pointer;font-weight:550;padding:8px 0}
+.answer-view .av-columns:has(>:nth-child(3)){grid-template-columns:minmax(0,1fr)}
+@container (min-width:690px){.answer-view .av-columns:has(>:nth-child(3)){grid-template-columns:repeat(auto-fit,minmax(min(100%,222px),1fr))}}
+.answer-view .av-disclosure{margin-top:2px;padding-top:2px;border-top:1px solid color-mix(in srgb,var(--av-green) 12%,transparent)}
+.answer-view .av-disclosure>summary{display:flex;align-items:center;gap:8px;min-height:40px;cursor:pointer;font-weight:550;padding:8px 0;list-style:none}
+.answer-view .av-disclosure>summary::-webkit-details-marker{display:none}
+.answer-view .av-disclosure>summary:before{content:"";flex:none;width:0;height:0;border-block:4.5px solid transparent;border-inline-start:6px solid var(--av-green);transition:transform 140ms ease}
+.answer-view .av-disclosure[open]>summary:before{transform:rotate(90deg)}
 .answer-view .av-disclosure>*+*{margin-top:12px}
-.answer-view .av-heading{font-weight:630;font-size:1.08em;letter-spacing:-.015em}
+.answer-view .av-heading{font-family:var(--tormie-font-display,ui-serif,"New York",Georgia,serif);font-weight:560;font-size:1.32em;line-height:1.28;letter-spacing:-.02em}
 .answer-view .av-text,.answer-view .av-quote{white-space:pre-wrap}
 .answer-view .av-caption,.answer-view .av-hint,.answer-view .av-date{font-size:13px;font-weight:430;line-height:1.45;color:var(--av-muted)}
 .answer-view .av-passagelist{gap:9px}
 .answer-view button.av-note {
   display:flex;align-items:flex-start;flex-direction:column;gap:7px;
   width:100%;min-height:44px;padding:15px 17px;
-  border:1px solid transparent;background:var(--av-paper);border-radius:14px;
+  border:1px solid color-mix(in srgb,var(--av-green) 9%,transparent);background:var(--av-paper);border-radius:14px;
   font:inherit;line-height:1.65;letter-spacing:normal;white-space:normal;
   color:inherit;text-align:start;cursor:pointer;
 }
@@ -63,7 +74,7 @@
 .answer-view button.av-option{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--av-green) 18%,transparent)}
 .answer-view button.av-option[aria-pressed=true],.answer-view button.av-ask{background:var(--av-green);color:var(--paper,#fff);font-weight:550}
 .answer-view button.av-correct,.answer-view button.av-reset{color:var(--av-muted);font-size:13px}
-.answer-view button.av-reset{margin-top:4px;padding-inline:0}
+.answer-view button.av-reset{display:inline-flex;margin-top:8px;padding-inline:0}
 .answer-view .av-estimate{padding:16px 18px;border-radius:14px;background:var(--av-paper);gap:2px}
 .answer-view .av-estimate output{color:var(--av-green);font-weight:580;font-size:1.75em;letter-spacing:-.025em}
 .answer-view .av-range label,.answer-view .av-toggle label,.answer-view .av-bar{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:3px;font-size:15px}
