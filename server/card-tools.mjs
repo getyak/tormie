@@ -18,6 +18,7 @@ const researchFeed = Symbol('note research feed');
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const compareBinary = (left, right) => left === right ? 0 : left < right ? -1 : 1;
 const points = value => [...value];
+const clipPoints = (value, max) => { const chars = points(String(value ?? '')); return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join(''); };
 const surrogatePair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/;
 function pointWidth(text, unit) {
   const high = text.charCodeAt(unit);
@@ -352,6 +353,8 @@ export class CardTools {
       case 'tormie_groups_preview': result = this.groups(user, args, scope, budget); break;
       case 'tormie_context_build': result = this.context(user, args, scope, Math.min(budget, integer(args.byte_budget ?? args.budget_bytes, budget, 512, 32768))); break;
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
+      case 'tormie_saved_collections_search': result = this.savedCollectionsSearch(user, args, scope, budget); break;
+      case 'tormie_saved_collections_read': result = this.savedCollectionsRead(user, args, scope, budget); break;
       case 'tormie_notes_list': {
         if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
         const sort=scope[researchFeed]&&scope.noteResearchScope.sort==='oldest'?'captured_asc':'captured_desc';
@@ -1049,6 +1052,163 @@ export class CardTools {
     result.truncated = !!result.coverage.omitted || result.evidence.some(item => item.text_truncated) || result.task_truncated === true || (result.omitted_groups || 0) > 0;
     markUsage(result);
     return requireFits(result, budget);
+  }
+  savedCollectionRefs(snapshot) {
+    if (!plain(snapshot?.draft)) return null;
+    const draft = snapshot.draft, refs = [], seen = new Set();
+    const add = value => {
+      if (!plain(value) || typeof value.record_id !== 'string' || !Number.isInteger(value.version)) return;
+      const key = value.record_id + ':' + value.version;
+      if (seen.has(key)) return;
+      seen.add(key); refs.push({ record_id: value.record_id, version: value.version });
+    };
+    for (const value of Array.isArray(draft.refs) ? draft.refs : []) add(value);
+    for (const group of Array.isArray(draft.groups) ? draft.groups : [])
+      for (const member of Array.isArray(group?.members) ? group.members : []) add(member);
+    for (const item of Array.isArray(draft.evidence) ? draft.evidence : []) add(item?.ref);
+    return refs;
+  }
+  savedCollectionAccess(user, scope, snapshot) {
+    const refs = this.savedCollectionRefs(snapshot);
+    if (!refs) return false;
+    if (!refs.length) return scope.kind === 'library';
+    if (scope.kind === 'selected') {
+      const granted = new Set(scope.refs.map(value => value.record_id + ':' + value.version));
+      if (refs.some(value => !granted.has(value.record_id + ':' + value.version))) return false;
+    }
+    const feed = scope[researchFeed];
+    if (feed) {
+      const inFeed = this.store.db.prepare(`SELECT 1 FROM (${feed.sql}) WHERE id=? AND version=?`);
+      if (refs.some(value => !inFeed.get(...feed.args, value.record_id, value.version))) return false;
+    }
+    const visible = this.store.db.prepare(`SELECT 1 FROM records r WHERE r.user_id=? AND r.id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')}`);
+    return refs.every(value => visible.get(user, value.record_id));
+  }
+  savedCollectionsSearch(user, args, scope, budget) {
+    if (Object.keys(args).some(key => !['query', 'limit', 'offset'].includes(key)))
+      fail(400, 'invalid_card_arguments', 'Search accepts only query, limit and offset.');
+    if (args.query !== undefined && (typeof args.query !== 'string' || args.query.length > 500))
+      fail(400, 'invalid_card_arguments', 'Use a bounded saved-collection query.');
+    const rawQuery = (args.query ?? '').trim();
+    const limit = integer(args.limit, 8, 1, 20), offset = integer(args.offset, 0, 0, 1000);
+    const forms = [];
+    if (rawQuery) {
+      const terms = noteFilterTerms(rawQuery);
+      if (terms.length > 40) fail(400, 'invalid_card_arguments', 'Use a shorter or simpler saved-collection query.');
+      forms.push({ literal: fold(rawQuery), terms });
+      const directory = this.contactDirectory(user, scope);
+      const alias = directory.length ? aliasQueryPlan(rawQuery, directory) : null;
+      if (alias?.query) {
+        const alternate = alias.query.trim();
+        const alternateTerms = noteFilterTerms(alternate);
+        if (alternateTerms.length <= 40 && fold(alternate) !== fold(rawQuery))
+          forms.push({ literal: fold(alternate), terms: alternateTerms });
+      }
+    }
+    const rows = this.store.db.prepare(`SELECT c.id,c.title,c.revision,c.created_at,c.updated_at,r.snapshot
+      FROM card_collections c JOIN card_collection_revisions r
+        ON r.collection_id=c.id AND r.user_id=c.user_id AND r.revision=c.revision
+      WHERE c.user_id=? ORDER BY c.updated_at DESC,c.id DESC`).all(user);
+    const matched = [];
+    for (const row of rows) {
+      let snapshot;
+      try { snapshot = JSON.parse(row.snapshot); } catch { continue; }
+      if (!this.savedCollectionAccess(user, scope, snapshot)) continue;
+      const draft = plain(snapshot.draft) ? snapshot.draft : {};
+      let score = 0;
+      if (forms.length) {
+        const title = fold(row.title ?? '');
+        const values = [draft.task];
+        for (const group of Array.isArray(draft.groups) ? draft.groups : []) {
+          if (typeof group?.title === 'string') values.push(group.title);
+          if (typeof group?.rationale === 'string') values.push(group.rationale);
+        }
+        for (const item of Array.isArray(draft.evidence) ? draft.evidence : [])
+          if (typeof item?.preview === 'string') values.push(item.preview);
+        const haystack = fold(values.filter(value => typeof value === 'string').join('\n'));
+        for (const form of forms) {
+          if (!form.literal) continue;
+          if (title.includes(form.literal)) { score = Math.max(score, 100); continue; }
+          if (haystack.includes(form.literal)) { score = Math.max(score, 60); continue; }
+          if (form.terms.length && form.terms.every(term => title.includes(term) || haystack.includes(term)))
+            score = Math.max(score, 30);
+        }
+        if (!score) continue;
+      }
+      matched.push({ row, draft, score, snapshot });
+    }
+    matched.sort((a, b) => b.score - a.score || String(b.row.updated_at).localeCompare(String(a.row.updated_at)) || b.row.id.localeCompare(a.row.id));
+    const result = { items: [], total: matched.length, next_offset: null, coverage: { derived: true, scope: scope.kind } };
+    for (const { row, draft, snapshot } of matched.slice(offset, offset + limit)) {
+      const task = typeof draft.task === 'string' ? draft.task : '';
+      result.items.push({
+        collection_id: row.id, title: row.title, revision: row.revision,
+        source_count: this.savedCollectionRefs(snapshot)?.length ?? 0,
+        group_count: Array.isArray(draft.groups) ? draft.groups.length : 0,
+        evidence_count: Array.isArray(draft.evidence) ? draft.evidence.length : 0,
+        created_at: row.created_at, updated_at: row.updated_at,
+        ...(task ? { task: clipPoints(task, 160) } : {})
+      });
+    }
+    result.next_offset = offset + result.items.length < matched.length ? offset + result.items.length : null;
+    while (result.items.length > 1 && bytes(result) > budget) {
+      result.items.pop();
+      result.next_offset = offset + result.items.length;
+    }
+    return result;
+  }
+  savedCollectionsRead(user, args, scope, budget) {
+    if (Object.keys(args).some(key => !['collection_id', 'revision', 'evidence_offset', 'limit'].includes(key)))
+      fail(400, 'invalid_card_arguments', 'Reading accepts a collection id and bounded evidence paging.');
+    validateID(args.collection_id);
+    const revision = args.revision === undefined ? undefined : integer(args.revision, 1, 1, 2147483647);
+    const offset = integer(args.evidence_offset, 0, 0, 1000), limit = integer(args.limit, 6, 1, 20);
+    const row = this.store.db.prepare('SELECT * FROM card_collections WHERE id=? AND user_id=?').get(args.collection_id, user);
+    if (!row) fail(404, 'not_found', 'Saved collection not found.');
+    const wanted = revision ?? row.revision;
+    const saved = this.store.db.prepare('SELECT snapshot FROM card_collection_revisions WHERE collection_id=? AND user_id=? AND revision=?').get(row.id, user, wanted);
+    if (!saved) fail(404, 'not_found', 'Saved collection revision not found.');
+    let snapshot;
+    try { snapshot = JSON.parse(saved.snapshot); } catch { fail(404, 'not_found', 'Saved collection revision not found.'); }
+    if (!this.savedCollectionAccess(user, scope, snapshot)) fail(404, 'not_found', 'Saved collection not found.');
+    const draft = plain(snapshot.draft) ? snapshot.draft : {};
+    const sources = this.savedCollectionRefs(snapshot).map(value => ({ record_id: value.record_id, version: value.version }));
+    const groups = (Array.isArray(draft.groups) ? draft.groups : []).map(group => ({
+      title: clipPoints(group?.title ?? '', 160),
+      ...(typeof group?.rationale === 'string' && group.rationale ? { rationale: clipPoints(group.rationale, 240) } : {}),
+      members: (Array.isArray(group?.members) ? group.members : []).filter(plain)
+        .map(member => ({ record_id: member.record_id, version: member.version, ...(typeof member.coordinate === 'string' ? { coordinate: member.coordinate } : {}) }))
+    })).filter(group => group.title || group.members.length);
+    const evidence = (Array.isArray(draft.evidence) ? draft.evidence : []).filter(item => plain(item?.ref)).map(item => ({
+      ref: { record_id: item.ref.record_id, version: item.ref.version, ...(typeof item.ref.coordinate === 'string' ? { coordinate: item.ref.coordinate } : {}) },
+      ...(typeof item.coordinate === 'string' ? { coordinate: item.coordinate } : {}),
+      ...(typeof item.preview === 'string' ? { preview: clipPoints(item.preview, 320) } : {}),
+      ...(Array.isArray(item.range_codepoints) ? { range_codepoints: item.range_codepoints } : {})
+    })).filter(item => typeof item.ref.record_id === 'string' && Number.isInteger(item.ref.version));
+    const result = {
+      collection: { id: row.id, title: row.title, revision: wanted, derived: true, created_at: row.created_at, updated_at: row.updated_at, source_count: sources.length },
+      task: typeof draft.task === 'string' ? clipPoints(draft.task, 800) : '',
+      sources, groups, evidence: evidence.slice(offset, offset + limit),
+      evidence_total: evidence.length, next_evidence_offset: null, truncated: false
+    };
+    while (bytes(result) > budget) {
+      const longRationale = result.groups.some(group => typeof group.rationale === 'string' && points(group.rationale).length > 80);
+      if (longRationale) {
+        for (const group of result.groups) if (typeof group.rationale === 'string' && points(group.rationale).length > 80)
+          group.rationale = clipPoints(group.rationale, 80);
+        result.truncated = true; continue;
+      }
+      if (points(result.task).length > 160) { result.task = clipPoints(result.task, 160); result.truncated = true; continue; }
+      if (result.evidence.length > 1) { result.evidence.pop(); result.truncated = true; continue; }
+      if (result.evidence.length === 1 && typeof result.evidence[0].preview === 'string' && points(result.evidence[0].preview).length > 100) {
+        result.evidence[0].preview = clipPoints(result.evidence[0].preview, 100); result.truncated = true; continue;
+      }
+      if (result.groups.length) { result.groups.pop(); result.truncated = true; result.groups_truncated = true; continue; }
+      if (result.sources.length > 1) { result.sources.pop(); result.truncated = true; result.sources_truncated = true; continue; }
+      break;
+    }
+    result.next_evidence_offset = offset + result.evidence.length < evidence.length ? offset + result.evidence.length : null;
+    return result;
   }
   save(user, args, scope, budget, key, runId) {
     // reviewed is a payload assertion, not authority. Adapters must obtain the

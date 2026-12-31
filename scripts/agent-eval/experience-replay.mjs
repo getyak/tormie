@@ -396,7 +396,37 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  const savedRunText='林知秋第一次和我在松柏桥晨跑。',savedFerryText='青岛渡轮延期，临时改乘火车。';
+  const savedDraft={task:'整理周末露营要带的装备',
+    refs:[{record_id:runNote.id,version:runNote.version},{record_id:ferry.id,version:ferry.version}],
+    groups:[{title:'露营装备',members:[{record_id:runNote.id,version:runNote.version}],rationale:'帐篷和炉具'}],
+    evidence:[
+      {ref:{record_id:runNote.id,version:runNote.version},preview:savedRunText,range_codepoints:[0,[...savedRunText].length]},
+      {ref:{record_id:ferry.id,version:ferry.version},preview:savedFerryText,range_codepoints:[0,[...savedFerryText].length]}
+    ]};
+  const savedCollection=tools.execute(owner,'tormie_collection_save',{title:'周末露营准备合集',draft:savedDraft,reviewed:true,expected_revision:0},{scope:{kind:'library'},allowCollectionSave:true,key:randomUUID()});
+  const savedCases=[['标题','露营',['collection']],['分组理由','炉具',['collection']],['别名','小秋',['collection']],['无此合集','咖啡 合集',[]]];
+  const savedCollectionResults=savedCases.map(([type,query,expected])=>{
+    const started=performance.now();
+    const rows=tools.execute(owner,'tormie_saved_collections_search',{query},{scope:{kind:'library'},budget:4000}).items;
+    const found=rows.map(item=>item.collection_id===savedCollection.collection.id?'collection':'other');
+    return {type,query,expected,found,ms:Math.round((performance.now()-started)*100)/100};
+  });
+  let savedHit=0,savedTotal=0,savedReturned=0,savedExtra=0,savedPositive=0,savedComplete=0;
+  for(const row of savedCollectionResults){
+    const found=new Set(row.found);
+    savedTotal+=row.expected.length;savedReturned+=found.size;
+    savedHit+=row.expected.filter(key=>found.has(key)).length;
+    savedExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){savedPositive++;if(row.expected.every(key=>found.has(key)))savedComplete++;}
+  }
+  const savedCollections={hit:savedHit,total:savedTotal,returned:savedReturned,extra:savedExtra,positive:savedPositive,complete:savedComplete};
+  const savedRead=tools.execute(owner,'tormie_saved_collections_read',{collection_id:savedCollection.collection.id},{scope:{kind:'library'},budget:10000});
+  assert.equal(savedRead.task,'整理周末露营要带的装备');
+  assert.equal(savedRead.groups[0].title,'露营装备');
+  assert.equal(savedRead.evidence.length,2);
+  const savedCollectionRead='passed';
+  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

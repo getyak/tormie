@@ -145,3 +145,11 @@ Attachment filename matching checks three queries (two positive expectations for
 ### Curated Memory search
 
 Curated Memory matching checks five queries (four positive item expectations and one negative query): exact phrase, spaced terms, punctuation, a People alias and an absent term. The runtime previously matched only one literal full-string query (1/4 expected); it now finds all four with 0 extra. Matching uses the same literal-first term plan as conversation search, may resolve an unambiguous People alias when collection access is enabled, and never returns ineligible sources. The MCP reader shares the same query-plan helpers for its local curated Memory search; it does not resolve People aliases because that client only reads the Agent Space.
+
+### People aliases in account conversation history
+
+Account conversation search now resolves an unambiguous owner-confirmed People alias in both directions when Collections access is readable. Two added cases (`小秋 桂花茶` finding the message written with `林知秋`, and `林知秋 取书` finding the message written with `小秋`) failed under the previous single query plan and now both match (2/2, 0 extra; conversation lane 7/7). Turning Collections off restores literal-only matching. The local desktop reader still uses one query plan without a People directory.
+
+### Saved derived collections
+
+Previously `tormie_collection_save` stored derived collections but exposed no read or search path. The new `tormie_saved_collections_search` and `tormie_saved_collections_read` card tools search titles, task text, grouping rationale and evidence previews, resolve unambiguous People aliases, page evidence with `next_evidence_offset`, and apply the granted card scope plus source visibility (deleted, excluded, other-account or out-of-scope sources hide the collection). The offline fixture added three positive cases (title `露营`, grouping rationale `炉具` and alias `小秋`) and one negative case: 3/3 expected with 0 extra, and the read round trip passed. Read results are bounded and explicitly derived; callers still verify originals with `tormie_notes_read`.

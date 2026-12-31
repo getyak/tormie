@@ -35,7 +35,7 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 15);
+  assert.equal(CARD_TOOL_NAMES.length, 17);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 
@@ -515,4 +515,42 @@ test('search shares space across mixed lengths and keeps the matching revision a
   const split=response.items.find(i=>i.ref.record_id===long.id);
   assert.ok(split.opening.text.startsWith('开头') && split.ending.text.endsWith('结尾'));
   assert.ok(size(response)<=18000);
+});
+
+test('saved derived collections are searchable, readable and hide unavailable sources', t => {
+  const { store, user, other, tools, add, run } = fixture(t);
+  const firstText='Synthetic camping checklist: tent and stove.';
+  const secondText='Synthetic camping food: noodles and tea.';
+  const first=add(firstText), second=add(secondText);
+  const evidence=(record,text)=>({ref:ref(record),preview:text,range_codepoints:[0,[...text].length]});
+  const draft={task:'整理周末露营装备清单',refs:[ref(first),ref(second)],
+    groups:[{title:'露营装备',members:[ref(first)],rationale:'帐篷和炉具'}],
+    evidence:[evidence(first,firstText),evidence(second,secondText)]};
+  const saved=run('tormie_collection_save',{title:'周末露营合集',draft,reviewed:true,expected_revision:0},{allowCollectionSave:true,key:'saved-collections-save'});
+  const id=saved.collection.id;
+  const byTitle=run('tormie_saved_collections_search',{query:'露营'});
+  assert.equal(byTitle.total,1);
+  assert.equal(byTitle.items[0].collection_id,id);
+  assert.equal(byTitle.items[0].source_count,2);
+  assert.equal(run('tormie_saved_collections_search',{query:'炉具'}).items[0].collection_id,id);
+  assert.equal(run('tormie_saved_collections_search',{query:'不存在关键词'}).total,0);
+  const read=run('tormie_saved_collections_read',{collection_id:id});
+  assert.equal(read.collection.id,id);
+  assert.equal(read.task,'整理周末露营装备清单');
+  assert.equal(read.sources.length,2);
+  assert.equal(read.groups[0].title,'露营装备');
+  assert.equal(read.evidence.length,2);
+  const page=run('tormie_saved_collections_read',{collection_id:id,limit:1});
+  assert.equal(page.evidence.length,1);
+  assert.equal(page.next_evidence_offset,1);
+  const next=run('tormie_saved_collections_read',{collection_id:id,limit:1,evidence_offset:page.next_evidence_offset});
+  assert.equal(next.evidence[0].ref.record_id,second.id);
+  assert.throws(()=>tools.execute(user.id,'tormie_saved_collections_read',{collection_id:id},{scope:{kind:'selected',refs:[ref(first)]}}),{status:404});
+  const partial=tools.execute(user.id,'tormie_saved_collections_read',{collection_id:id},{scope:{kind:'selected',refs:[ref(first),ref(second)]}});
+  assert.equal(partial.collection.id,id);
+  assert.throws(()=>tools.execute(other.id,'tormie_saved_collections_read',{collection_id:id},{scope:library}),{status:404});
+  assert.equal(tools.execute(other.id,'tormie_saved_collections_search',{query:'露营'},{scope:library}).total,0);
+  store.deleteRecord(user.id,second.id,{},'saved-source-delete');
+  assert.equal(run('tormie_saved_collections_search',{query:'露营'}).total,0);
+  assert.throws(()=>run('tormie_saved_collections_read',{collection_id:id}),{status:404});
 });

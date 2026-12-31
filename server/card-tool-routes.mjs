@@ -213,6 +213,8 @@ export class CardToolRoutes {
       if(definition.name==='tormie_groups_preview'&&(/\b(?:group(?:s|ing)?|cluster(?:s|ing)?)\b/u.test(intent)||(allCards&&/分组|归类|分类|聚类/u.test(intent))))score+=3;
       if(definition.name==='tormie_context_build'&&(/\b(?:context|pack)\b/u.test(intent)||(allCards&&/上下文|打包|整理成/u.test(intent))))score+=3;
       if(definition.name==='tormie_collection_save'&&(/\b(?:collections?)\b/u.test(intent)||(allCards&&/合集|收藏/u.test(intent))))score+=3;
+      if((definition.name==='tormie_saved_collections_search'||definition.name==='tormie_saved_collections_read')&&(/\b(?:saved|archived?)\s+collections?\b|\bcollection (?:history|archive)\b|保存.{0,4}(?:合集|收藏)|之前.{0,6}(?:保存|整理).{0,8}(?:合集|收藏)|(?:合集|收藏).{0,4}(?:历史|列表)|整理过的/u.test(intent)))
+        score+=5+(definition.name==='tormie_saved_collections_read'&&/\b(?:read|open|detail|contents?)\b|详情|内容|查看|打开/u.test(intent)?2:0);
       // A card noun alone offers every card tool at a low score. The grouping
       // tool is the exception when the request also names an Agent: there it
       // waits for a grouping word rather than arriving on that fallback.
