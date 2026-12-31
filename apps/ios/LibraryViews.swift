@@ -820,7 +820,7 @@ private struct PersonalMemoryPage: View {
   struct Item: Identifiable, Decodable {
     let id, section, value, basis, updated: String
     let revision: Int
-    let until, scope: String?
+    let until, scope, topic: String?
     var needsReview: Bool { !["owner", "stated"].contains(basis) }
   }
   struct Conflict: Identifiable, Decodable {
@@ -1238,6 +1238,11 @@ private struct PersonalMemoryPage: View {
         .confirmationDialog(language.text(.personalForgetAsk), isPresented: $forget, titleVisibility: .visible) {
           Button(language.text(.personalForget), role: .destructive) {
             submit(["action": "forget", "id": selected.id, "revision": selected.revision])
+          }
+          if selected.topic != nil {
+            Button(language.text(.personalForgetAgain), role: .destructive) {
+              submit(["action": "forget", "id": selected.id, "revision": selected.revision, "prevent_again": true])
+            }
           }
         }
     }
