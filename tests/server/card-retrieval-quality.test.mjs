@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
-import { CardTools, cardToolDefinitions } from '../../server/card-tools.mjs';
+import { CardTools, cardToolDefinitions, resolveRelativeRange } from '../../server/card-tools.mjs';
 import { Library } from '../../server/library.mjs';
 import { z } from 'zod';
 
@@ -242,6 +242,37 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, { ...options, match: '' }).total, 0);
   f.store.updateRecord(f.user.id, old.id, { text: '合成记录，去上海旅行。', expected_version: 1 }, 'travel-edit');
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
+});
+
+test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {
+  const f = fixture(t);
+  const at = Date.parse('2026-12-31T12:00:00Z');
+  assert.deepEqual(resolveRelativeRange('today', 'UTC', at), { gte: '2026-12-31T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('yesterday', 'UTC', at), { gte: '2026-12-30T00:00:00.000Z', lt: '2026-12-31T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_7_days', 'UTC', at), { gte: '2026-12-25T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_30_days', 'UTC', at), { gte: '2026-12-02T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_week', 'UTC', at), { gte: '2026-12-28T00:00:00.000Z', lt: '2027-01-04T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_week', 'UTC', at), { gte: '2026-12-21T00:00:00.000Z', lt: '2026-12-28T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_month', 'UTC', at), { gte: '2026-12-01T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_month', 'UTC', at), { gte: '2026-11-01T00:00:00.000Z', lt: '2026-12-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('this_year', 'UTC', at), { gte: '2026-01-01T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('last_year', 'UTC', at), { gte: '2025-01-01T00:00:00.000Z', lt: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(resolveRelativeRange('today', 'Asia/Shanghai', at), { gte: '2026-12-30T16:00:00.000Z', lt: '2026-12-31T16:00:00.000Z' });
+  const realNow = Date.now;
+  Date.now = () => at;
+  try {
+    const inside = f.add('Synthetic recent note.', { captured_at: '2026-12-30T12:00:00Z' });
+    f.add('Synthetic older note.', { captured_at: '2026-12-20T12:00:00Z' });
+    const found = f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'last_7_days' }, timezone: 'UTC' } });
+    assert.deepEqual(found.items.map(item => item.ref.record_id), [inside.id]);
+    assert.deepEqual(found.resolved_bounds, { field: 'captured_at', timezone: 'UTC', gte: '2026-12-25T00:00:00.000Z', lt: '2027-01-01T00:00:00.000Z' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'today' }, captured_at: { gte: '2026-12-01T00:00:00Z' } } }), { code: 'invalid_card_filter' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'today', timezone: 'UTC' }, timezone: 'Asia/Shanghai' } }), { code: 'invalid_card_filter' });
+    assert.throws(() => f.run('tormie_notes_search', { query: 'Synthetic', filters: { relative: { range: 'bogus' } } }), { code: 'invalid_card_filter' });
+    const search = z.fromJSONSchema(cardToolDefinitions.find(item => item.name === 'tormie_notes_search').inputSchema);
+    assert.equal(search.safeParse({ query: '工作', filters: { relative: { range: 'last_month', timezone: 'Asia/Shanghai' } } }).success, true);
+    assert.equal(search.safeParse({ query: '工作', filters: { relative: { range: 'never' } } }).success, false);
+  } finally { Date.now = realNow; }
 });
 
 test('related notes connect shared People names and aliases across notes without widening selected scopes', t => {

@@ -171,6 +171,30 @@ try {
   }
   const attachment={hit:attachmentHit,total:attachmentTotal,returned:attachmentReturned,extra:attachmentExtra,
     positive:attachmentPositive,complete:attachmentComplete};
+  const realNow=Date.now;
+  const timeNow=Date.parse('2026-09-20T12:00:00Z');
+  Date.now=()=>timeNow;
+  let timeRangeResults;
+  try{
+    timeRangeResults=[
+      ['本月','松柏桥',{relative:{range:'this_month',timezone:'UTC'}},['run','neighbor']],
+      ['上个月','松柏桥',{relative:{range:'last_month',timezone:'UTC'}},[]],
+      ['去年','松柏桥',{relative:{range:'last_year',timezone:'UTC'}},[]]
+    ].map(([type,query,filters,expected])=>{
+      const found=run('search',{query,filters,limit:5}).map(row=>row.key);
+      return {type,query,filters,expected,found};
+    });
+  } finally { Date.now=realNow; }
+  let timeHit=0,timeTotal=0,timeExtra=0,timeComplete=0,timePositive=0;
+  for(const row of timeRangeResults){
+    const found=new Set(row.found);
+    timeTotal+=row.expected.length;
+    timeHit+=row.expected.filter(key=>found.has(key)).length;
+    timeExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){timePositive++;if(row.expected.every(key=>found.has(key)))timeComplete++;}
+  }
+  const timeRange={hit:timeHit,total:timeTotal,extra:timeExtra,positive:timePositive,complete:timeComplete,
+    results:timeRangeResults};
   const memoryItems=[
     {id:'travel',title:'旅行偏好',text:'坐飞机时喜欢靠窗座位。'},
     {id:'drink',title:'饮品',text:'平时喝乌龙茶。'},
@@ -248,7 +272,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

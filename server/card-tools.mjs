@@ -101,7 +101,7 @@ function referenceList(value, { empty = false, max = MAX_REFS } = {}) {
 }
 function uniqueRefs(values) { return [...new Map(values.map(value => [identity(value), value])).values()]; }
 function normalizeFilters(value = {}) {
-  if (!plain(value) || Object.keys(value).some(key => ![...fields, 'tags', 'kinds', 'timezone'].includes(key))) fail(400, 'invalid_card_filter', 'Use supported card filters.');
+  if (!plain(value) || Object.keys(value).some(key => ![...fields, 'tags', 'kinds', 'timezone', 'relative'].includes(key))) fail(400, 'invalid_card_filter', 'Use supported card filters.');
   const result = {};
   for (const field of fields) if (value[field] !== undefined) {
     const bounds = value[field];
@@ -120,6 +120,18 @@ function normalizeFilters(value = {}) {
   if (value.kinds !== undefined) {
     if (!Array.isArray(value.kinds) || value.kinds.length > kinds.size || value.kinds.some(kind => !kinds.has(kind))) fail(400, 'invalid_card_filter', 'Unknown card kind.');
     result.kinds = [...new Set(value.kinds)].sort();
+  }
+  if (value.relative !== undefined) {
+    const relative = value.relative;
+    if (!plain(relative) || Object.keys(relative).some(key => !['range', 'timezone'].includes(key)) || !relativeRanges.has(relative.range)) fail(400, 'invalid_card_filter', 'Choose a supported relative range.');
+    if (result.captured_at) fail(400, 'invalid_card_filter', 'Use either a relative range or captured_at bounds.');
+    if (relative.timezone !== undefined) timezoneFormatter(relative.timezone);
+    if (relative.timezone !== undefined && value.timezone !== undefined && relative.timezone !== value.timezone) fail(400, 'invalid_card_filter', 'Use one timezone for relative filters.');
+    const timezone = relative.timezone ?? value.timezone ?? 'UTC';
+    const bounds = resolveRelativeRange(relative.range, timezone);
+    result.relative = { range: relative.range, timezone, ...bounds };
+    result.captured_at = { gte: bounds.gte, lt: bounds.lt };
+    result.timezone = timezone;
   }
   if (value.timezone !== undefined) { timezoneFormatter(value.timezone); result.timezone = value.timezone; }
   return result;
@@ -151,6 +163,35 @@ function dateBoundary(value, formatter, requireDate = false) {
   while (low < high) { const middle = Math.floor((low + high) / 2); if (localDate(middle) < value) low = middle + 1; else high = middle; }
   if (requireDate && localDate(low) !== value) fail(400, 'invalid_card_date', 'That calendar date does not exist in this timezone.');
   return new Date(low).toISOString();
+}
+const relativeRanges = new Set(['today','yesterday','last_7_days','last_30_days','this_week','last_week','this_month','last_month','this_year','last_year']);
+function calendarShift(date, days) {
+  const value = new Date(date + 'T00:00:00Z');
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+export function resolveRelativeRange(range, timezone = 'UTC', acceptedAt = Date.now()) {
+  if (!relativeRanges.has(range)) fail(400, 'invalid_card_filter', 'Choose a supported relative range.');
+  const formatter = timezoneFormatter(timezone), today = formatter.format(acceptedAt);
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const firstOfMonth = today.slice(0, 7) + '-01';
+  const nextMonthFirst = month === 12 ? (year + 1) + '-01-01' : year + '-' + String(month + 1).padStart(2, '0') + '-01';
+  const lastMonthFirst = month === 1 ? (year - 1) + '-12-01' : year + '-' + String(month - 1).padStart(2, '0') + '-01';
+  const mondayOffset = -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7);
+  let start, end;
+  switch (range) {
+    case 'today': start = today; end = calendarShift(today, 1); break;
+    case 'yesterday': start = calendarShift(today, -1); end = today; break;
+    case 'last_7_days': start = calendarShift(today, -6); end = calendarShift(today, 1); break;
+    case 'last_30_days': start = calendarShift(today, -29); end = calendarShift(today, 1); break;
+    case 'this_week': start = calendarShift(today, mondayOffset); end = calendarShift(start, 7); break;
+    case 'last_week': start = calendarShift(today, mondayOffset - 7); end = calendarShift(today, mondayOffset); break;
+    case 'this_month': start = firstOfMonth; end = nextMonthFirst; break;
+    case 'last_month': start = lastMonthFirst; end = firstOfMonth; break;
+    case 'this_year': start = year + '-01-01'; end = (year + 1) + '-01-01'; break;
+    case 'last_year': start = (year - 1) + '-01-01'; end = year + '-01-01'; break;
+  }
+  return { gte: dateBoundary(start, formatter), lt: dateBoundary(end, formatter) };
 }
 export function scanCalendarScope(scope, requestedYear, timezone='UTC', acceptedAt=Date.now()){
   const formatter=timezoneFormatter(timezone);
@@ -712,7 +753,7 @@ export class CardTools {
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(resolvedAliases.length ? { resolved_aliases: resolvedAliases } : {}),
       ...(expansions.length ? { expanded_queries: expansions } : {}),
-      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
+      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : filters.relative ? { resolved_bounds: { field: 'captured_at', timezone: filters.relative.timezone, gte: filters.relative.gte, lt: filters.relative.lt } } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     const originals=[];
     for (const row of remaining.slice(0, limit)) {

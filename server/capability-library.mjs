@@ -20,6 +20,7 @@ const previousNoteSearchSchemas = new Set([
  'fc801dff095d50eaadd21f6d0d53d1e3ff090c92dabe8affee5898e61f30d1b5',
  '184574ac27b064d93ba871daac43a33266d7b12e62cc601556461f524ddcd5dc',
  '941cf48ce1f1e81e49424594e787e677265972eb4a123c05498dafa66fbf25a4',
+ '14b81a053c4622c4ceca1152a89fb759f1b66a6c6ebba250491dac0b9193af3c',
 ]);
 const currentNoteSearchSchema = hash(cardToolDefinitions.find(tool => tool.name === 'tormie_notes_search'));
 function refreshNoteSearchSchema(setup) {
