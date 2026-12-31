@@ -1856,7 +1856,7 @@ struct ChatReminderCard: View {
   }
   private var scheduled: RecordReminder? {
     guard let account, let reminderID else { return nil }
-    return reminders.reminders.first { $0.id == reminderID && $0.account == account && $0.phase != .completed }
+    return reminders.reminders.first { $0.isScheduled(for: reminderID, account: account, recordID: card.source.recordId, version: card.source.version) }
   }
   private var dismissKey: String? {
     guard let account else { return nil }
@@ -2132,7 +2132,7 @@ struct ChatCollectionCard: View {
     }
   }
   private func extraFields(_ current: CollectionCard) -> [CollectionExtraDisplay] {
-    let hidden: Set<String> = (isFilm || isBook) ? ["status", "impression", "stars", "artwork"] : []
+    let hidden: Set<String> = isFilm ? ["status", "impression", "stars", "artwork"] : isBook ? ["status", "impression"] : []
     let fields = current.profile?.fields ?? [:]
     return (current.schema ?? []).compactMap { item in
       guard !hidden.contains(item.key), let value = fields[item.key], value != .null else { return nil }
@@ -2174,7 +2174,7 @@ struct ChatCollectionCard: View {
         guard let value = Double(raw), value.isFinite else {
           return formFailure(language.text(.collectionsCheckValue).replacingOccurrences(of: "{label}", with: label))
         }
-        if item.key == "stars" && (value < 1 || value > 5 || value != value.rounded()) {
+        if isFilm && item.key == "stars" && (value < 1 || value > 5 || value != value.rounded()) {
           return formFailure(language.text(.collectionsCheckValue).replacingOccurrences(of: "{label}", with: label))
         }
         fields[item.key] = .number(value)
@@ -2458,7 +2458,7 @@ struct ChatCollectionCard: View {
           artworkEditor()
         }
       }
-      let special: Set<String> = (isFilm || isBook) ? ["status", "impression", "stars", "artwork"] : []
+      let special: Set<String> = isFilm ? ["status", "impression", "stars", "artwork"] : isBook ? ["status", "impression"] : []
       ForEach((current.schema ?? []).filter { !special.contains($0.key) }) { item in
         editorField(item)
       }

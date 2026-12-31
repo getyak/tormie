@@ -145,3 +145,16 @@ test('a place or reminder from an excluded source stays out of this conversation
  assert.equal(state.place_drafts,undefined);
  assert.equal(state.reminder_drafts,undefined);
 });
+
+test('an active goal can recompile after an edit without accepting a changed policy',async t=>{
+ const {app,store,user,message}=fixture(t);
+ const {DshSessions}=await import('../../server/dsh-sessions.mjs');
+ const sessions=new DshSessions(store.db);
+ const row={user_id:user,conversation_id:message.conversation_id};
+ const open=(goal,collection_access='edit')=>sessions.open(row,{collection_access,goal},'synthetic',message,()=>({sources:[]}));
+ const entry=app.library.collections.insert(user,{category:'film',title:'Original',summary:'Test',fields:{}},'owner');
+ const goal={generation:open().generation};
+ store.db.prepare('UPDATE collection_events SET revision=revision+1 WHERE user_id=? AND id=?').run(user,entry.id);
+ assert.throws(()=>open(goal,'read'),{code:'context_revision_conflict'});
+ assert.equal(open(goal).checkpoint,undefined);
+});

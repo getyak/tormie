@@ -77,7 +77,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
 
   function summaryMarkup(){
     const profile=current.profile,fields=profile.fields||{},schema=current.schema||[],category=current.category||{};
-    const hidden=new Set(isFilm()||isBook()?['status','impression','stars','artwork']:[]);
+    const hidden=new Set(isFilm()?['status','impression','stars','artwork']:isBook()?['status','impression']:[]);
     const extras=schema.filter(field=>!hidden.has(field.key)&&fields[field.key]!==undefined&&fields[field.key]!==null&&fields[field.key]!=='');
     const content=[];
     if(isFilm()){
@@ -119,7 +119,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
   }
   function editorMarkup(){
     const profile=draft||draftFrom(),fields=profile.fields||{},category=current.category||{},schema=current.schema||[];
-    const film=isFilm(),book=isBook(),special=new Set(film||book?['status','impression','stars','artwork']:[]);
+    const film=isFilm(),book=isBook(),special=new Set(film?['status','impression','stars','artwork']:book?['status','impression']:[]);
     const controls=[];
     const field=(key)=>schema.find(item=>item.key===key);
     const titleLabel=film?t('collections.filmTitle'):t('collections.entryLabel');
@@ -182,7 +182,7 @@ export function renderCollectionCard(card,{request,onSource,onUpdate}={}){
       if(item.type==='number'){
         const value=Number(raw);
         if(!Number.isFinite(value))throw new Error(t('collections.checkValue',{label}));
-        if(item.key==='stars'&&(!Number.isInteger(value)||value<1||value>5))throw new Error(t('collections.checkValue',{label}));
+        if(isFilm()&&item.key==='stars'&&(!Number.isInteger(value)||value<1||value>5))throw new Error(t('collections.checkValue',{label}));
         fields[item.key]=value;
       }else if(item.type==='json'){
         try{fields[item.key]=JSON.parse(raw);}catch{throw new Error(t('collections.checkValue',{label}));}

@@ -24,6 +24,8 @@ export class DshSessions {
       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
       policy TEXT NOT NULL, generation TEXT NOT NULL, message_id TEXT,
       session_id TEXT, project TEXT, file TEXT, snapshot BLOB, PRIMARY KEY(user_id,conversation_id))`);
+    if(!db.prepare('PRAGMA table_info(dsh_checkpoints)').all().some(column=>column.name==='reusable'))
+      db.exec('ALTER TABLE dsh_checkpoints ADD COLUMN reusable INTEGER NOT NULL DEFAULT 1');
     const policies=['account_privacy','agent_module_spaces','agent_workspace_heads',
       'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
       'connection_grants','markdown_workspace_grants','library_settings','library_page_access','agent_page_grants','collection_settings','conversation_contexts',
@@ -38,7 +40,7 @@ export class DshSessions {
         const source=action==='INSERT'?'NEW':'OLD';
         db.exec(`CREATE TRIGGER IF NOT EXISTS invalidate_dsh_${table}_${action}
           AFTER ${action} ON ${table} BEGIN
-          ${mutable.includes(table)?"UPDATE dsh_checkpoints SET policy=''":"DELETE FROM dsh_checkpoints"} WHERE user_id=${source}.user_id
+          ${mutable.includes(table)?"UPDATE dsh_checkpoints SET reusable=0,snapshot=NULL":"DELETE FROM dsh_checkpoints"} WHERE user_id=${source}.user_id
           ${table==='conversation_contexts'?'AND conversation_id='+source+'.conversation_id':''};
           END`);
       }
@@ -80,7 +82,7 @@ export class DshSessions {
   commit(session,messageID) {
     if(!session?.next)return;
     const {id,project,file,log}=session.next;
-    const result=this.db.prepare(`UPDATE dsh_checkpoints SET message_id=?,generation=?,session_id=?,project=?,file=?,snapshot=?
+    const result=this.db.prepare(`UPDATE dsh_checkpoints SET message_id=?,generation=?,session_id=?,project=?,file=?,snapshot=CASE WHEN reusable=1 THEN ? ELSE NULL END
       WHERE user_id=? AND conversation_id=? AND generation=?`)
       .run(messageID,randomUUID(),id,project,file,log,...session.key,session.generation);
     if(!result.changes && session.checkpoint)this.check(session);
