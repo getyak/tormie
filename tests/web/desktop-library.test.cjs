@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { workspace } = require('./helpers/workspace.cjs');
 
 async function libraryWorkspace(t, viewport, setup, options = {}) {
-  const fixture = await workspace(t, { count: 1, viewport, ...(options.hasTouch ? { hasTouch: true } : {}) });
+  const fixture = await workspace(t, { count: 1, viewport, ...(options.hasTouch ? { hasTouch: true } : {}), ...(options.locale ? { locale: options.locale } : {}) });
   const { context, page } = fixture;
   await context.route('**/api/v1/config', route => route.fulfill({ json: {
     auth: { providers: { email: true }, identity_policy: 'email-scoped-v1' },
@@ -452,5 +452,27 @@ test('coarse-pointer Library keeps visible controls at least 44px on a 390px pho
     assert.ok(cancel && cancel.width >= 44 && cancel.height >= 44, 'Memory ' + panel + ' cancel is 44px');
     await page.locator('.desktop-library [data-mem="cancel"]').first().click();
   }
+});
+
+
+test('Chinese Words sort controls keep 44px touch targets on a 390px phone', async t => {
+  const words = { as_of: '2026-10-30T12:00:00Z', timezone: 'UTC', coverage: { visible: 1, analyzed: 1, transcripts: 0, recent: 1, prior: 0 }, discovery_day: '2026-10-30', items: [], total: 0, next_offset: null, revision: 'synthetic', scope: 'library', filtered: false, change_token: 'synthetic', stats: { hits: 0, notes: 0, days: 0, active_months: 0, months: {} } };
+  const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/words*', route => route.fulfill({ json: words }));
+  }, { hasTouch: true, locale: 'zh-CN', capabilities: { library_pages: true, library_collections: true, personal_context_v1: true, note_words: true } });
+  const library = page.locator('#sidebar-nav-library');
+  if (!(await library.isVisible())) await page.locator('#sidebar-toggle').click();
+  await library.click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .space-open').first().click();
+  await page.locator('.desktop-library .word-space .word-controls').waitFor();
+  const labels = await page.locator('.desktop-library .word-space .word-controls button').allInnerTexts();
+  assert.ok(labels.some(label => label.includes('高频')), 'Chinese word sort labels render: ' + labels.join(', '));
+  const small = await librarySmallControls(page);
+  assert.deepEqual(small, [], 'Chinese Words view should have no visible control below 44px');
+  assert.equal(await page.locator('.desktop-library').evaluate(node => node.scrollWidth <= node.clientWidth), true, 'Words view should not overflow horizontally');
 });
 
