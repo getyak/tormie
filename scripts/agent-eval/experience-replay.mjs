@@ -67,7 +67,9 @@ try {
   const feedFound=store.listRecords(owner,{q:'小秋',match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
   const feedMedia=Object.fromEntries([
     ['语音',['voice']],
-    ['照片',['invoice']]
+    ['照片',['invoice']],
+    ['语音 带合照',['voice']],
+    ['照片 发票',['invoice']]
   ].map(([query,expected])=>{
     const found=store.listRecords(owner,{q:query,match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
     return [query,{query,keys:found,expected,hit:expected.filter(key=>found.includes(key)).length,total:expected.length,
@@ -433,7 +435,26 @@ try {
   assert.equal(savedRead.groups[0].title,'露营装备');
   assert.equal(savedRead.evidence.length,2);
   const savedCollectionRead='passed';
-  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  const relationshipCases=[
+    ['关系线索','跑友 松柏桥',['run']],
+    ['纯关系词','跑友',['run','tea','voice']],
+    ['通用关系不展开','同事 桂花茶',[]]
+  ];
+  const relationshipResults=relationshipCases.map(([type,query,expected])=>{
+    const started=performance.now();
+    const found=run('search',{query,mode:'hybrid',limit:8}).map(row=>row.key);
+    return {type,query,expected,found,ms:Math.round((performance.now()-started)*100)/100};
+  });
+  let relationshipHit=0,relationshipTotal=0,relationshipReturned=0,relationshipExtra=0,relationshipPositive=0,relationshipComplete=0;
+  for(const row of relationshipResults){
+    const found=new Set(row.found);
+    relationshipTotal+=row.expected.length;relationshipReturned+=found.size;
+    relationshipHit+=row.expected.filter(key=>found.has(key)).length;
+    relationshipExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){relationshipPositive++;if(row.expected.every(key=>found.has(key)))relationshipComplete++;}
+  }
+  const relationships={hit:relationshipHit,total:relationshipTotal,returned:relationshipReturned,extra:relationshipExtra,positive:relationshipPositive,complete:relationshipComplete};
+  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

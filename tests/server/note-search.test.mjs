@@ -139,3 +139,20 @@ test('list keyword search resolves saved People aliases in both directions when 
   assert.deepEqual(keyword('林知秋'), [canonical.id]);
   assert.deepEqual(store.listRecords(user, { q: '小秋', match: 'literal' }).records.map(record => record.id), [aliasOnly.id]);
 });
+
+test('list keyword search combines a media kind with remaining clues and preserves literal matches', t => {
+ const directory = mkdtempSync(join(tmpdir(), 'note-search-mixed-media-'));
+ const store = new Store(directory);
+ t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+ const user = store.createUser('note-search-mixed@example.invalid', 'synthetic-password').id;
+ const audio = store.createRecord(user, { text: '随手记', kind: 'audio', meta: { text_layer: 'original_text', transcript: { text: '早上买咖啡，收据放在桌上。', derived: true, provider: 'doubao' } } }, 'mixed-audio');
+ const image = store.createRecord(user, { text: '收据归档', kind: 'image' }, 'mixed-image');
+ const text = store.createRecord(user, { text: '咖啡清单' }, 'mixed-text');
+ const literal = store.createRecord(user, { text: '语音 咖啡记录' }, 'mixed-literal');
+ const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id).sort();
+ assert.deepEqual(keyword('语音 咖啡'), [audio.id, literal.id].sort());
+ assert.deepEqual(keyword('照片 收据'), [image.id]);
+ assert.deepEqual(keyword('语音 收据'), [audio.id]);
+ assert.equal(keyword('语音 咖啡').includes(text.id), false);
+ assert.equal(keyword('语音 咖啡').includes(image.id), false);
+});

@@ -41,6 +41,7 @@ test('Memory previews, starts and stops reviewing eligible past notes',async t=>
   await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
   await p.locator('[data-library-action=memory]').click();
   await p.locator('[data-mem=controls]').click();
+  await p.locator('.pm-panel h2').filter({hasText:'Past notes'}).waitFor();
   await p.locator('[data-mem=history-preview]').click();
   const result=p.locator('.pm-history-result');
   await result.waitFor();

@@ -40,7 +40,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const {settings,provider,configured,ai_allowed}=state;
     const work=(state.history?.queued||0)+(state.history?.processing||0);
     const ready=configured&&ai_allowed&&settings.notes&&!state.paused;
-    const pastSection=ready?`<section class="pm-panel"><h2>${t('history')}</h2>
+    const pastSection=ready?`<section class="pm-panel"><h2>${t('pastNotes')}</h2>
       <p>${t('historyHint',{provider:provider||'AI',count:20})}</p>
       ${work?`<p role="status">${t('historyProgress',{count:work})}</p>
         <div class="pm-actions"><button type="button" data-mem="cancel-history">${t('historyStop')}</button></div>`:

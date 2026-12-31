@@ -820,7 +820,7 @@ private struct PersonalMemoryPage: View {
   struct Item: Identifiable, Decodable {
     let id, section, value, basis, updated: String
     let revision: Int
-    let until, scope: String?
+    let until, scope, topic: String?
     var needsReview: Bool { !["owner", "stated"].contains(basis) }
   }
   struct Conflict: Identifiable, Decodable {
@@ -854,6 +854,7 @@ private struct PersonalMemoryPage: View {
     }
   }
   struct History: Decodable { let queued, processing: Int }
+  struct Last: Decodable { let status: String }
   struct Snapshot: Decodable {
     let settings: Settings
     let items: [Item]
@@ -861,6 +862,7 @@ private struct PersonalMemoryPage: View {
     let provider: String
     let jobs: [String: Int]
     let history: History?
+    let last: Last?
     let grants: [Grant]
     let conflicts: [Conflict]?
     let retired: [Retired]?
@@ -868,7 +870,7 @@ private struct PersonalMemoryPage: View {
   }
   struct Proof: Decodable {
     struct Revision: Decodable {
-      struct Source: Decodable { let type, quote, time: String }
+      struct Source: Decodable { let type, quote, time: String; let id: String?; let version: Int? }
       let value, updated: String
       let source: Source?
     }
@@ -964,7 +966,7 @@ private struct PersonalMemoryPage: View {
           if state.items.isEmpty, state.retired?.isEmpty != false, trimmedQuery.isEmpty {
             Section {
               Text(language.text(.personalEmpty)).font(.headline)
-              Text(language.text(.personalHint)).foregroundStyle(.secondary)
+              Text(language.text(state.last?.status == "skipped" ? .personalSkipped : .personalHint)).foregroundStyle(.secondary)
             }
           }
           if noMatches {
@@ -1010,10 +1012,11 @@ private struct PersonalMemoryPage: View {
 
   @ViewBuilder private func itemRow(_ item: Item, _ state: Snapshot, reviewCaption: Bool = true) -> some View {
     let timing = item.until.map { language.text(.personalUntil) + " " + stamp($0) } ?? stamp(item.updated)
+    let owner: String? = item.basis == "owner" ? language.text(.personalOwner) : nil
     Button { edit(item) } label: {
       VStack(alignment: .leading, spacing: 5) {
         Text(item.value).foregroundStyle(.primary)
-        Text([item.scope, timing].compactMap { $0 }.joined(separator: " · "))
+        Text([item.scope, timing, owner].compactMap { $0 }.joined(separator: " · "))
           .font(.caption).foregroundStyle(.secondary)
         if reviewCaption && item.needsReview { Text(language.text(.personalPrivate)).font(.caption) }
         ForEach(state.grants.filter { $0.includes(item) }) { grant in
@@ -1192,6 +1195,14 @@ private struct PersonalMemoryPage: View {
                 Text(language.text(source.type == "notes" ? .personalNotes : .personalMessages) + " · " + stamp(source.time))
                   .font(.footnote).foregroundStyle(.secondary)
                 Text(source.quote).textSelection(.enabled)
+                if source.type == "notes", let id = source.id, let version = source.version {
+                  NavigationLink {
+                    LibrarySourceDetail(access: access,
+                      source: LibrarySource(recordID: id, version: version, coordinate: "original_text", sourceHash: "", quote: source.quote))
+                  } label: {
+                    Label(language.text(.personalOriginal), systemImage: "doc.text")
+                  }.font(.footnote)
+                }
               } else { Text(language.text(.personalOwner) + " · " + stamp(revision.updated)) }
             }
           }
@@ -1238,6 +1249,11 @@ private struct PersonalMemoryPage: View {
         .confirmationDialog(language.text(.personalForgetAsk), isPresented: $forget, titleVisibility: .visible) {
           Button(language.text(.personalForget), role: .destructive) {
             submit(["action": "forget", "id": selected.id, "revision": selected.revision])
+          }
+          if selected.topic != nil {
+            Button(language.text(.personalForgetAgain), role: .destructive) {
+              submit(["action": "forget", "id": selected.id, "revision": selected.revision, "prevent_again": true])
+            }
           }
         }
     }
@@ -1399,7 +1415,7 @@ private struct PersonalMemoryPage: View {
             }
           }
         }
-      } header: { Text(language.text(.personalHistory)) }
+      } header: { Text(language.text(.personalPastNotes)) }
     }
   }
 

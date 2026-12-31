@@ -45,7 +45,7 @@ export default {
   "personal.export": ["Export selected Markdown","导出所选 Markdown","匯出所選 Markdown","選択項目を Markdown で書き出す"],
   "personal.sharing": ["Shared with","已授权给","已授權給","共有先"],
   "personal.skipped": ["No lasting memory found in the last entry.","上次新增的内容里没有需要长期保留的信息。","上次新增的內容裡沒有需要長期保留的資訊。","前回の記録には保持する情報がありませんでした。"],
-  "personal.history": ["Past notes","过去的笔记","過去的筆記","過去のノート"],
+  "personal.pastNotes": ["Past notes","过去的笔记","過去的筆記","過去のノート"],
   "personal.historyHint": ["Review older text notes saved before learning was on. Only original text notes are included; imports, attachments and save-only notes are skipped. {provider} reads them oldest first, {count} at a time.","从开启学习前保存的旧文字笔记中提炼。只包含原创文字笔记，跳过导入、附件和仅保存的笔记；{provider} 会从最早开始，每次处理 {count} 条。","從開啟學習前儲存的舊文字筆記中提煉。只包含原創文字筆記，略過匯入、附件和僅儲存的筆記；{provider} 會從最早開始，每次處理 {count} 筆。","学習を有効にする前に保存した古いテキストノートを確認します。元のテキストノートのみで、インポート・添付・保存のみのノートは除きます。{provider} が古い順に {count} 件ずつ処理します。"],
   "personal.historyReview": ["Review past notes","查看过去的笔记","查看過去的筆記","過去のノートを確認"],
   "personal.historyNone": ["No eligible past notes are waiting.","没有等待提炼的旧笔记。","沒有等待提煉的舊筆記。","確認待ちの古いノートはありません。"],
