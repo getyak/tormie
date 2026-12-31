@@ -53,6 +53,9 @@ try {
   const oldClue = add('oldClue', '周末海边看潮。', { captured_at: new Date(clueNow - 15 * 86400000).toISOString() });
   const traditionalCard = add('traditionalCard', '整理記憶卡備份。');
   const simplifiedCard = add('simplifiedCard', '整理记忆卡备份。');
+  const libraryRecent = add('libraryRecent', '圖書館借閱清單。', { captured_at: new Date(Date.now() - 3600_000).toISOString(), tags: ['#library'] });
+  const libraryOld = add('libraryOld', '图书馆借阅清单。', { captured_at: new Date(Date.now() - 15 * 86400000).toISOString(), tags: ['#library'] });
+  const dated = add('dated', '合成日期笔记。', { captured_at: '2026-11-15T08:00:00Z' });
 
   const contacts = store.library.contacts;
   store.library.collections.settings(owner, { mode: 'read' });
@@ -120,7 +123,9 @@ try {
     { type: '歧义别名', query: '小满 胶片', expected: [] },
     { type: '其他账号', query: '隔壁账号标记', expected: [] },
     { type: '时间线索', query: '最近7天 海边', expected: ['recentClue'] },
-    { type: '繁简', query: '记忆卡', expected: ['traditionalCard', 'simplifiedCard'] }
+    { type: '繁简', query: '记忆卡', expected: ['traditionalCard', 'simplifiedCard'] },
+    { type: '时间线索繁简', query: '最近7天 图书馆', expected: ['libraryRecent'] },
+    { type: '显式日期', query: '2026-11-15 合成日期', expected: ['dated'] }
   ];
   const noteLiteral = lane('notes.literal', noteCases, row => labelSearch(row.query, 'literal', row.filters ? { filters: row.filters } : {}), row => row.expected);
   const noteAuto = lane('notes.auto', noteCases, row => labelSearch(row.query, 'auto', row.filters ? { filters: row.filters } : {}), row => row.expected);
@@ -135,10 +140,14 @@ try {
     { query: 'ferry delay', expected: ['ferry'] },
     { query: 'budgeting coffee', expected: [] },
     { query: '最近7天 海边', expected: ['recentClue'] },
-    { query: '記憶卡', expected: ['traditionalCard', 'simplifiedCard'] }
+    { query: '記憶卡', expected: ['traditionalCard', 'simplifiedCard'] },
+    { query: '最近7天 图书馆', expected: ['libraryRecent'] },
+    { query: '图书馆', tag: '#library', expected: ['libraryRecent', 'libraryOld'] },
+    { query: '2026-11-15 合成日期', expected: ['dated'] }
   ];
-  const listKeyword = lane('list.keywords', listCases, row => store.listRecords(owner, { q: row.query, match: 'keywords', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
-  const listLiteral = lane('list.literal', listCases, row => store.listRecords(owner, { q: row.query, match: 'literal', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
+  const listSearch = (match, row) => store.listRecords(owner, { q: row.query, match, limit: 20, ...(row.tag ? { tag: row.tag } : {}) }).records.map(record => notes.get(record.id)).filter(Boolean);
+  const listKeyword = lane('list.keywords', listCases, row => listSearch('keywords', row), row => row.expected);
+  const listLiteral = lane('list.literal', listCases, row => listSearch('literal', row), row => row.expected);
 
   const peopleCases = [
     { type: '别名', query: '阿晚', expected: ['林晚秋'] },
@@ -200,6 +209,12 @@ try {
     };
     return readLocalConversationTool(historyStore, 'tormie_conversations_search', args).matches.map(item => item.message_id).filter(Boolean);
   }, row => row.expected);
+  const libraryCases = [
+    { type: '时间线索', question: '最近7天 图书馆', expected: ['libraryRecent'] },
+    { type: '繁简', question: '图书馆', expected: ['libraryRecent', 'libraryOld'] },
+    { type: '负例', question: '最近7天 博物馆', expected: [] },
+  ];
+  const libraryRecall = lane('library.recall', libraryCases, row => store.library.recall(owner, { question: row.question, timezone: 'UTC' }).evidence.map(item => notes.get(item.source?.record_id)).filter(Boolean), row => row.expected);
 
   const offlineRecords = [
     { id: 'o1', text: '整理三月开销：预算表。' },
@@ -212,6 +227,9 @@ try {
     { id: 'o8', text: '周末海边看潮。', captured_at: new Date(Date.now() - 15 * 86400000).toISOString() },
     { id: 'o9', text: '整理記憶卡備份。' },
     { id: 'o10', text: '整理记忆卡备份。' },
+    { id: 'o11', text: '圖書館借閱清單。', captured_at: new Date(Date.now() - 3600_000).toISOString() },
+    { id: 'o12', text: '图书馆借阅清单。', captured_at: new Date(Date.now() - 15 * 86400000).toISOString() },
+    { id: 'o13', text: '合成日期笔记。', captured_at: '2026-11-15T08:00:00Z' },
   ];
   const offlineCases = [
     { query: '预算报告', expected: ['o2'] },
@@ -230,6 +248,9 @@ try {
     { query: '最近7天 雪山', expected: [] },
     { query: '记忆卡', expected: ['o9', 'o10'] },
     { query: '記憶卡', expected: ['o9', 'o10'] },
+    { query: '最近7天 图书馆', expected: ['o11'] },
+    { query: '图书馆', expected: ['o11', 'o12'] },
+    { query: '2026-11-15 合成日期', expected: ['o13'] },
   ];
   const macOffline = lane('mac.offline', offlineCases, row => searchRecords(offlineRecords, { query: row.query }).map(record => record.id), row => row.expected);
   const timeRange = lane('conversations.time_window', [{ query: 'budgeting', expected: ['u1'] }], row => {
@@ -241,9 +262,9 @@ try {
   console.log(JSON.stringify({
     synthetic: true, holdoutStyle: true, generatedAt: new Date().toISOString(),
     scorecard: { notes: { literal: noteLiteral, auto: noteAuto, hybrid: noteHybrid, time_mismatch: noteTimeMiss },
-      list: { literal: listLiteral, keywords: listKeyword }, people, memory, localConversations,
+      list: { literal: listLiteral, keywords: listKeyword }, people, memory, localConversations, libraryRecall,
       macOffline, timeRange, ambiguousAliasResolved },
-    lanes: { noteLiteral, noteAuto, noteHybrid, noteTimeMiss, listLiteral, listKeyword, people, memory, localConversations, macOffline, timeRange }
+    lanes: { noteLiteral, noteAuto, noteHybrid, noteTimeMiss, listLiteral, listKeyword, people, memory, localConversations, libraryRecall, macOffline, timeRange }
   }, null, 2));
 } finally {
   store.close();
