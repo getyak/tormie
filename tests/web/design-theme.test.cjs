@@ -308,6 +308,28 @@ test('Capture mention picker floats above notes and follows dark appearance', as
   assert.equal(surface.footerColor, 'rgb(170, 182, 170)');
   assert.equal(surface.inside, true, 'mention picker is not clipped behind the note list');
 });
+test('Desktop inputs share readable placeholder ink in both appearances', async t => {
+  const { page } = await desktop(t, { count: 1 });
+  const read = () => page.evaluate(() => {
+    let input = document.querySelector('[data-synthetic-placeholder]');
+    if (!input) {
+      input = document.createElement('input');
+      input.placeholder = 'Synthetic placeholder';
+      input.dataset.syntheticPlaceholder = '';
+      document.querySelector('.common-desktop-root').append(input);
+    }
+    const style = getComputedStyle(input, '::placeholder');
+    return { color: style.color, opacity: style.opacity };
+  });
+  const light = await read();
+  assert.equal(light.color, 'rgb(89, 101, 91)');
+  assert.equal(light.opacity, '1');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const dark = await read();
+  assert.equal(dark.color, 'rgb(170, 182, 170)');
+  assert.equal(dark.opacity, '1');
+});
+
 
 test('Help popover and annotation writer follow dark appearance without light islands', async t => {
   const { page } = await desktop(t, { count: 2 });
