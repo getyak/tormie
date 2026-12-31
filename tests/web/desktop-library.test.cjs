@@ -692,3 +692,43 @@ test('Library restores a collection entry detail with its category tabs and back
   assert.equal(await page.locator('.desktop-library .cl-tabs button[data-key="person"]').getAttribute('aria-pressed'), 'true', 'Back from a restored detail returns to its category');
 });
 
+test('Memory preserves unsaved add and edit forms across view switches', async t => {
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [], items: [{ id: 'memory-1', revision: 1, section: 'ongoing', basis: 'owner', value: 'Existing memory', scope: 'existing scope', updated: '2026-10-30T12:00:00Z' }] };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/personal-memory**', route => route.fulfill({ json: memory }));
+    await context.route('**/api/v1/personal-memory/*', route => route.fulfill({ json: { history: [], merged: [], similar: [] } }));
+  }, { capabilities: { library_pages: true, personal_context_v1: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .library-sections button').filter({ hasText: /^Memory$/ }).click();
+  await page.locator('.desktop-library input[data-mem-query]').waitFor();
+  await page.locator('.desktop-library [data-mem="add"]').first().click();
+  let form = page.locator('.desktop-library form[data-pm="save"]');
+  await form.waitFor();
+  await form.locator('[name="value"]').fill('Synthetic memory add draft');
+  await form.locator('[name="scope"]').fill('add scope');
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  form = page.locator('.desktop-library form[data-pm="save"]');
+  await form.waitFor();
+  assert.equal(await form.locator('[name="value"]').inputValue(), 'Synthetic memory add draft');
+  assert.equal(await form.locator('[name="scope"]').inputValue(), 'add scope');
+  await form.locator('[data-mem="cancel"]').click();
+  await page.locator('.desktop-library [data-mem="read"]').first().click();
+  await page.locator('.desktop-library [data-mem="edit"]').first().click();
+  form = page.locator('.desktop-library form[data-pm="save"]');
+  await form.waitFor();
+  await form.locator('[name="value"]').fill('Synthetic memory edit draft');
+  await form.locator('[name="scope"]').fill('edit scope');
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  form = page.locator('.desktop-library form[data-pm="save"]');
+  await form.waitFor();
+  assert.equal(await form.locator('[name="value"]').inputValue(), 'Synthetic memory edit draft');
+  assert.equal(await form.locator('[name="scope"]').inputValue(), 'edit scope');
+});
+
