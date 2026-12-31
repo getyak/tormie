@@ -376,3 +376,21 @@ test('narrow phone sidebar month keeps 44px day targets and closes from the topb
  await page.locator('#sidebar-toggle').click();
  assert.equal(await page.evaluate(() => document.querySelector('.shell').dataset.sidebarState), 'closed', 'topbar toggle closes the full-width drawer');
 });
+test('Day view opens the day in Notes with that date filter applied', async t => {
+ const { page, root } = await fixture(t);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-month [data-day="2026-12-22"]').waitFor();
+ await root.locator('.cal-month [data-day="2026-12-22"]').click();
+ const openNotes = root.locator('[data-cal="open-notes"]');
+ await openNotes.waitFor();
+ assert.equal((await openNotes.innerText()).trim(), 'Open Notes');
+ await openNotes.click();
+ await page.locator('#sidebar-nav-records[aria-current="page"]').waitFor();
+ const chip = page.locator('[data-clear-active-date]');
+ await chip.waitFor();
+ assert.equal((await chip.innerText()).trim(), '2026-12-22');
+ await page.waitForTimeout(300);
+ const cards = await page.locator('.note-card').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.innerText));
+ assert.equal(cards.length, 1, 'only that day’s saved note is shown');
+ assert.match(cards[0], /翻完这个月的照片/);
+});
