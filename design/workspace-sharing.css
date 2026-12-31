@@ -344,4 +344,5 @@
   .share-studio .share-toggle { min-height:44px; }
   .share-studio .share-pages .quiet-button,
   .share-studio .share-preview-tools .quiet-button { min-height:44px; }
+  .share-studio .edition-reader select { min-height:44px; }
 }
