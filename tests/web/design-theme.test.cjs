@@ -493,3 +493,34 @@ test('touch help dialog keeps its close control at 44px', async t => {
   const close = await page.locator('#closeDialog').boundingBox();
   assert.ok(close.width >= 44 && close.height >= 44, 'help close target is 44px: ' + JSON.stringify(close));
 });
+
+test('Film ratings keep filled and empty stars readable in both appearances', async t => {
+  const { page } = await desktop(t, { count: 1 });
+  await page.addStyleTag({ url: '/desktop-library.css' });
+  const read = () => page.evaluate(() => {
+    let host = document.querySelector('[data-synthetic-film-stars]');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'desktop-library';
+      host.dataset.syntheticFilmStars = '';
+      host.innerHTML = '<div class="cl"><span class="film-stars" role="img" aria-label="4 out of 5 stars">★★★★<span>☆</span></span></div>';
+      document.querySelector('.common-desktop-root').append(host);
+    }
+    const stars = host.querySelector('.film-stars');
+    const empty = stars.querySelector('span');
+    return { filled: getComputedStyle(stars).color, empty: getComputedStyle(empty).color, paper: getComputedStyle(host).backgroundColor };
+  });
+  const light = await read();
+  assert.equal(light.paper, 'rgb(255, 254, 250)');
+  assert.equal(light.filled, 'rgb(138, 94, 18)');
+  assert.equal(light.empty, 'rgb(89, 101, 91)');
+  assert.ok(contrast(light.filled, light.paper) > 4.5, 'light filled stars contrast');
+  assert.ok(contrast(light.empty, light.paper) > 4.5, 'light empty stars contrast');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const dark = await read();
+  assert.equal(dark.paper, 'rgb(32, 40, 33)');
+  assert.equal(dark.filled, 'rgb(217, 164, 90)');
+  assert.equal(dark.empty, 'rgb(170, 182, 170)');
+  assert.ok(contrast(dark.filled, dark.paper) > 4.5, 'dark filled stars contrast');
+  assert.ok(contrast(dark.empty, dark.paper) > 4.5, 'dark empty stars contrast');
+});
