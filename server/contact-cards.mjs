@@ -87,6 +87,22 @@ export class ContactCards {
   identities(user){
     return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias,json_extract(fields,'$.relationship') AS relationship FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
   }
+  personDirectory(user){
+    const rows=this.db.prepare(`SELECT title AS name,actor,fields FROM collection_events
+      WHERE user_id=? AND category='person' ORDER BY CASE WHEN actor='contact' THEN 0 ELSE 1 END,rowid DESC`).all(user);
+    const seen=new Set(),list=[];
+    for(const row of rows){
+      const key=libraryNameKey(row.name||'');
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      let alias='';
+      if(row.actor==='contact'&&row.fields){
+        try{const profile=JSON.parse(row.fields);if(typeof profile?.alias==='string')alias=profile.alias.trim();}catch{}
+      }
+      list.push({name:row.name,alias});
+    }
+    return list;
+  }
   personIdentity(user,title){
     const row=this.db.prepare(`SELECT id,title,fields FROM collection_events
       WHERE user_id=? AND category='person' AND actor='contact' AND title_key=? ORDER BY rowid DESC LIMIT 1`)
@@ -115,7 +131,7 @@ export class ContactCards {
     if(!words)return {...result,related:[],history:this.profileHistory(user,identity)};
     const base=identity.title.split(' · ')[0].trim();
     const canonicalKey=libraryNameKey(identity.title),aliasKey=libraryNameKey(identity.alias||'');
-    const directory=this.identities(user);
+    const directory=this.personDirectory(user);
     const surfaces=new Map();
     for(const entry of directory){
       const owner=libraryNameKey(entry.name);

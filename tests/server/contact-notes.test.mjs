@@ -162,6 +162,10 @@ test('People details surface saved people mentioned in the same notes',async t=>
     source:{record_id:linked.id,version:linked.version,quote:'今天和林知秋、周明去松柏桥晨跑。'}},'owner');
   add('小秋和周明约了周末看展。','2026-09-05T01:00:00Z');
   add('林知秋 likes tea.','2026-09-04T01:00:00Z');
+  const market=add('林知秋和陈阿姨去早市。','2026-09-06T01:00:00Z');
+  library.collections.write(owner,'put',{category:'person',title:'陈阿姨',summary:'林知秋和陈阿姨去早市。',
+    fields_json:JSON.stringify({observation:'林知秋和陈阿姨去早市。'}),
+    source:{record_id:market.id,version:market.version,quote:'林知秋和陈阿姨去早市。'}},'owner');
   add('周六录音','2026-09-02T01:00:00Z',{kind:'audio',meta:{text_layer:'original_text',
     transcript:{text:'林知秋把票给了周明。',derived:true,provider:'doubao'}}});
   add('周明说下周再约。','2026-09-06T01:00:00Z');
@@ -172,8 +176,10 @@ test('People details surface saved people mentioned in the same notes',async t=>
   const result=await req('/library/contacts/notes',{body:{title:'林知秋'}});
   assert.equal(result.status,200,JSON.stringify(result));
   assert.ok(!result.items.some(item=>item.ref.record_id===linked.id));
-  assert.deepEqual(result.related.map(item=>item.title),['周明']);
+  assert.deepEqual(result.related.map(item=>item.title),['周明','陈阿姨']);
   assert.ok(!result.related.some(item=>item.title==='Li'));
+  const manual=await req('/library/contacts/notes',{body:{title:'陈阿姨'}});
+  assert.ok(manual.related.some(item=>item.title==='林知秋'&&item.count===1));
   const [ming]=result.related;
   assert.equal(ming.count,3);
   assert.match(ming.latest.captured_at,/^2026-09-05T01:00:00/);
