@@ -77,7 +77,7 @@ Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue w
 
 ## Offline retrieval comparison
 
-Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, and separate counts of note searches and directory lookups. The saved-link checks cover both directions, restricted scope, an edited target and removal.
+Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory and Library recall. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes and Library recall keys. The saved-link checks cover both directions, restricted scope, an edited target and removal.
 
 Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
 
@@ -94,3 +94,9 @@ On 2026-12-31 the synthetic fixture produced these deterministic counts (13 quer
 | Verified directory/title clue (assisted) | 13/14 | 9/10 | 0 | 18 | 13 |
 
 The remaining hybrid misses are a zero-term-overlap paraphrase (`替换餐具的开销`) and the second language title for `千与千寻` (`Spirited Away`). The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.
+
+### People and Library recall
+
+The same fixture runs eight People lookup queries (seven positive queries covering seven expected contacts and one negative query). Before the segmented fallback they found 4/7 expected contacts with 0 extra; now they find 7/7 with 0 extra. The fallback runs only when no entry contains the literal normalized query. Every segmented descriptive term, after dropping a small question-word set, must then appear in the person's title, summary or fields. Literal matches keep precedence and are not widened.
+
+Library recall with an explicit alias term (`terms: ["小秋"]`) resolves to the canonical name when collection access is enabled and returns the same two expected original notes as the canonical-name query (2/2, 0 extra). Recalled evidence keeps exact source versions. The script records the current behavior; the smaller before counts were observed immediately before enabling the fallback and alias paths.

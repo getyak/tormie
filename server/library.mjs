@@ -6,6 +6,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
 import { LIBRARY_TEXT_LIMIT, libraryNameKey, libraryTypes, validateLibraryCandidates } from './library-types.mjs';
+import { aliasQueryPlan } from './card-search.mjs';
 
 const LEASE_MS = 30_000;
 const REVIEW_MS = 24 * 60 * 60 * 1000;
@@ -621,10 +622,16 @@ export class Library {
     });
   }
 
+  questionAlias(user, value) {
+    if (this.collections.settings(user).mode === 'off') return { question: value, directory: [] };
+    const directory = this.contacts.identities(user);
+    return { question: aliasQueryPlan(value, directory)?.alternate ?? value, directory };
+  }
   recall(user, input, { includeOriginals = true } = {}) {
     const budget = Math.min(4000,Math.max(512,input.byte_budget || 4000));
     const selections = input.entity_ids || [];
-    const named = selections.length ? selections.map(id => this.entityRow(user,id)).filter(Boolean) : this.questionEntities(user,input.question);
+    const { question, directory } = this.questionAlias(user, input.question);
+    const named = selections.length ? selections.map(id => this.entityRow(user,id)).filter(Boolean) : this.questionEntities(user,question);
     const byName = Map.groupBy(named,entity => json([entity.type,entity.name_key]));
     const ambiguous = selections.length ? [] : [...byName.values()].filter(group => group.length > 1)
       .map(group => ({ type:group[0].type, name:group[0].name, candidates:group.map(entityView) }));
@@ -659,8 +666,12 @@ export class Library {
     let raw = [];
     if (includeOriginals && !selections.length) {
       // The caller chooses search terms. Never infer titles or intent from punctuation or a vocabulary.
-      const terms = input.terms?.length ? input.terms.map(libraryNameKey)
-        : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(input.question)];
+      const requested = input.terms?.length ? input.terms.map(libraryNameKey) : null;
+      const terms = requested ? [...new Set(requested.flatMap(term => {
+          const alias = directory.length ? aliasQueryPlan(term, directory)?.alternate : null;
+          return alias ? [term, libraryNameKey(alias)] : [term];
+        }))]
+        : named.length ? [...new Set(named.map(entity => entity.name_key))] : [libraryNameKey(question)];
       raw = this.rawEvidence(user,input,terms,evidence.map(item => item.source.record_id));
     }
     const result = { evidence:[], coverage, known_gaps:gaps };

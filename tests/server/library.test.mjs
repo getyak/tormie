@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -400,6 +401,50 @@ test('literal relative days override a mistaken offset and broad dates keep capt
     assert.equal(fields.occurred_on??null,day);
     assert.equal(fields.date_precision,day?'day':'capture');
   }
+});
+
+test('collection and People search falls back to segmented descriptive terms only when no literal phrase matches', t => {
+  const { library,user,peer } = fixture(t,{enroll:false});
+  library.collections.settings(user,{mode:'read'});
+  const save = profile => library.contacts.decide(user,'save',{profile:{alias:'',tags:[],relationship:'',company:'',email:'',phone:'',notes:'',...profile}},randomUUID());
+  save({name:'林知秋',alias:'小秋',relationship:'跑友',notes:'喜欢桂花茶，周末常去桥头茶馆。'});
+  save({name:'陈默',alias:'Xiao Qiu',relationship:'同事',notes:'喜欢摄影，上次一起去青岛拍渡轮。'});
+  save({name:'周予安',relationship:'邻居',notes:'帮我照看猫，搬家时送过陶瓷盖子。'});
+  const names = query => library.contacts.search(user,{query}).items.map(item=>item.profile.name);
+  assert.deepEqual(names('小秋'),['林知秋']);
+  assert.deepEqual(names('桂花茶'),['林知秋']);
+  assert.deepEqual(names('喜欢桂花茶的跑友'),['林知秋']);
+  assert.deepEqual(names('那个喜欢桂花茶的朋友'),['林知秋']);
+  assert.deepEqual(names('摄影 同事'),['陈默']);
+  assert.deepEqual(names('邻居 猫'),['周予安']);
+  assert.deepEqual(names('咖啡'),[]);
+  assert.deepEqual(library.contacts.search(peer,{query:'桂花茶'}).items,[]);
+});
+
+test('Library recall resolves unambiguous People aliases in questions and explicit terms when collections are readable', async t => {
+  const { library,user } = fixture(t,{organize:async({text})=>({
+    entries:[{type:'person.observation',primary:{type:'person',name:'林知秋'},evidence_kind:'self_report',
+      summary:'喜欢桂花茶',quote:text,fields:{subject:'林知秋',observation:'喜欢桂花茶'}}],collections:[]
+  })});
+  const blank = {alias:'',tags:[],relationship:'',company:'',email:'',phone:'',notes:''};
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{profile:{...blank,name:'林知秋',alias:'小秋'}},randomUUID());
+  library.contacts.decide(user,'save',{profile:{...blank,name:'陈默',alias:'阿默'}},randomUUID());
+  library.capture(user,{text:'林知秋喜欢桂花茶。'},'organized-alias');
+  await library.processNext();
+  const structured = library.recall(user,{question:'小秋喜欢什么？'});
+  assert.equal(structured.evidence.length,1);
+  assert.equal(structured.evidence[0].entry_type,'person.observation');
+  const rawNote = library.store.createRecord(user,{text:'陈默喜欢摄影。'},'raw-alias');
+  const raw = library.recall(user,{question:'阿默喜欢什么？',terms:['阿默']});
+  assert.equal(raw.evidence.length,1);
+  assert.equal(raw.evidence[0].evidence_kind,'original_note');
+  assert.equal(raw.evidence[0].source.record_id,rawNote.id);
+  library.collections.settings(user,{mode:'off'});
+  assert.equal(library.recall(user,{question:'小秋喜欢什么？',terms:['小秋']}).evidence.length,0);
+  library.collections.settings(user,{mode:'read'});
+  library.contacts.decide(user,'save',{profile:{...blank,name:'林秋',alias:'小秋'}},randomUUID());
+  assert.equal(library.recall(user,{question:'小秋喜欢什么？',terms:['小秋']}).evidence.length,0);
 });
 
 test('non-retryable organization refusals stop without resubmitting the note', async t => {

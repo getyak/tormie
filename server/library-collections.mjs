@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {noteFilterTerms} from '../apps/web/note-filter-terms.mjs';
 import {fail} from './store.mjs';
 import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
 
@@ -10,6 +11,15 @@ const defaults=[
   {id:'book',name:'Books',layout:'gallery',fields:[text('status','Status'),text('impression','Impression')]}
 ].map(item=>({...item,revision:1,template:'',organize:true,instructions:'',builtin:true}));
 const normalize=value=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
+const searchFillers=new Set(['那个','这个','那位','这位','哪位','哪个','谁','认识','一下','朋友','好友','某人','关于','信息','资料','联系','方式','记得','帮我','找到']);
+// Fallback only when no collection entry matches the literal query. Every
+// remaining descriptive term must occur somewhere in one entry's text.
+function expandedSearchTerms(query){
+  const terms=noteFilterTerms(query);
+  const filtered=terms.filter(term=>!searchFillers.has(term));
+  const kept=filtered.length?filtered:terms;
+  return kept.length&&(kept.length>=2||kept.length!==terms.length)?kept:null;
+}
 
 // Only project visible entries. A text-only update can still use a previous
 // photo, without attributing that photo or a past rating to the new entry.
@@ -257,10 +267,14 @@ export class LibraryCollections {
       ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
       ...(row.mime?.startsWith('image/')?{image_id:row.asset_id}:{})
     });
+    const literalHit=group=>normalize(group.title).includes(search)||group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search));
+    const fallback=search&&![...groups.values()].some(literalHit)?expandedSearchTerms(query):null;
+    const haystack=group=>normalize([group.title,...group.events.map(e=>e.summary+' '+e.fields)].join(' '));
+    const matchesSearch=group=>!search||literalHit(group)||(fallback&&fallback.every(term=>haystack(group).includes(term)));
     const counts=new Map(),matches=[],filmCounts={all:0,'Want to watch':0,Watching:0,Watched:0};
     for(const group of groups.values()){
       counts.set(group.category,(counts.get(group.category)||0)+1);
-      if(search&&!normalize(group.title).includes(search)&&!group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search)))continue;
+      if(!matchesSearch(group))continue;
       group.events.sort((a,b)=>Number(b.actor==='contact')-Number(a.actor==='contact')||b.occurred_at.localeCompare(a.occurred_at));
       if(group.category==='film'){
         group.film=filmOverview(group.events);

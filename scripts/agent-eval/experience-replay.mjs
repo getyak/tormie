@@ -44,7 +44,11 @@ try {
   store.library.collections.settings(owner,{mode:'read'});
   const contacts=store.library.contacts;
   contacts.decide(owner,'save',{profile:{name:'林知秋',alias:'小秋',tags:[],relationship:'跑友',
-    company:'',email:'',phone:'',notes:''}},randomUUID());
+    company:'',email:'',phone:'',notes:'喜欢桂花茶，周末常去桥头茶馆。'}},randomUUID());
+  contacts.decide(owner,'save',{profile:{name:'陈默',alias:'Xiao Qiu',tags:[],relationship:'同事',
+    company:'',email:'',phone:'',notes:'喜欢摄影，上次一起去青岛拍渡轮。'}},randomUUID());
+  contacts.decide(owner,'save',{profile:{name:'周予安',alias:'',tags:[],relationship:'邻居',
+    company:'',email:'',phone:'',notes:'帮我照看猫，搬家时送过陶瓷盖子。'}},randomUUID());
   const filmTitles=new Map([['千与千寻','Spirited Away']]);
   const cases=[
     ['原词','松柏桥',['run','neighbor']],
@@ -108,6 +112,40 @@ try {
         lane==='verified'?results.filter(r=>r.alternate).length:0),
       latency_ms:{total:Math.round(timings[lane]*10)/10,mean:Math.round(timings[lane]/cases.length*100)/100}};
   }
+  const peopleCases=[
+    ['原词','小秋',['林知秋']],
+    ['原词','林知秋',['林知秋']],
+    ['记忆','桂花茶',['林知秋']],
+    ['不完整','喜欢桂花茶的跑友',['林知秋']],
+    ['口语','那个喜欢桂花茶的朋友',['林知秋']],
+    ['多条件','摄影 同事',['陈默']],
+    ['拼写','xiao qiu',['陈默']],
+    ['无此记录','咖啡',[]]
+  ];
+  const peopleResults=peopleCases.map(([type,query,expected])=>{
+    const started=performance.now();
+    const names=contacts.search(owner,{query}).items.map(item=>item.profile.name);
+    return {type,query,expected,found:names,ms:Math.round((performance.now()-started)*100)/100};
+  });
+  let peopleHit=0,peopleTotal=0,peopleReturned=0,peopleExtra=0,peopleComplete=0,peoplePositive=0;
+  for(const row of peopleResults){
+    const found=new Set(row.found);
+    peopleTotal+=row.expected.length;
+    peopleReturned+=found.size;
+    peopleHit+=row.expected.filter(name=>found.has(name)).length;
+    peopleExtra+=row.found.filter(name=>!row.expected.includes(name)).length;
+    if(row.expected.length){peoplePositive++;if(row.expected.every(name=>found.has(name)))peopleComplete++;}
+  }
+  const people={hit:peopleHit,total:peopleTotal,returned:peopleReturned,extra:peopleExtra,
+    positive:peoplePositive,complete:peopleComplete};
+  const recallKeys = result => result.evidence.map(item => notes.get(item.source?.record_id)).filter(Boolean);
+  const expectedRecall = ['run','tea'];
+  const recallLane = terms => {
+    const keys = recallKeys(store.library.recall(owner,{question:'小秋喜欢什么茶？',terms}));
+    return {keys,hit:expectedRecall.filter(key => keys.includes(key)).length,total:expectedRecall.length,
+      extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
+  };
+  const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
   const ref=n=>({record_id:n.id,version:1});
   const linked=(n,scope)=>run('related',{seeds:[ref(n)],saved_only:true},scope);
   assert.deepEqual(linked(palette),[]);
@@ -121,7 +159,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});
