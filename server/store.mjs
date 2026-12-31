@@ -2,6 +2,7 @@ import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
 import { installNoteIndex, noteFeedAliasPlan, noteFeedConceptFilter, noteFeedTextFilter } from './note-index.mjs';
 import { conceptQuery } from '../apps/web/retrieval-concepts.mjs';
+import { parseRelativeTimeQuery, validTimeZone, localTimeZone } from '../apps/web/retrieval-time.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { extractAttachmentText } from './attachment-text.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -654,7 +655,13 @@ export class Store {
     }
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
-  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, timezone, ...scope } = {}, { agent = false, revisionEpoch, canContinue, now: nowMs = Date.now() } = {}) {
+    if (timezone !== undefined && !validTimeZone(timezone)) fail(400, 'invalid_record_timezone', 'Use an IANA timezone.');
+    const clue = match === 'keywords' && typeof scope.q === 'string' && scope.q.trim() &&
+      scope.captured_from === undefined && scope.captured_before === undefined
+      ? parseRelativeTimeQuery(scope.q, { acceptedAt: nowMs, timeZone: timezone ?? localTimeZone() })
+      : null;
+    if (clue) scope = { ...scope, q: clue.query, captured_from: clue.gte, captured_before: clue.lt };
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;

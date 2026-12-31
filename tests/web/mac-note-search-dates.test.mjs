@@ -98,3 +98,27 @@ test('Mac search combines multi-term clues and matches capture place metadata',(
  assert.match(hit.excerpt,/云栖绿地/);
  assert.deepEqual(recordPlaceTexts({meta:{capture_context:{place_text:'老码头',selected_place:{label:'老码头',aliases:['老码头','Older Pier']}}}}),['老码头','Older Pier']);
 });
+
+test('Mac search resolves relative time clues and strips them from content matching',()=>{
+ const now=Date.parse('2026-12-31T12:00:00Z');
+ const records=[
+  {id:'recent-sea',text:'周末记录\n海边散步，风很大。',captured_at:'2026-12-25T10:00:00Z'},
+  {id:'old-sea',text:'周末记录\n海边散步，风很大。',captured_at:'2026-11-20T10:00:00Z'},
+  {id:'yesterday',text:'昨天去了图书馆。',captured_at:'2026-12-30T10:00:00Z'},
+  {id:'recent-budget',text:'整理预算表。',captured_at:'2026-12-24T10:00:00Z'},
+  {id:'old-budget',text:'整理预算表。',captured_at:'2026-12-10T10:00:00Z'},
+  {id:'saturday',text:'上周六 爬山',captured_at:'2026-12-26T10:00:00Z'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'上周 海边',timeZone:'UTC',now}).map(record=>record.id),['recent-sea']);
+ assert.deepEqual(searchRecords(records,{query:'上周 budgeting',timeZone:'UTC',now}).map(record=>record.id),['recent-budget']);
+ assert.deepEqual(searchRecords(records,{query:'昨天',timeZone:'UTC',now}).map(record=>record.id),['yesterday']);
+ assert.deepEqual(searchRecords(records,{query:'最近7天 海边',timeZone:'UTC',now}).map(record=>record.id),['recent-sea']);
+ assert.deepEqual(searchRecords(records,{query:'上周 海边',from:'2026-11-01T00:00:00Z',before:'2027-01-01T00:00:00Z',timeZone:'UTC',now}).map(record=>record.id),[]);
+ assert.deepEqual(searchRecords(records,{query:'上周六 爬山',timeZone:'UTC',now}).map(record=>record.id),['saturday']);
+ assert.deepEqual(searchRecords(records,{query:'今天',timeZone:'Asia/Shanghai',now}).map(record=>record.id),[]);
+ const hit=searchHit(records[0],'上周 海边',{timeZone:'UTC',now});
+ assert.equal(hit.title,'周末记录');
+ assert.match(hit.excerpt,/海边/);
+ assert.equal(highlightedParts(records[0].text,'上周 海边',{timeZone:'UTC',now}).match,'海边');
+ assert.deepEqual(searchHit(records[2],'昨天',{timeZone:'UTC',now}),{title:'昨天去了图书馆。'});
+});

@@ -4,6 +4,8 @@ import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 import {conceptQuery,conceptTextMatches,aliasPattern} from './retrieval-concepts.mjs';
 export {conceptQuery,conceptTextMatches};
+import {parseRelativeTimeQuery,validTimeZone,localTimeZone} from './retrieval-time.mjs';
+export {parseRelativeTimeQuery,validTimeZone,localTimeZone};
 
 export const recordDate = record => record.captured_at || record.capturedAt || record.createdAt || record.created_at;
 export const assetType = asset => String(asset.mime_type || asset.mimeType || '').toLowerCase();
@@ -53,17 +55,28 @@ export function dateCutoff(days, now = new Date()) {
   return days ? new Date(now.getFullYear(),now.getMonth(),now.getDate() + 1 - days).valueOf() : null;
 }
 
-export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before=''},{serverScoped=false}={}) {
-  const pattern = query && searchPattern(query);
-  const mediaKind = query ? mediaQueryKind(query) : null;
-  const mixed = query ? mixedMediaQuery(query) : null;
-  const terms = query ? noteFilterTerms(query) : [];
+function timeClueFor(query, timeZone, now) {
+  if (!query) return null;
+  try {
+    return parseRelativeTimeQuery(query, { acceptedAt: now, timeZone: validTimeZone(timeZone) ? timeZone : localTimeZone() });
+  } catch { return null; }
+}
+
+export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before='',timeZone=localTimeZone(),now=Date.now()}={},{serverScoped=false}={}) {
+  const timeClue = query && !from && !before && cutoff === null ? timeClueFor(query, timeZone, now) : null;
+  const effectiveFrom = timeClue ? timeClue.gte : from;
+  const effectiveBefore = timeClue ? timeClue.lt : before;
+  const contentQuery = timeClue ? timeClue.query : query;
+  const pattern = contentQuery && searchPattern(contentQuery);
+  const mediaKind = contentQuery ? mediaQueryKind(contentQuery) : null;
+  const mixed = contentQuery ? mixedMediaQuery(contentQuery) : null;
+  const terms = contentQuery ? noteFilterTerms(contentQuery) : [];
   const eligible = records.filter(record=>{
     if (kind && noteKind(record) !== kind &&
         !record.assets?.some(asset=>mediaTypes[kind] && assetType(asset).startsWith(mediaTypes[kind]))) return false;
     const captured=Date.parse(recordDate(record));
     if (cutoff !== null && !(captured >= cutoff)) return false;
-    if (from && !(captured>=Date.parse(from)) || before && !(captured<Date.parse(before))) return false;
+    if (effectiveFrom && !(captured>=Date.parse(effectiveFrom)) || effectiveBefore && !(captured<Date.parse(effectiveBefore))) return false;
     if (tag && !serverScoped) {
       const tags = tagsFor(record);
       if (![...tags,...extractTags(record.text,tags)].map(normalizeTag).some(path=>path===tag || path?.startsWith(tag+'/'))) return false;
@@ -80,19 +93,22 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
     return Boolean(mixed && matchesMedia(record.kind, record.assets || [], mixed.mediaKind) && mixed.terms.every(term=>folded.some(field=>field.includes(term))));
   });
   if (direct.length) return direct;
-  const concept = conceptQuery(mixed ? mixed.terms.join(' ') : query);
+  const concept = conceptQuery(mixed ? mixed.terms.join(' ') : contentQuery);
   if (!concept) return [];
   return eligible.filter(record=>
     (!mixed || matchesMedia(record.kind, record.assets || [], mixed.mediaKind)) &&
     conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept));
 }
 
-export function searchHit(record,query) {
+export function searchHit(record,query,{timeZone=localTimeZone(),now=Date.now()}={}) {
   const firstLine = (record.text || '').slice(0,512).split(/\r?\n/u).find(line=>line.trim());
   const fallback = {text:'Note',photo:'Photo',audio:'Voice',video:'Video',file:'Attachment'};
   const title = firstLine?.trim().slice(0,100) || record.assets?.[0]?.filename || fallback[noteKind(record)];
   if (!query) return {title};
-  const patterns=queryPatterns(query);
+  const clue = timeClueFor(query, timeZone, now);
+  const contentQuery = clue ? clue.query : query;
+  if (!contentQuery) return {title};
+  const patterns=queryPatterns(contentQuery);
   const transcript = attachedTranscript(record);
   const assetFields = recordAssetTexts(record).map(value => [value, false]);
   const placeFields = recordPlaceTexts(record).map(value => [value, false]);
@@ -108,8 +124,10 @@ export function searchHit(record,query) {
   return {title,excerpt:tagsFor(record).find(tag=>patterns.some(pattern=>pattern.test(tag)))};
 }
 
-export function highlightedParts(text,query) {
-  for(const pattern of query ? queryPatterns(query) : []){
+export function highlightedParts(text,query,{timeZone=localTimeZone(),now=Date.now()}={}) {
+  const clue = timeClueFor(query, timeZone, now);
+  const contentQuery = clue ? clue.query : query;
+  for(const pattern of contentQuery ? queryPatterns(contentQuery) : []){
     const match=pattern.exec(text);
     if(match) return {before:text.slice(0,match.index),match:match[0],after:text.slice(match.index+match[0].length)};
   }

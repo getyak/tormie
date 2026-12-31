@@ -1,0 +1,124 @@
+// Shared relative-time query clues for server, Mac and Agent search.
+// Keep this module leaf: shared-domain delivery checks require no imports or DOM.
+
+export const relativeTimeRanges = new Set([
+  'today', 'yesterday', 'last_7_days', 'last_30_days',
+  'this_week', 'last_week', 'this_month', 'last_month', 'this_year', 'last_year',
+]);
+
+function formatterFor(timeZone) {
+  if (typeof timeZone !== 'string' || !timeZone || timeZone.length > 100 || /^[+-]/u.test(timeZone)) {
+    throw new RangeError('Invalid timezone.');
+  }
+  try {
+    return new Intl.DateTimeFormat('en-CA-u-ca-iso8601', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    });
+  } catch {
+    throw new RangeError('Invalid timezone.');
+  }
+}
+
+export function validTimeZone(value) {
+  try { formatterFor(value); return true; } catch { return false; }
+}
+
+export function localTimeZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+}
+
+function calendarShift(date, days) {
+  const value = new Date(date + 'T00:00:00Z');
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function dateBoundary(value, formatter) {
+  const localDate = timestamp => {
+    const parts = Object.fromEntries(formatter.formatToParts(timestamp).map(part => [part.type, part.value]));
+    return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}`;
+  };
+  const center = Date.parse(`${value}T00:00:00Z`);
+  let low = center - 172800000, high = center + 172800000;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (localDate(middle) < value) low = middle + 1;
+    else high = middle;
+  }
+  return new Date(low).toISOString();
+}
+
+export function resolveRelativeTimeRange(range, timeZone = 'UTC', acceptedAt = Date.now()) {
+  if (!relativeTimeRanges.has(range)) throw new RangeError('Invalid relative range.');
+  const formatter = formatterFor(timeZone), today = formatter.format(acceptedAt);
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const firstOfMonth = today.slice(0, 7) + '-01';
+  const nextMonthFirst = month === 12 ? (year + 1) + '-01-01' : year + '-' + String(month + 1).padStart(2, '0') + '-01';
+  const lastMonthFirst = month === 1 ? (year - 1) + '-12-01' : year + '-' + String(month - 1).padStart(2, '0') + '-01';
+  const mondayOffset = -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7);
+  let start, end;
+  switch (range) {
+    case 'today': start = today; end = calendarShift(today, 1); break;
+    case 'yesterday': start = calendarShift(today, -1); end = today; break;
+    case 'last_7_days': start = calendarShift(today, -6); end = calendarShift(today, 1); break;
+    case 'last_30_days': start = calendarShift(today, -29); end = calendarShift(today, 1); break;
+    case 'this_week': start = calendarShift(today, mondayOffset); end = calendarShift(start, 7); break;
+    case 'last_week': start = calendarShift(today, mondayOffset - 7); end = calendarShift(today, mondayOffset); break;
+    case 'this_month': start = firstOfMonth; end = nextMonthFirst; break;
+    case 'last_month': start = lastMonthFirst; end = firstOfMonth; break;
+    case 'this_year': start = year + '-01-01'; end = (year + 1) + '-01-01'; break;
+    case 'last_year': start = (year - 1) + '-01-01'; end = year + '-01-01'; break;
+  }
+  return { gte: dateBoundary(start, formatter), lt: dateBoundary(end, formatter) };
+}
+
+const dayPeriod = '(?:早上|上午|中午|下午|晚上|夜里|半夜|凌晨|白天|傍晚)?';
+const clueRules = [
+  { range: 'last_30_days', pattern: /(?:最近|近|过去|過去)(?:(?:30|三十)天|一个月|一個月)[内內]?/gu },
+  { range: 'last_7_days', pattern: /(?:最近|近|过去|過去)(?:(?:7|七)天|一周|一週)[内內]?/gu },
+  { range: 'yesterday', pattern: new RegExp('(?:昨天|昨日|昨晚)' + dayPeriod, 'gu') },
+  { range: 'today', pattern: new RegExp('(?:今天|今日|今晚|今早)' + dayPeriod, 'gu') },
+  { range: 'this_week', pattern: /(?:本周|本週|这周|這周|这星期|這個星期|这个星期)(?![一二三四五六日天])/gu },
+  { range: 'last_week', pattern: /(?:上周|上週|上个星期|上個星期|上星期)(?![一二三四五六日天])/gu },
+  { range: 'this_month', pattern: /(?:本月|这个月|這個月)(?![初底中])/gu },
+  { range: 'last_month', pattern: /(?:上月|上个月|上個月)(?![初底中])/gu },
+  { range: 'this_year', pattern: /(?:今年|本年)/gu },
+  { range: 'last_year', pattern: /(?:去年|上年)/gu },
+  { range: 'today', pattern: /\b(?:today)(?:['’]s)?\b/giu },
+  { range: 'yesterday', pattern: /\b(?:yesterday)(?:['’]s)?\b/giu },
+  { range: 'this_week', pattern: /\b(?:this|current)\s+week(?:['’]s)?\b/giu },
+  { range: 'last_week', pattern: /\b(?:last|previous|past)\s+week(?:['’]s)?\b/giu },
+  { range: 'this_month', pattern: /\b(?:this|current)\s+month(?:['’]s)?\b/giu },
+  { range: 'last_month', pattern: /\b(?:last|previous|past)\s+month(?:['’]s)?\b/giu },
+  { range: 'this_year', pattern: /\b(?:this|current)\s+year(?:['’]s)?\b/giu },
+  { range: 'last_year', pattern: /\b(?:last|previous|past)\s+year(?:['’]s)?\b/giu },
+  { range: 'last_7_days', pattern: /\b(?:last|previous|past)\s+(?:7|seven)\s+days?(?:['’])?\b/giu },
+  { range: 'last_30_days', pattern: /\b(?:last|previous|past)\s+(?:30|thirty)\s+days?(?:['’])?\b/giu },
+];
+
+export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZone = localTimeZone() } = {}) {
+  const normalized = String(query ?? '').normalize('NFKC').trim();
+  if (!normalized) return null;
+  const matches = [];
+  for (const { range, pattern } of clueRules) {
+    for (const match of normalized.matchAll(pattern)) {
+      if (match[0]) matches.push({ range, start: match.index, end: match.index + match[0].length });
+    }
+  }
+  if (!matches.length) return null;
+  const chosen = [];
+  for (const candidate of [...matches].sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.start - right.start)) {
+    if (chosen.some(item => candidate.start < item.end && candidate.end > item.start)) continue;
+    chosen.push(candidate);
+  }
+  chosen.sort((left, right) => left.start - right.start);
+  const ranges = new Set(chosen.map(item => item.range));
+  if (ranges.size !== 1) return null;
+  const [range] = ranges;
+  let residual = '', cursor = 0;
+  for (const item of chosen) { residual += normalized.slice(cursor, item.start) + ' '; cursor = item.end; }
+  residual += normalized.slice(cursor);
+  residual = residual.replace(/\s+/gu, ' ').trim().replace(/^[，。、；：,!?;:.]+|[，。、；：,!?;:.]+$/gu, '').trim();
+  const bounds = resolveRelativeTimeRange(range, timeZone, acceptedAt);
+  return { query: residual, range, timeZone, ...bounds };
+}

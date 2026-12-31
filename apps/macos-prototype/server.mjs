@@ -70,12 +70,14 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts, recordPlaceTexts } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia, mixedMediaQuery, conceptQuery, conceptTextMatches, recordAssetTexts, recordPlaceTexts, parseRelativeTimeQuery, validTimeZone, localTimeZone } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
 
 function recordSort(query){const sort=query.get('sort')??'newest';if(!['newest','oldest'].includes(sort))throw error('Choose newest or oldest record order.');return sort;}
+
+function requestTimeZone(query){const value=query.get('timezone');if(value===null)return localTimeZone();if(!validTimeZone(value))throw error('Use an IANA timezone.',400);return value;}
 
 function recordCaptureRange(query){
   const range={from:query.get('captured_from'),before:query.get('captured_before')};
@@ -921,6 +923,7 @@ async function route(method, path, input, query, context) {
   if (method === 'GET' && path === '/api/records/tags') return readTagCatalog({account,store,epoch:context.epoch});
   if (method === 'GET' && path === '/api/records/tag-page') {const revision=store.recordsRevision;const page=await readTagPage({account,store,epoch:context.epoch,tag:query.get('tag'),query:query.get('q')||'',cursor:query.get('cursor')});if(revision!==store.recordsRevision)publish();return page;}
   if (method === 'GET' && path === '/api/records/search') {
+    const timeZone=requestTimeZone(query);
     const id = query.get('id');
     const project = ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState}) =>
       ({id,version,text,kind,createdAt,captured_at,capturedAt,tags,assets,meta,derivedTranscript,syncState});
@@ -939,7 +942,7 @@ async function route(method, path, input, query, context) {
     if (offset && query.get('revision')!==String(store.recordsRevision)) throw error('Cached notes changed. Search again.',409);
     const visible = store.data.records.filter(record=>recordVisible(store,record.id));
     const sort=recordSort(query);
-    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>compareRecordOrder(a,b,sort));
+    const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range,timeZone}).sort((a,b)=>compareRecordOrder(a,b,sort));
     return {sort_scope:sort,records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
   const localArchive = account.status === 'local_archive' && !account.session &&
@@ -964,11 +967,17 @@ async function route(method, path, input, query, context) {
   if (method === 'GET' && path === '/api/records/page') {
     if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
-    const tag=query.get('tag'),{from,before}=recordCaptureRange(query),sort=recordSort(query);
+    const tag=query.get('tag'),{from:rangeFrom,before:rangeBefore}=recordCaptureRange(query),sort=recordSort(query);
+    const timeZone=requestTimeZone(query);
     const searchText=(query.get('q')||'').slice(0,500);
-    const terms=query.get('match')==='keywords'?noteFilterTerms(searchText):null;
-    const mediaKind=terms?mediaQueryKind(searchText):null;
-    const mixed=terms?mixedMediaQuery(searchText):null;
+    const keywords=query.get('match')==='keywords';
+    let timeClue=null;
+    if(keywords&&searchText.trim()&&!rangeFrom&&!rangeBefore){try{timeClue=parseRelativeTimeQuery(searchText,{timeZone});}catch{timeClue=null;}}
+    const contentText=timeClue?timeClue.query:searchText;
+    const from=timeClue?timeClue.gte:rangeFrom, before=timeClue?timeClue.lt:rangeBefore;
+    const terms=keywords?noteFilterTerms(contentText):null;
+    const mediaKind=terms?mediaQueryKind(contentText):null;
+    const mixed=terms?mixedMediaQuery(contentText):null;
     const eligible=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
@@ -984,7 +993,7 @@ async function route(method, path, input, query, context) {
         if(!mixed&&terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind)))return true;
         return Boolean(mixed&&matchesMedia(record.kind,record.assets||[],mixed.mediaKind)&&mixed.terms.every(term=>fields.some(field=>field.includes(term))));
       });
-      const concept=direct.length?null:conceptQuery(mixed?mixed.terms.join(' '):searchText);
+      const concept=direct.length?null:conceptQuery(mixed?mixed.terms.join(' '):contentText);
       list=concept?eligible.filter(record=>(!mixed||matchesMedia(record.kind,record.assets||[],mixed.mediaKind))&&conceptTextMatches(fieldsFor(record).join('\n'),[],concept)):direct;
     }
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));

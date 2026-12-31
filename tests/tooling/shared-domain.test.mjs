@@ -28,6 +28,7 @@ const SHARED_DOMAIN = [
   'record-text-layer.mjs',
   'reply-excerpt.mjs',
   'retrieval-concepts.mjs',
+  'retrieval-time.mjs',
 ];
 const DOM_API = /\b(?:document|window|navigator|HTMLElement|localStorage|sessionStorage|indexedDB|MutationObserver|ResizeObserver|requestAnimationFrame|cancelAnimationFrame|getComputedStyle|matchMedia)\b/;
 // Comments and literal strings can mention DOM words (for example the media word "document") without using them.
@@ -62,7 +63,7 @@ test('service and package imports resolve only to pure shared domain modules', a
   for (const item of imports) {
     assert.ok(SHARED_DOMAIN.includes(item.module), item.file + ' imports non-shared or DOM-bearing ' + item.module);
   }
-  for (const name of ['card-citation-core.mjs', 'featured-places.mjs', 'note-filter-terms.mjs', 'note-location.mjs', 'record-link.mjs', 'record-tags.mjs', 'record-text-layer.mjs', 'reply-excerpt.mjs', 'retrieval-concepts.mjs']) {
+  for (const name of ['card-citation-core.mjs', 'featured-places.mjs', 'note-filter-terms.mjs', 'note-location.mjs', 'record-link.mjs', 'record-tags.mjs', 'record-text-layer.mjs', 'reply-excerpt.mjs', 'retrieval-concepts.mjs', 'retrieval-time.mjs']) {
     assert.ok(imports.some(item => item.module === name), name + ' must remain the shared import');
   }
   for (const name of SHARED_DOMAIN) {

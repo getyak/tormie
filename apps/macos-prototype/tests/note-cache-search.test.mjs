@@ -44,8 +44,12 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
     meta: { source: 'web', capture_context: { selected_place: { id: 'osm:node/7', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'] } } } };
   const city = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '出差记录', createdAt: '2026-12-20T01:08:00Z',
     meta: { source: 'web', capture_context: { place: { city: '杭州', district: '西湖区' } } } };
+  const recentClueAt = new Date(Date.now() - 3600_000).toISOString();
+  const oldClueAt = new Date(Date.now() - 12 * 86400000).toISOString();
+  const recentClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', createdAt: recentClueAt, captured_at: recentClueAt, meta: { source: 'web' } };
+  const oldClue = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '海边散步', createdAt: oldClueAt, captured_at: oldClueAt, meta: { source: 'web' } };
   const archive = new LocalStore(data);
-  archive.data.records = [derived, edited, corrected, attached, photo, file, budget, budgetAudio, place, city];
+  archive.data.records = [derived, edited, corrected, attached, photo, file, budget, budgetAudio, place, city, recentClue, oldClue];
   archive.save();
   writeFileSync(join(data, 'account-state.json'), JSON.stringify({ mode: 'local_archive', requiresSignIn: false }));
 
@@ -131,6 +135,14 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual(await ids('杭州 出差'), [city.id]);
   assert.deepEqual(await ids('西湖区'), [city.id]);
   assert.deepEqual(await ids('海边 贝壳'), []);
+  assert.deepEqual(await ids('最近7天 海边', { timezone: 'UTC' }), [recentClue.id]);
+  assert.deepEqual(await ids('最近7天', { timezone: 'UTC' }), [recentClue.id]);
+  const timedPage = await page({ q: '最近7天 海边', match: 'keywords', timezone: 'UTC' });
+  assert.deepEqual(timedPage.records.map(record => record.id), [recentClue.id]);
+  assert.ok(timedPage.capture_scope?.from && timedPage.capture_scope?.before);
+  assert.deepEqual((await page({ q: '最近7天 海边' })).records.map(record => record.id), []);
+  const badTimezone = await fetch(ready.url + '/api/records/page?' + new URLSearchParams({ q: '最近7天', match: 'keywords', timezone: 'Mars/Olympus' }), { headers });
+  assert.equal(badTimezone.status, 400);
   assert.deepEqual((await page({ q: '云栖公园' })).records.map(record => record.id), []);
   assert.deepEqual((await page({ q: '语音' })).records.map(record => record.id), []);
   const overlay = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: 'budgeting' }), { headers })).json();
@@ -139,6 +151,10 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual(overlayFile.records.map(record => record.id), [file.id]);
   const overlayPlace = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '云栖绿地 傍晚' }), { headers })).json();
   assert.deepEqual(overlayPlace.records.map(record => record.id), [place.id]);
+  const overlayTimed = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '最近7天 海边', timezone: 'UTC' }), { headers })).json();
+  assert.deepEqual(overlayTimed.records.map(record => record.id), [recentClue.id]);
+  const badOverlayTimezone = await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '最近7天', timezone: 'Mars/Olympus' }), { headers });
+  assert.equal(badOverlayTimezone.status, 400);
   const direct = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '语音' }), { headers })).json();
   assert.deepEqual(direct.records.map(record => record.id).sort(), [derived.id, edited.id, corrected.id, attached.id, budgetAudio.id].sort());
   const state = await (await fetch(ready.url + '/api/state', { headers })).json();

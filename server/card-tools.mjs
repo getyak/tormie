@@ -12,6 +12,7 @@ import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
 import { mediaCondition, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
 import { foldPlace } from './place-search.mjs';
+import { parseRelativeTimeQuery, validTimeZone } from '../apps/web/retrieval-time.mjs';
 
 const inlineText = Symbol('read-authorized search');
 const researchFeed = Symbol('note research feed');
@@ -576,31 +577,38 @@ export class CardTools {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
     if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
     const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
+    const filtersInput = plain(args.filters) ? args.filters : null;
+    const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
+    const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : 'UTC';
+    const timeClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
+      ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
+      : null;
+    const queryText = timeClue ? timeClue.query : rawQuery;
     const mediaAllowed = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && scope.includeAttachments !== false;
-    const mixedMedia = mediaAllowed ? mixedMediaQuery(rawQuery) : null;
+    const mixedMedia = mediaAllowed ? mixedMediaQuery(queryText) : null;
     const requiredMedia = mixedMedia?.mediaKind ?? null;
     const hybrid = mode === 'hybrid' || mode === 'semantic';
     const observation=mode==='hybrid'&&!extra.words&&scope.noteResearchScope?.mode==='question'&&
-      scope.noteResearchScope.q===rawQuery?observationConcept(rawQuery):null;
-    const concept = observation??(hybrid && !extra.words ? conceptQuery(rawQuery) : null);
+      scope.noteResearchScope.q===rawQuery?observationConcept(queryText):null;
+    const concept = observation??(hybrid && !extra.words ? conceptQuery(queryText) : null);
     const effectiveMode = mode === 'semantic' && !concept ? 'literal' : mode;
-    const literalWords = extra.words ?? queryWords(rawQuery, { allowQuestion: hybrid });
+    const literalWords = extra.words ?? queryWords(queryText, { allowQuestion: hybrid });
     const plan = extra.words
       ? { literal: extra.words, terms: extra.words, fuzzy: ['auto', 'fuzzy'].includes(mode), segmented: ['auto', 'fuzzy'].includes(mode) }
-      : prepareCardQuery(rawQuery, hybrid ? 'auto' : effectiveMode);
+      : prepareCardQuery(queryText, hybrid ? 'auto' : effectiveMode);
     if (hybrid) {
       plan.literal = literalWords;
       plan.fuzzy = false;
       plan.segmented = effectiveMode !== 'literal';
-      plan.terms = noteFilterTerms(rawQuery);
+      plan.terms = noteFilterTerms(queryText);
     }
     if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
     const directory = this.aliasDirectory(user, scope, mode, extra);
-    const aliasPlan = aliasQueryPlan(rawQuery, directory);
+    const aliasPlan = aliasQueryPlan(queryText, directory);
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
-    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(rawQuery) : '';
-    const mediaKind = mediaAllowed ? mediaQueryKind(rawQuery) : null;
+    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(queryText) : '';
+    const mediaKind = mediaAllowed ? mediaQueryKind(queryText) : null;
     const placeIDs = new Set();
     let mixedPlace = null;
     if (placeTerm && this.store.db.prepare('SELECT 1 FROM record_places WHERE user_id=? LIMIT 1').get(user)) {
@@ -629,7 +637,7 @@ export class CardTools {
         }
       }
     }
-    const expansions = [], expansionSeen = new Set([fold(rawQuery).trim()].filter(Boolean));
+    const expansions = [], expansionSeen = new Set([fold(queryText).trim()].filter(Boolean));
     for (const value of rawExpansions) {
       boundedText(value, 'Expansion', 100, false);
       const text = value.trim(), key = fold(text).trim();
@@ -690,6 +698,7 @@ export class CardTools {
       return { mediaKind: mixedMedia.mediaKind, ids: mixedPlace.ids, text, strategy: { plan, alias: aliasQueryPlan(text, directory), concept: hybrid ? conceptQuery(text) : null } };
     })() : null;
     const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
+    if (timeClue) { filters.captured_at = { gte: timeClue.gte, lt: timeClue.lt }; filters.timezone = timeClue.timeZone; }
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
     const hidden = referenceList(extra.excludedSources ?? [], { empty: true, max: 100 });
@@ -709,8 +718,8 @@ export class CardTools {
     const seedIDs = new Set(extra.seedRefs?.map(ref => ref.record_id)), seedTexts = new Set(extra.seedTexts);
     const excluded = { self: 0, duplicates: 0 };
     const relaxed = effectiveMode === 'hybrid' && (!concept||observation) && plan.terms.length >= 2 &&
-      (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
-    const partialTerms = relaxed ? partialCardQueryTerms(rawQuery, plan.terms) : [];
+      (/[?？]/u.test(queryText) || plan.terms.length >= 5);
+    const partialTerms = relaxed ? partialCardQueryTerms(queryText, plan.terms) : [];
     const partialPlan = { literal: partialTerms, segmented: false };
     const matchAliasPlan = (candidate, text, tags) => {
       if (!candidate) return null;
@@ -747,11 +756,11 @@ export class CardTools {
     };
     const matchPlaces = placeMatched => {
       if (!placeTerm || !placeMatched) return null;
-      return { kind: 'place', matches: [{ query: rawQuery.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
+      return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
     const matchMedia = mediaMatched => {
       if (!mediaKind || !mediaMatched) return null;
-      return { kind: 'media', matches: [{ query: rawQuery.trim(), matched_text: mediaKind, field: 'media', kind: 'literal' }], score: 4200 };
+      return { kind: 'media', matches: [{ query: queryText.trim(), matched_text: mediaKind, field: 'media', kind: 'literal' }], score: 4200 };
     };
     const matchMixed = (text, tags, assetText = '') => {
       if (!mixedStrategy) return null;
@@ -781,7 +790,7 @@ export class CardTools {
     };
     const matchCombined = (text, tags, assetText = '') => {
       if (!combined) return null;
-      if (!combined.strategy) return { kind: 'media', matches: [{ query: rawQuery.trim(), matched_text: combined.mediaKind, field: 'media', kind: 'literal' }], score: 4100 };
+      if (!combined.strategy) return { kind: 'media', matches: [{ query: queryText.trim(), matched_text: combined.mediaKind, field: 'media', kind: 'literal' }], score: 4100 };
       const { strategy } = combined;
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, strategy.plan, extra.any === true);
       const alias = lexical ? null : matchAliasPlan(strategy.alias, text, tags);
@@ -916,7 +925,7 @@ export class CardTools {
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
       ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(resolvedAliases.length ? { resolved_aliases: resolvedAliases } : {}),
       ...(expansions.length ? { expanded_queries: expansions } : {}),
-      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : filters.relative ? { resolved_bounds: { field: 'captured_at', timezone: filters.relative.timezone, gte: filters.relative.gte, lt: filters.relative.lt } } : {}) };
+      ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : filters.relative ? { resolved_bounds: { field: 'captured_at', timezone: filters.relative.timezone, gte: filters.relative.gte, lt: filters.relative.lt } } : timeClue ? { resolved_bounds: { field: 'captured_at', timezone: timeClue.timeZone, gte: timeClue.gte, lt: timeClue.lt } } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     const originals=[];
     for (const row of remaining.slice(0, limit)) {
