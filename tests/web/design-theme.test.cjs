@@ -262,6 +262,12 @@ test('Places editor follows dark appearance and keeps Remove fully readable', as
     return { color: style.color, background: style.backgroundColor };
   });
   assert.ok(contrast(known.color, known.background) > 4.5, 'known places scope stays readable');
+  const placeholder = await dialog.locator('input[type="search"]').evaluate(node => {
+    const style = getComputedStyle(node, '::placeholder');
+    return { color: style.color, opacity: style.opacity };
+  });
+  assert.equal(placeholder.opacity, '1', 'place search placeholder stays fully opaque');
+  assert.equal(placeholder.color, 'rgb(170, 182, 170)', 'place search placeholder uses the muted token in dark appearance');
   const remove = dialog.locator('[data-place-remove]');
   assert.equal(await remove.isVisible(), true);
   const bounds = await remove.boundingBox();

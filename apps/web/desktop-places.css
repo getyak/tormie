@@ -60,6 +60,7 @@
   font: inherit;
 }
 .places-query:focus-within { outline: 2px solid var(--places-action); outline-offset: 2px; }
+.places-query input::placeholder { color: var(--places-muted, #59655b); opacity: 1; }
 .places-query svg { flex: none; }
 .places-style, .places-scope {
   display: inline-flex;
