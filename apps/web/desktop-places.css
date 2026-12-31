@@ -98,6 +98,70 @@
   margin-inline: auto;
   border: 0;
 }
+/* An empty Places panel reads as a calm invitation, centered in the workspace. */
+.places-panel:has(> .places-panel-content > .places-rows:empty) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.places-panel-content:has(> .places-rows:empty) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(36px, 9vh, 96px) clamp(20px, 4vw, 32px);
+  text-align: center;
+}
+.places-panel-content:has(> .places-rows:empty)::before {
+  content: "";
+  width: 54px;
+  height: 54px;
+  margin-bottom: 14px;
+  background: var(--places-muted);
+  opacity: .42;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z'/%3E%3Ccircle cx='12' cy='10' r='2.4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z'/%3E%3Ccircle cx='12' cy='10' r='2.4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.places-panel-content:has(> .places-rows:empty) .places-panel-heading {
+  display: block;
+  margin: 0 0 8px;
+}
+.places-panel-content:has(> .places-rows:empty) .places-panel-heading h2 {
+  font-family: var(--tormie-font-display, ui-serif, "New York", Georgia, serif);
+  font-size: 27px;
+  font-weight: 560;
+  letter-spacing: -.018em;
+  line-height: 1.15;
+}
+.places-panel-content:has(> .places-rows:empty) .places-panel-heading .places-muted {
+  display: block;
+  margin-top: 6px;
+}
+.places-panel-content:has(> .places-rows:empty) > .places-muted {
+  max-width: 36ch;
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.places-panel-content:has(> .places-rows:empty) > .places-control {
+  min-height: 42px;
+  padding: 9px 16px;
+  border: 1px solid var(--places-line);
+  border-radius: 10px;
+  background: var(--places-paper);
+  color: var(--places-ink);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+.places-panel-content:has(> .places-rows:empty) > .places-unlocated {
+  width: min(100%, 340px);
+  margin-top: 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--places-line);
+  border-radius: 10px;
+  background: transparent;
+  text-align: start;
+}
 
 .places-map {
   position: relative;
