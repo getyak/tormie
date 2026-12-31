@@ -2925,3 +2925,13 @@ dialog.note-review .nr-foot .nr-apply:disabled {opacity:.55;cursor:wait}
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Coarse touch targets must not squeeze the narrow Chat header or responder name. */
+@media (max-width: 600px) {
+  .account-conversation.desktop-chat .account-conversation-heading { gap: 4px; }
+}
+@media (max-width: 340px) {
+  .account-conversation.desktop-chat .account-conversation-heading { gap: 2px; padding-inline: 6px; }
+  .account-conversation.desktop-chat .account-conversation-heading .conversation-agent-avatar { display: none; }
+  .account-conversation.desktop-chat .conversation-responder-mark { display: none; }
+  .account-conversation.desktop-chat .conversation-composer-actions .conversation-responder-control > select.conversation-responder { padding: 4px 24px 4px 6px; }
+}
