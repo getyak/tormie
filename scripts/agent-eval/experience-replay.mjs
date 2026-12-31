@@ -28,7 +28,7 @@ try {
   }
   const palette=add('palette','金丝雀调色板');
   const ferry=add('boat','青岛渡轮延期，临时改乘火车。');
-  add('run','林知秋第一次和我在松柏桥晨跑。');
+  const runNote=add('run','林知秋第一次和我在松柏桥晨跑。');
   add('tea','林知秋喜欢桂花茶，跑完常去桥头那家茶馆。');
   add('voice','周六录音',{kind:'audio',meta:{text_layer:'original_text',
     transcript:{text:'下次给林知秋带合照，记得洗两张。',derived:true,provider:'doubao'}}});
@@ -231,6 +231,11 @@ try {
   const conversations={hit:chatHit,total:chatTotal,returned:chatReturned,extra:chatExtra,
     positive:chatPositive,complete:chatComplete};
   const ref=n=>({record_id:n.id,version:1});
+  const relatedPeople=run('related',{seeds:[ref(runNote)],limit:10}).map(row=>row.key);
+  const relatedExpected=['tea','voice','neighbor'];
+  const relatedPeopleMetrics={keys:relatedPeople,expected:relatedExpected,
+    hit:relatedExpected.filter(key=>relatedPeople.includes(key)).length,total:relatedExpected.length,
+    extra:relatedPeople.filter(key=>!relatedExpected.includes(key)).length};
   const linked=(n,scope)=>run('related',{seeds:[ref(n)],saved_only:true},scope);
   assert.deepEqual(linked(palette),[]);
   const link={version:1,record_id:ferry.id,other_version:1};
@@ -243,7 +248,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,memory,memoryResults,conversations,conversationResults,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

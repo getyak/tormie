@@ -211,6 +211,27 @@ function assetSearchText(record) {
   return assets.map(asset => typeof asset === 'string' ? null : asset?.filename)
     .filter(name => typeof name === 'string' && name.trim()).join('\n');
 }
+function seedPersonTerms(text, directory) {
+  const folded = fold(text), terms = [];
+  for (const entry of directory) {
+    const name = String(entry?.name ?? '').trim(), alias = String(entry?.alias ?? '').trim();
+    let matched = false;
+    for (const surface of [name, alias]) {
+      const key = fold(surface).trim();
+      if (!key) continue;
+      if (/^[a-z0-9][a-z0-9 _-]*$/iu.test(key)) {
+        if (new RegExp('(?<![\\p{L}\\p{N}])' + key.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u').test(folded)) matched = true;
+      } else if (folded.includes(key)) matched = true;
+      if (matched) break;
+    }
+    if (!matched) continue;
+    for (const surface of [name, alias]) {
+      const key = fold(surface).trim();
+      if (key && !terms.includes(key)) terms.push(key);
+    }
+  }
+  return terms;
+}
 function requireFits(result, budget) {
   if (bytes(result) > budget) fail(413, 'card_budget_too_small', 'The structured evidence envelope does not fit this byte budget.');
   return result;
@@ -474,11 +495,15 @@ export class CardTools {
     }
     return requireFits(result,budget);
   }
-  aliasDirectory(user, scope, mode, extra) {
-    if (scope.kind !== 'library' || !['auto', 'hybrid'].includes(mode) || extra.words || extra.seedRefs) return [];
+  contactDirectory(user, scope) {
+    if (scope.kind !== 'library') return [];
     const library = this.store.library;
     if (!library?.contacts || library.collections?.settings?.(user)?.mode === 'off') return [];
     return library.contacts.identities(user);
+  }
+  aliasDirectory(user, scope, mode, extra) {
+    if (!['auto', 'hybrid'].includes(mode) || extra.words || extra.seedRefs) return [];
+    return this.contactDirectory(user, scope);
   }
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
@@ -878,6 +903,8 @@ export class CardTools {
     }
     let words = queryWords(query);
     if (!words.length) {
+      const directory = this.contactDirectory(user, scope);
+      const personWords = [...new Set(sources.flatMap(({ text }) => seedPersonTerms(text, directory)))];
       const bySource = sources.map(({ text, record }) => {
         const topics = relatedNoteTerms(text);
         const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
@@ -885,7 +912,7 @@ export class CardTools {
       });
       // Each selected version contributes before deeper terms from a long seed.
       const byRank = Array.from({ length: 11 }, (_, rank) => bySource.flatMap(terms => terms[rank] ? [terms[rank]] : []));
-      words = [...new Set(byRank.flat())].slice(0, 10);
+      words = [...new Set([...personWords, ...byRank.flat()])].slice(0, 10);
     }
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };

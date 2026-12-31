@@ -244,6 +244,32 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('related notes connect shared People names and aliases across notes without widening selected scopes', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-related-people-'));
+  const store = new Store(directory), library = new Library(store);
+  store.library = library;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const owner = store.createUser('related-people@example.invalid', 'synthetic-password').id;
+  const tools = new CardTools(store);
+  const seed = store.createRecord(owner, { text: '林知秋第一次和我在松柏桥晨跑。' }, randomUUID());
+  const tea = store.createRecord(owner, { text: '林知秋喜欢桂花茶，跑完常去桥头那家茶馆。' }, randomUUID());
+  const aliasOnly = store.createRecord(owner, { text: '小秋约我周末去喝茶。' }, randomUUID());
+  const unrelated = store.createRecord(owner, { text: '今天天气不错。' }, randomUUID());
+  library.collections.settings(owner, { mode: 'read' });
+  library.contacts.decide(owner, 'save', {
+    profile: { name: '林知秋', alias: '小秋', tags: [], relationship: '', company: '', email: '', phone: '', notes: '' }
+  }, randomUUID());
+  const run = (options = {}) => tools.execute(owner, 'tormie_notes_related',
+    { seeds: [{ record_id: seed.id, version: 1 }], limit: 10 }, { scope: { kind: 'library' }, budget: 10000, ...options });
+  const found = run();
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([tea.id, aliasOnly.id]));
+  assert.equal(found.items.some(item => item.ref.record_id === unrelated.id), false);
+  const selected = { kind: 'selected', refs: [seed, tea, aliasOnly].map(record => ({ record_id: record.id, version: 1 })) };
+  assert.equal(run({ scope: selected }).items.length, 0);
+  library.collections.settings(owner, { mode: 'off' });
+  assert.equal(run().items.length, 0);
+});
+
 test('auto and hybrid resolve saved People aliases in both directions while literal stays strict', t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-alias-bidirectional-'));
   const store = new Store(directory), library = new Library(store);
