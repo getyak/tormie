@@ -37,3 +37,34 @@ test('conversation search resolves relative time clues and keeps explicit bounds
   const explicit = search({ query: '最近7天 planning', since: new Date(now - 7200_000).toISOString() });
   assert.deepEqual(explicit, []);
 });
+
+test('conversation search defaults a relative clue to the run timezone', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'conversation-time-zone-'));
+  const store = new Store(dir);
+  const fixed = Date.UTC(2026, 11, 31, 4, 0, 0);
+  const originalNow = Date.now;
+  Date.now = () => fixed;
+  t.after(() => { Date.now = originalNow; store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const owner = store.createUser('history-zone@example.invalid', 'synthetic-password').id;
+  const service = new RunService({ store, config: { ai: {} } });
+  const topic = service.agents.contexts.topic(owner, 'tormie', { title: 'Synthetic timezone' });
+  const message = store.createMessage(owner, { conversation_id: topic.id, text: 'Synthetic timezone planning.', sources: [] }, randomUUID());
+  const dayOf = (zone, value) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const contextZone = ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/Los_Angeles'].find(zone => dayOf(zone, fixed) !== dayOf(host, fixed));
+  assert.ok(contextZone);
+  let stamp;
+  for (let step = 1; step <= 320 && stamp === undefined; step++) {
+    const value = fixed - step * 5 * 60_000;
+    if (dayOf(contextZone, value) === dayOf(contextZone, fixed) && dayOf(host, value) !== dayOf(host, fixed)) stamp = value;
+  }
+  assert.notEqual(stamp, undefined);
+  store.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run(new Date(stamp).toISOString(), message.id);
+  const found = service.conversationTools.execute(owner, 'tormie_conversations_search', { query: '今天 planning' }, { context: { dsh_timezone: contextZone } }).matches;
+  assert.ok(found.some(row => row.message_id === message.id));
+  const hostFound = service.conversationTools.execute(owner, 'tormie_conversations_search', { query: '今天 planning' }).matches;
+  assert.equal(hostFound.some(row => row.message_id === message.id), false);
+  const explicit = service.conversationTools.execute(owner, 'tormie_conversations_search',
+    { query: '今天 planning', timezone: host }, { context: { dsh_timezone: contextZone } }).matches;
+  assert.equal(explicit.some(row => row.message_id === message.id), false);
+});

@@ -104,7 +104,7 @@ function referenceList(value, { empty = false, max = MAX_REFS } = {}) {
   return value.map(reference);
 }
 function uniqueRefs(values) { return [...new Map(values.map(value => [identity(value), value])).values()]; }
-function normalizeFilters(value = {}) {
+function normalizeFilters(value = {}, defaultTimeZone = 'UTC') {
   if (!plain(value) || Object.keys(value).some(key => ![...fields, 'tags', 'kinds', 'timezone', 'relative'].includes(key))) fail(400, 'invalid_card_filter', 'Use supported card filters.');
   const result = {};
   for (const field of fields) if (value[field] !== undefined) {
@@ -131,7 +131,7 @@ function normalizeFilters(value = {}) {
     if (result.captured_at) fail(400, 'invalid_card_filter', 'Use either a relative range or captured_at bounds.');
     if (relative.timezone !== undefined) timezoneFormatter(relative.timezone);
     if (relative.timezone !== undefined && value.timezone !== undefined && relative.timezone !== value.timezone) fail(400, 'invalid_card_filter', 'Use one timezone for relative filters.');
-    const timezone = relative.timezone ?? value.timezone ?? 'UTC';
+    const timezone = relative.timezone ?? value.timezone ?? defaultTimeZone;
     const bounds = resolveRelativeRange(relative.range, timezone);
     result.relative = { range: relative.range, timezone, ...bounds };
     result.captured_at = { gte: bounds.gte, lt: bounds.lt };
@@ -346,7 +346,7 @@ export class CardTools {
       FROM (${eligible.sql}) ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...eligible.parameters, limit);
     return { total: rows[0]?.total ?? 0, refs: rows.map(({total,...reference})=>reference) };
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch = false } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch = false, contextTimeZone } = {}) {
     const scope = this.scope(rawScope);
     if (inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name)) scope[inlineText]=true;
     if (proactiveRun) {
@@ -364,12 +364,12 @@ export class CardTools {
     if (wordInputs.has(name)) return this.words(user,name,args,scope,budget,excludedSources,signal);
     let result;
     switch (name) {
-      case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources); break;
-      case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget, excludedSources); break;
+      case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources, contextTimeZone); break;
+      case 'tormie_notes_on_date': result = this.onDate(user, args, scope, budget, excludedSources, contextTimeZone); break;
       case 'tormie_notes_read': result = this.read(user, args, scope, budget); break;
       case 'tormie_notes_compare_versions': result = this.compareVersions(user, args, scope, budget); break;
       case 'tormie_notes_terms': result = this.terms(user, args, scope, budget); break;
-      case 'tormie_notes_related': result = this.related(user, args, scope, budget, { excludedSources }); break;
+      case 'tormie_notes_related': result = this.related(user, args, scope, budget, { excludedSources, contextTimeZone }); break;
       case 'tormie_groups_preview': result = this.groups(user, args, scope, budget); break;
       case 'tormie_context_build': result = this.context(user, args, scope, Math.min(budget, integer(args.byte_budget ?? args.budget_bytes, budget, 512, 32768))); break;
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
@@ -378,7 +378,7 @@ export class CardTools {
       case 'tormie_notes_list': {
         if(Object.keys(args).some(key=>!['filters','limit','cursor'].includes(key)))fail(400,'invalid_card_arguments','Listing accepts only filters, limit and cursor.');
         const sort=scope[researchFeed]&&scope.noteResearchScope.sort==='oldest'?'captured_asc':'captured_desc';
-        result=this.query(user,{...args,query:'',sort},scope,budget,{excludedSources});break;
+        result=this.query(user,{...args,query:'',sort},scope,budget,{excludedSources,contextTimeZone});break;
       }
       case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources); break;
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
@@ -579,7 +579,8 @@ export class CardTools {
     const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
     const filtersInput = plain(args.filters) ? args.filters : null;
     const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
-    const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : 'UTC';
+    const defaultTimeZone = typeof extra.contextTimeZone === 'string' && validTimeZone(extra.contextTimeZone) ? extra.contextTimeZone : 'UTC';
+    const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : defaultTimeZone;
     const timeClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
@@ -697,7 +698,7 @@ export class CardTools {
       if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
       return { mediaKind: mixedMedia.mediaKind, ids: mixedPlace.ids, text, strategy: { plan, alias: aliasQueryPlan(text, directory), concept: hybrid ? conceptQuery(text) : null } };
     })() : null;
-    const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
+    const filters = normalizeFilters(args.filters, defaultTimeZone), limit = integer(args.limit, 12, 1, 20);
     if (timeClue) { filters.captured_at = { gte: timeClue.gte, lt: timeClue.lt }; filters.timezone = timeClue.timeZone; }
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
@@ -962,32 +963,32 @@ export class CardTools {
     if (remaining.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
     return requireFits(result, budget);
   }
-  search(user, args, scope, budget, excludedSources) {
+  search(user, args, scope, budget, excludedSources, contextTimeZone) {
     const mode = args.mode;
     const auto = mode === undefined || mode === 'auto';
     if (auto && args.cursor != null) {
-      try { return this.query(user, args, scope, budget, { excludedSources }); }
+      try { return this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
       catch (error) {
         if (error.code !== 'invalid_card_cursor') throw error;
-        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources }); }
+        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
         catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
       }
     }
-    const result = this.query(user, args, scope, budget, { excludedSources });
+    const result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
     if (!auto || result.items.length || args.cursor != null || !String(args.query ?? args.q ?? '').trim()) return result;
-    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources });
+    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
     return fallback.items.length ? { ...fallback, fallback_from: 'auto' } : result;
   }
-  onDate(user, args, scope, budget, excludedSources) {
-    const timezone = args.timezone ?? args.filters?.timezone ?? 'UTC', formatter = timezoneFormatter(timezone);
+  onDate(user, args, scope, budget, excludedSources, contextTimeZone) {
+    const timezone = args.timezone ?? args.filters?.timezone ?? (typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC'), formatter = timezoneFormatter(timezone);
     const start = calendarDate(args.date ?? args.start_date), end = calendarDate(args.end_date ?? args.date ?? args.start_date);
     if (end < start) fail(400, 'invalid_card_date', 'The end date precedes the start date.');
     const field = args.field ?? args.date_field ?? 'captured_at';
     if (!fields.has(field)) fail(400, 'invalid_card_filter', 'Choose capture, creation or modification date.');
     const resolved_bounds = { field, timezone, gte: dateBoundary(start, formatter, true), lt: dateBoundary(nextDate(end), formatter) };
-    const filters = normalizeFilters(args.filters);
+    const filters = normalizeFilters(args.filters, timezone);
     if (filters[field] && (filters[field].gte !== resolved_bounds.gte || filters[field].lt !== resolved_bounds.lt)) fail(400, 'invalid_card_filter', 'Calendar dates and absolute bounds conflict.');
-    return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds, excludedSources });
+    return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds, excludedSources, contextTimeZone });
   }
   preview(resolved, words = [], length = 180) {
     const chars = points(resolved.text);
@@ -1097,7 +1098,7 @@ export class CardTools {
     while (bytes(result) > budget && result.terms.length) { result.terms.pop(); result.coverage.omitted_terms++; result.truncated = true; }
     return requireFits(result, budget);
   }
-  related(user, args, scope, budget, { allowEmpty = false, excludedSources = [] } = {}) {
+  related(user, args, scope, budget, { allowEmpty = false, excludedSources = [], contextTimeZone } = {}) {
     const seeds = args.seeds ?? args.seed_refs ?? args.refs;
     // Resolve every supplied grant before deduplication. The index in a
     // saved-link receipt refers to the caller's original array.
@@ -1131,7 +1132,7 @@ export class CardTools {
           linked.get(key).connections.push({seed_index:index,kind});
         }
       }
-      return this.query(user,{...args,mode:'literal'},scope,budget,{excludedSources,linked,words:[],seedRefs:sources.map(s=>s.ref)});
+      return this.query(user,{...args,mode:'literal'},scope,budget,{excludedSources,linked,words:[],seedRefs:sources.map(s=>s.ref),contextTimeZone});
     }
     let words = queryWords(query);
     if (!words.length) {
@@ -1149,7 +1150,7 @@ export class CardTools {
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
-    return this.query(user, args, scope, budget, { excludedSources, words, any: true, automaticSeed:!query.trim()&&!expansions.length, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
+    return this.query(user, args, scope, budget, { excludedSources, words, any: true, automaticSeed:!query.trim()&&!expansions.length, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text), contextTimeZone });
   }
   validateGroups(user, candidates, groups, scope) {
     if (!Array.isArray(groups) || groups.length > 10) fail(400, 'invalid_card_group', 'Use at most 10 proposed groups.');

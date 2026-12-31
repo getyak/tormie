@@ -35,6 +35,20 @@ function streamResponse(events, { wait = 0 } = {}) {
 const delta = text => `data: ${JSON.stringify({ choices: [{ delta: { content: text }, finish_reason: null }] })}\n\n`;
 const stop = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
 
+test('client timezone reaches the prompt outside the dsh execution engine', async t => {
+  const bodies = [];
+  const f = fixture(t, async (_url, options) => { bodies.push(JSON.parse(options.body)); return streamResponse([delta('Synthetic timezone reply.'), stop]); });
+  const run = f.store.receipt(f.user.id, 'synthetic-runs', randomUUID(), { text: 'Timezone question' }, () => {
+    const message = f.store.insertMessage(f.user.id, { text: 'What day is it locally?' });
+    return f.service.insert(f.user.id, { kind: 'conversation', conversation_id: message.conversation_id, message_id: message.id, dshClient: { timeZone: 'Asia/Shanghai' } });
+  });
+  f.service.start();
+  const completed = await until(() => { const r = f.service.get(f.user.id, run.id); return r.status === 'complete' && r; });
+  assert.equal(completed.partial_text, 'Synthetic timezone reply.');
+  const system = bodies[0].messages.find(message => message.role === 'system');
+  assert.match(system.content, /Asia\/Shanghai/);
+});
+
 test('durable acknowledgement precedes streaming and completion publishes one sourced assistant message', async t => {
   let dispatched;
   const f = fixture(t, async (_url, options) => { dispatched = JSON.parse(options.body); return streamResponse([delta('Synthetic '), delta('reply.'), stop], { wait: 10 }); });

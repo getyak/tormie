@@ -262,6 +262,10 @@ export class RunService {
       if(thinking)input.chat_thinking=thinking;
     }
     if(dshClient?.voiceCall===true && kind==='conversation' && !messageOnly && tools_authorized && tool_session_hash)input.voice_call=true;
+    if(typeof dshClient?.timeZone==='string' && dshClient.timeZone.length<=80){
+      try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
+      catch{input.dsh_timezone='UTC';}
+    }
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
       if(dshClient.answerView && tools_authorized && tool_session_hash && kind==='conversation' &&
@@ -270,10 +274,6 @@ export class RunService {
       if(dshClient.schedule && tools_authorized && tool_session_hash)input.schedule_cards=true;
       if(input.dsh_interactive && dshClient.goal && kind==='conversation' && !terminal_read_tools)
         input.goal=newGoal();
-      if(typeof dshClient.timeZone==='string' && dshClient.timeZone.length<=80){
-        try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
-        catch{input.dsh_timezone='UTC';}
-      }
     }
     if (kind === 'conversation' && note_research) {
       input.note_research = true;

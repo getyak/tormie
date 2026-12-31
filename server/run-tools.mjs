@@ -461,7 +461,9 @@ export class RunTools {
     const call=calls[0],name=libraryRecall.name;
     if(this.input.note_research_scope && !this.input.interactive_search)fail(403,'tool_not_available','Use the Notes tools for this filtered search.');
     if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
-    const parsed = libraryRecallInput.safeParse(args);
+    const recallArgs = this.input.dsh_timezone && args && typeof args === 'object' && !Array.isArray(args) && args.timezone === undefined
+      ? { ...args, timezone: this.input.dsh_timezone } : args;
+    const parsed = libraryRecallInput.safeParse(recallArgs);
     if (!parsed.success) fail(400, 'invalid_library_input', 'Use a short question and valid Library filters.');
     const result = this.service.library.recall(this.row.user_id, parsed.data, { includeOriginals:false });
     if (!result.evidence.every(item => item.source?.record_id && item.source?.source_hash)) fail(502, 'invalid_library_evidence', 'Library evidence is unavailable.');
@@ -1580,7 +1582,8 @@ export class RunTools {
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
         : firstParty
         ? this.service.cardTools.invokeTool({ ...invocation, frozen: this.input.card_tool_grant, runId: this.row.id, resultBudget, inlineSearch,
-          noteResearchScope:this.input.note_research_scope, proactiveRun:!!this.input.proactive && !this.automaticCard(), approved: request.status === 'dispatching' && request.automatic !== true })
+          noteResearchScope:this.input.note_research_scope, proactiveRun:!!this.input.proactive && !this.automaticCard(), approved: request.status === 'dispatching' && request.automatic !== true,
+          contextTimeZone:this.input.dsh_timezone })
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
