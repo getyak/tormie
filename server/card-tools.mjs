@@ -7,7 +7,7 @@ import { normalizeTag } from './tags.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {evaluateNotes} from './note-eval.mjs';
 import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance, aliasQueryPlan } from './card-search.mjs';
-import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
+import { flushNoteIndex, noteIndexMatch, notePlaceTextSQL } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { foldCardText, relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
 import { mediaCondition, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
@@ -473,7 +473,7 @@ export class CardTools {
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
     const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'), json_extract(v.snapshot,'$.text'))`;
-    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
+    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,${notePlaceTextSQL('r')} AS place_text,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
       (SELECT group_concat(t.text, char(10)) FROM json_each(v.snapshot,'$.assets') a JOIN asset_texts t ON t.user_id=v.user_id
@@ -581,7 +581,7 @@ export class CardTools {
     const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
     const defaultTimeZone = typeof extra.contextTimeZone === 'string' && validTimeZone(extra.contextTimeZone) ? extra.contextTimeZone : 'UTC';
     const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : defaultTimeZone;
-    const timeClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
+    const timeClue = !extra.words && !extra.seedRefs && !extra.ignoreTimeClue && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
     const queryText = timeClue ? timeClue.query : rawQuery;
@@ -759,6 +759,26 @@ export class CardTools {
       if (!placeTerm || !placeMatched) return null;
       return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
+    const matchPlaceClues = (text, tags, placeText, mixedMatched = false) => {
+      if (!['auto', 'hybrid'].includes(mode) || !placeText || extra.words || extra.seedRefs || mediaKind || mixedPlace || combined) return null;
+      if (mixedMedia && !mixedMatched) return null;
+      const place = fold(placeText);
+      if (!place) return null;
+      const haystack = [fold(text), ...tags.map(tag => fold(tag)), place].join('\n');
+      const termsMatch = terms => terms?.length && terms.every(term => haystack.includes(term));
+      const mediaFree = terms => terms?.filter(term => mediaQueryKind(term) === null);
+      const matchPlan = candidate => {
+        const literal = mediaFree(candidate?.literal);
+        if (termsMatch(literal)) return literal;
+        const segmented = candidate?.segmented ? mediaFree(candidate.terms) : null;
+        return termsMatch(segmented) ? segmented : null;
+      };
+      const terms = matchPlan(plan) || matchPlan(aliasPlan);
+      if (!terms) return null;
+      const placeTerm = terms.find(term => place.includes(term));
+      if (!placeTerm) return null;
+      return { kind: 'place', matches: [{ query: queryText.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6300 };
+    };
     const matchMedia = mediaMatched => {
       if (!mediaKind || !mediaMatched) return null;
       return { kind: 'media', matches: [{ query: queryText.trim(), matched_text: mediaKind, field: 'media', kind: 'literal' }], score: 4200 };
@@ -804,7 +824,7 @@ export class CardTools {
       const matches = hit.matches.map(({ range_codepoints, ...rest }) => ({ ...rest, field: 'attachment' }));
       return { ...hit, matches, kind: 'attachment', score: Math.round(hit.score * 0.6) - 40 };
     };
-    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false, mixedMatched = false, mixedPlaceMatched = false, combinedMatched = false) => {
+    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false, mixedMatched = false, mixedPlaceMatched = false, combinedMatched = false, placeText = '') => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
@@ -819,7 +839,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched) || (combinedMatched ? matchCombined(text, tags, assetText) : null) || (mixedMatched ? matchMixed(text, tags, assetText) : null) || (mixedPlaceMatched ? matchPlaceClue(text, tags, assetText) : null) || matchPlaceClues(text, tags, placeText, mixedMatched);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -894,15 +914,15 @@ export class CardTools {
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched);
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
         if (!match) continue;
         if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
         if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
-        candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score,
+        candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, place_text: row.place_text ?? '',
           ...(extra.seedRefs ? { text_hash: sha(text) } : {}),
           ...(extra.automaticSeed ? {clues:[...new Set(match.matches.map(hit=>fold(hit.query)))]} : {}) });
       }
@@ -936,7 +956,7 @@ export class CardTools {
       const mixedMatched = requiredMedia ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], requiredMedia) : false;
       const mixedPlaceMatched = mixedPlace ? mixedPlace.ids.has(resolved.record.id) : false;
       const combinedMatched = combined ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], combined.mediaKind) && combined.ids.has(resolved.record.id) : false;
-      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched);
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched, mixedMatched, mixedPlaceMatched, combinedMatched, row.place_text);
       const excerpt = match.kind === 'attachment' ? attachmentExcerpt(assetText, match) : null;
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
@@ -966,18 +986,36 @@ export class CardTools {
   search(user, args, scope, budget, excludedSources, contextTimeZone) {
     const mode = args.mode;
     const auto = mode === undefined || mode === 'auto';
+    let result;
     if (auto && args.cursor != null) {
-      try { return this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
+      try { result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone }); }
       catch (error) {
         if (error.code !== 'invalid_card_cursor') throw error;
-        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
+        try { result = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone }); }
         catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
       }
+    } else {
+      result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
+      if (auto && !result.items.length && args.cursor == null && String(args.query ?? args.q ?? '').trim()) {
+        const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
+        if (fallback.items.length) result = { ...fallback, fallback_from: 'auto' };
+      }
     }
-    const result = this.query(user, args, scope, budget, { excludedSources, contextTimeZone });
-    if (!auto || result.items.length || args.cursor != null || !String(args.query ?? args.q ?? '').trim()) return result;
-    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources, contextTimeZone });
-    return fallback.items.length ? { ...fallback, fallback_from: 'auto' } : result;
+    if (result.items.length || args.cursor != null || !['auto', 'hybrid'].includes(mode ?? 'auto')) return result;
+    const raw = String(args.query ?? args.q ?? '').trim();
+    const filtersInput = args.filters && typeof args.filters === 'object' && !Array.isArray(args.filters) ? args.filters : null;
+    const explicitDates = Boolean(filtersInput && ['captured_at','created_at','updated_at','relative'].some(key => filtersInput[key] !== undefined));
+    if (!raw || explicitDates) return result;
+    const timeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone
+      : typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC';
+    if (!parseRelativeTimeQuery(raw, { timeZone })?.explicit) return result;
+    const contentOptions = { excludedSources, contextTimeZone, ignoreTimeClue: true };
+    let content = this.query(user, args, scope, budget, contentOptions);
+    if (auto && !content.items.length) {
+      const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, contentOptions);
+      if (fallback.items.length) content = { ...fallback, fallback_from: 'auto' };
+    }
+    return content.items.length ? { ...content, time_clue_fallback: 'content_date' } : result;
   }
   onDate(user, args, scope, budget, excludedSources, contextTimeZone) {
     const timezone = args.timezone ?? args.filters?.timezone ?? (typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC'), formatter = timezoneFormatter(timezone);

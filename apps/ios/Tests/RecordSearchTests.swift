@@ -68,6 +68,55 @@ import Foundation
     precondition(sharedHit.inBothLayers && sharedHit.excerpt?.contains("meeting transcript") == true)
     precondition(RecordSearchHit.local([twoLayers], query: "meeting", filter: .init(), cutoff: nil, excluding: []).count == 1)
     precondition(RecordSearchHit(note, query: "design").excerpt == "#work/design")
+    let multi = ServiceRecord(id: "multi", text: "预算清单和房租明细", kind: "text", capturedAt: date, version: 1, tags: ["#travel"])
+    precondition(RecordSearchHit.local([multi], query: "预算 房租", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["multi"])
+    precondition(RecordSearchHit.local([multi], query: "预算 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit(multi, query: "预算 房租").excerpt?.contains("预算") == true)
+    let attached = ServiceRecord(id: "attached", text: "附件归档", kind: "file", capturedAt: date, version: 1,
+      assets: [ServiceAsset(id: "asset", filename: "老码头发票.pdf", mimeType: "application/pdf")])
+    precondition(RecordSearchHit.local([attached], query: "老码头 发票", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["attached"])
+    precondition(RecordSearchHit.local([attached], query: "发票", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["attached"])
+    let metadataDecoder = JSONDecoder()
+    metadataDecoder.keyDecodingStrategy = .convertFromSnakeCase
+    let placeNote = ServiceRecord(id: "place", text: "随手记录见闻。", kind: "text", capturedAt: date, version: 1,
+      meta: try metadataDecoder.decode(RecordMetadata.self, from: Data(#"{"capture_context":{"place_text":"老码头","selected_place":{"id":"osm:node/1","label":"云栖公园","detail":"湖畔步道","precision":"place","aliases":["云栖绿地"],"category":"park"}}}"#.utf8)))
+    precondition(RecordSearchHit.local([placeNote], query: "老码头 见闻", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "湖畔步道", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "park", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "老码头 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit(placeNote, query: "老码头").excerpt?.contains("老码头") == true)
+    var photo = placeNote
+    photo.id = "place-photo"
+    photo.kind = "image"
+    photo.text = "随手拍摄。"
+    var audio = placeNote
+    audio.id = "place-audio"
+    audio.kind = "audio"
+    audio.text = "周会记录。"
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 语音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "照片", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-photo"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老码头 照片 咖啡", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "语音 照片", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    let traditional = ServiceRecord(id: "trad", text: "年度清单\n整理記憶卡備份。", kind: "text", capturedAt: date, version: 1)
+    precondition(RecordSearchHit.local([traditional], query: "记忆卡", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["trad"])
+    precondition(RecordSearchHit.local([traditional], query: "記憶卡", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["trad"])
+    precondition(RecordSearchHit(traditional, query: "记忆卡").excerpt?.contains("記憶卡") == true)
+    precondition(RecordSearchHit.local([placeNote], query: "老碼頭 見聞", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote, photo, audio], query: "老碼頭 語音", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place-audio"])
+    var localCalendar = Calendar(identifier: .gregorian)
+    localCalendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+    let localNow = RecordTimestamp.date("2026-12-31T04:00:00Z")!
+    let todayRecord = ServiceRecord(id: "today", text: "预算记录", kind: "text", capturedAt: "2026-12-31T02:00:00Z", version: 1)
+    let yesterdayRecord = ServiceRecord(id: "yesterday", text: "预算记录", kind: "text", capturedAt: "2026-12-30T02:00:00Z", version: 1)
+    let oldRecord = ServiceRecord(id: "old-time", text: "预算记录", kind: "text", capturedAt: "2026-12-23T02:00:00Z", version: 1)
+    let timed = [todayRecord, yesterdayRecord, oldRecord]
+    precondition(RecordSearchHit.local(timed, query: "昨天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["yesterday"])
+    precondition(RecordSearchHit.local(timed, query: "今天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["today"])
+    precondition(RecordSearchHit.local(timed, query: "最近7天 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id).sorted() == ["today", "yesterday"])
+    precondition(RecordSearchHit.local(timed, query: "上周 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["old-time"])
+    precondition(RecordSearchHit.local(timed, query: "今天 咖啡", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).isEmpty)
+    precondition(RecordSearchHit.local(timed, query: "yesterday budgeting", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).isEmpty)
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 

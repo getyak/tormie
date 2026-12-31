@@ -41,16 +41,40 @@ export function mediaQueryKind(query) {
   }
   return kind;
 }
-export function mixedMediaQuery(query) {
-  const terms = segmentNoteQuery(query).filter(term => !mediaFillers.has(term));
-  if (!terms.length) return null;
-  const kinds = [], rest = [];
-  for (const term of terms) {
-    const kind = mediaWords.get(term);
-    if (kind) kinds.push(kind); else rest.push(term);
+function mixedMediaClueTerms(text) {
+  const terms = [];
+  for (const token of text.split(/[\s,，。.;；:：!！?？、/()（）\[\]【】"'“”‘’]+/u).filter(Boolean)) {
+    if (navigationWords.has(token)) continue;
+    const pieces = segmentNoteQuery(token);
+    if (!pieces.length) continue;
+    const filtered = pieces.filter(piece => !mediaFillers.has(piece));
+    if (!filtered.length) continue;
+    if (/^\p{Script=Han}+$/u.test(token) && [...token].length <= 4 && filtered.length === pieces.length) terms.push(token);
+    else terms.push(...filtered);
   }
-  if (!kinds.length || !rest.length || new Set(kinds).size !== 1) return null;
-  return { mediaKind: kinds[0], terms: rest };
+  return [...new Set(terms)];
+}
+export function mixedMediaQuery(query) {
+  const folded = foldCardText(query);
+  if (!folded) return null;
+  let remaining = folded;
+  const kinds = [];
+  for (const key of [...mediaWords.keys()].sort((a, b) => b.length - a.length)) {
+    let found = false;
+    if (/^[a-z0-9]+$/u.test(key)) {
+      const pattern = new RegExp(`(?<![a-z0-9])${key}(?![a-z0-9])`, 'gu');
+      found = pattern.test(remaining);
+      if (found) remaining = remaining.replace(pattern, ' ');
+    } else if (remaining.includes(key)) {
+      found = true;
+      remaining = remaining.split(key).join(' ');
+    }
+    if (found) kinds.push(mediaWords.get(key));
+  }
+  if (!kinds.length || new Set(kinds).size !== 1) return null;
+  const terms = mixedMediaClueTerms(remaining);
+  if (!terms.length) return null;
+  return { mediaKind: kinds[0], terms: terms.slice(0, 12) };
 }
 export function matchesMedia(kind, assets = [], mediaKind) {
   const mimes = (Array.isArray(assets) ? assets : []).map(asset => typeof asset === 'string' ? null : asset?.mime_type ?? asset?.mimeType).filter(value => typeof value === 'string');
