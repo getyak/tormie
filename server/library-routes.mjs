@@ -48,6 +48,14 @@ export async function libraryRoute(library, request, response, context) {
     return send(200,action==='search'?library.contacts.search(user,input)
       :library.contacts.decide(user,action,input,requireKey(key(request))));
   }
+  if(method==='POST'&&['/library/contacts/notes','/library/contacts/notes/add'].includes(path)){
+    sessionOnly(session);
+    const input=await data(request,8192);
+    requireLive();
+    if(path.endsWith('/add'))
+      return send(200,library.contacts.addMention(user,input,requireKey(key(request))));
+    return send(200,library.contacts.notes(user,input));
+  }
   if(path==='/library/collections/settings'&&method==='POST'){
     sessionOnly(session);
     const settings=await data(request,1024);

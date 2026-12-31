@@ -32,6 +32,8 @@ export const contactTools=[
 ];
 const save=z.strictObject({card_id:id.optional(),target:target.optional(),profile:fields});
 const dismiss=z.strictObject({card_id:id});
+const notesQuery=z.strictObject({title:short.min(1)});
+const noteAdd=z.strictObject({title:short.min(1),record_id:id,version:z.number().int().positive(),quote:z.string().min(1).max(1000)});
 const changed=()=>fail(409,'contact_changed','People changed. Review the latest contact before saving.');
 const missing=()=>fail(404,'contact_missing','Contact card unavailable.');
 const invalid=()=>fail(400,'invalid_contact','Check the contact fields and use a distinct name or nickname.');
@@ -59,6 +61,87 @@ export class ContactCards {
   }
   identities(user){
     return this.db.prepare("SELECT title AS name,json_extract(fields,'$.alias') AS alias FROM collection_events WHERE user_id=? AND category='person' AND actor='contact' ORDER BY title_key,id").all(user);
+  }
+  personIdentity(user,title){
+    const row=this.db.prepare(`SELECT title,fields FROM collection_events
+      WHERE user_id=? AND category='person' AND actor='contact' AND title_key=? ORDER BY rowid DESC LIMIT 1`)
+      .get(user,libraryNameKey(title));
+    const profile=row?JSON.parse(row.fields):null;
+    return {title:(row?.title||title).trim(),alias:typeof profile?.alias==='string'?profile.alias.trim():''};
+  }
+  notes(user,input){
+    const parsed=notesQuery.safeParse(input);
+    if(!parsed.success)fail(400,'invalid_contact','Choose a person to inspect.');
+    const identity=this.personIdentity(user,parsed.data.title);
+    const result={title:identity.title,terms:[],items:[],total:0};
+    const words=this.library.words;
+    if(!words)return result;
+    const base=identity.title.split(' · ')[0].trim();
+    let aliasSafe=false;
+    const canonicalKey=libraryNameKey(identity.title),aliasKey=libraryNameKey(identity.alias||'');
+    if(identity.alias&&aliasKey&&aliasKey!==canonicalKey){
+      const surfaces=new Map();
+      for(const entry of this.identities(user)){
+        const owner=libraryNameKey(entry.name);
+        for(const surface of [entry.name,entry.alias]){
+          const key=libraryNameKey(surface||'');
+          if(!key)continue;
+          if(!surfaces.has(key))surfaces.set(key,new Set());
+          surfaces.get(key).add(owner);
+        }
+      }
+      aliasSafe=surfaces.get(aliasKey)?.size===1&&surfaces.get(aliasKey)?.has(canonicalKey);
+    }
+    const terms=[...new Set([base,aliasSafe?identity.alias:''].map(value=>String(value||'').trim()).filter(Boolean))].slice(0,2);
+    const linked=new Set(this.db.prepare(`SELECT DISTINCT record_id FROM collection_events
+      WHERE user_id=? AND category='person' AND title_key=? AND record_id IS NOT NULL`)
+      .all(user,libraryNameKey(identity.title)).map(row=>row.record_id));
+    const seen=new Set();
+    for(const term of terms){
+      let found;
+      try{found=words.execute(user,'tormie_notes_search',{query:term,mode:'literal',limit:8,sort:'captured_desc'},
+        {scope:{kind:'library'},budget:16000});}catch{continue;}
+      for(const item of found.items||[]){
+        const recordId=item?.ref?.record_id;
+        if(!recordId||linked.has(recordId)||seen.has(recordId))continue;
+        seen.add(recordId);
+        result.items.push({ref:item.ref,preview:item.preview||'',truncated:item.text_truncated===true,
+          captured_at:item.captured_at,match_term:term,via_alias:term===identity.alias});
+      }
+    }
+    result.terms=terms;
+    result.items.sort((a,b)=>String(b.captured_at).localeCompare(String(a.captured_at))
+      ||String(a.ref.record_id).localeCompare(String(b.ref.record_id)));
+    result.total=result.items.length;
+    result.items=result.items.slice(0,8);
+    return result;
+  }
+  addMention(user,input,key){
+    const parsed=noteAdd.safeParse(input);
+    if(!parsed.success)fail(400,'invalid_contact','Check the note excerpt before adding it.');
+    const data=parsed.data;
+    return this.library.store.receipt(user,'contacts:add-mention',key,input,()=>{
+      const identity=this.personIdentity(user,data.title);
+      if(this.library.isExcluded(user,data.record_id))fail(404,'not_found','Record not found.');
+      const record=this.library.currentRecord(user,data.record_id);
+      if(record.version!==data.version)fail(409,'contact_changed','Open the latest note before adding it.');
+      if(!record.text.includes(data.quote))fail(400,'invalid_contact','Quote an exact excerpt of the saved note.');
+      const existing=this.db.prepare(`SELECT id,revision FROM collection_events
+        WHERE user_id=? AND category='person' AND title_key=? AND record_id=? AND version=? ORDER BY rowid LIMIT 1`)
+        .get(user,libraryNameKey(identity.title),data.record_id,data.version);
+      if(existing)return {id:existing.id,revision:existing.revision,category:'person',already:true};
+      const type=this.library.collections.types(user).find(value=>value.id==='person');
+      const field=type?.fields.find(value=>value.key==='observation'&&value.type==='text')
+        ||type?.fields.find(value=>value.type==='text');
+      if(!type||!field)fail(400,'invalid_collection','Add a text field to People before saving mentions.');
+      const summary=data.quote.replace(/\s+/gu,' ').trim().slice(0,1000);
+      const result=this.library.collections.write(user,'put',{
+        category:'person',title:identity.title,summary,
+        fields_json:JSON.stringify({[field.key]:summary.slice(0,600)}),
+        source:{record_id:data.record_id,version:data.version,quote:data.quote}
+      },'owner');
+      return result;
+    });
   }
   search(user,input){
     const page=this.people(user,parse(lookup,input));

@@ -48,7 +48,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   container.className='library-content';root.replaceChildren(container);
   const get=s=>container.querySelector(s);
   const request=(action,body={},idempotencyKey)=>call('/library/collections/'+action,{method:'POST',body,signal,idempotencyKey});
-  let category='',title='',query='',offset=0,types=[],items=[],settings={},seq=0,editing=false,saving=false;
+  let category='',title='',query='',offset=0,types=[],items=[],settings={},mentions=null,seq=0,editing=false,saving=false;
   let formType,entry,draftKey,dirty=false,previousOffset=0,previousScroll=0;
   let filmStatus='',filmSort='recent',filmView='',lastShelf;
   const selected=()=>types.find(t=>t.id===category);
@@ -100,6 +100,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   }
   function paint(data){
     items=data.items;
+    mentions=title&&category==='person'?data.mentions||null:null;
     if(data.categories)types=data.categories;
     settings=data.settings||settings;
     const active=selected(),films=category==='film',shelf=films&&!title;
@@ -109,10 +110,19 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
     const traits=observations.length?`<section class="cl-traits"><h2>${esc(tr('library.wordsFromNotes'))}</h2>
       ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
+    const mentionItems=title&&category==='person'&&Array.isArray(mentions?.items)?mentions.items:[];
+    const mentionSection=mentionItems.length?`<section class="cl-mentions"><h2>${esc(tr('collections.moreMentions',{name:title}))}</h2>
+      <p>${esc(tr('collections.moreMentionsHint'))}</p>
+      ${mentionItems.map((item,index)=>`<article class="cl-mention">
+        <button type="button" class="cl-mention-open" data-collection="mention" data-i="${index}">
+          <small>${date(item.captured_at)}</small><span>${esc(item.preview)}</span>
+        </button>
+        ${item.ref.coordinate==='original_text'?`<button type="button" class="cl-mention-add" data-collection="add-mention" data-i="${index}">${esc(tr('collections.addToTimeline'))}</button>`:''}
+      </article>`).join('')}</section>`:'';
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
       <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>
-      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}`:'';
+      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${mentionSection}`:'';
     const tools=`<div class="cl-tools">
       <nav class="cl-tabs library-filters" aria-label="${esc(tr('collections.categories'))}">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
@@ -164,10 +174,15 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       root.scrollTop=restore;
     }
     try{
+      const mentionPromise=title&&category==='person'
+        ?call('/library/contacts/notes',{method:'POST',body:{title},signal}).catch(()=>null)
+        :Promise.resolve(null);
       const data=category==='film'&&!title?
         await request('films',{sort:filmSort,...(filmStatus?{status:filmStatus}:{}),...(query?{query}:{}),offset}):
         await request(title?'read':'browse',{...(category?{category}:{}),...(title?{title}:query?{query}:{}),offset});
+      const personMentions=await mentionPromise;
       if(!valid()||active!==seq||editing)return;
+      if(personMentions)data.mentions=personMentions;
       if(cache.size>64)cache.delete(cache.keys().next().value);
       if((quiet||saved)&&get('[data-search] input')&&(get('[data-search] input').value!==query||get('[data-search] input')===document.activeElement))return;
       cache.set(k,data);
@@ -474,6 +489,23 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         return load();
       }
       case 'source':return onOriginal(items[i].source);
+      case 'mention':{
+        const item=mentions?.items?.[Number(i)];
+        if(item)return onOriginal({...item.ref,quote:item.preview});
+        return;
+      }
+      case 'add-mention':{
+        const item=mentions?.items?.[Number(i)];
+        if(!item)return;
+        control.disabled=true;
+        try{
+          await call('/library/contacts/notes/add',{method:'POST',body:{title,record_id:item.ref.record_id,
+            version:item.ref.version,quote:item.preview},idempotencyKey:crypto.randomUUID(),signal});
+          if(!valid())return;
+          invalidate();await load();
+        }catch(error){control.disabled=false;showError(error);}
+        return;
+      }
       case 'back':title='';category=container.dataset.previous||'';offset=previousOffset;return load({restore:previousScroll});
       case 'next':offset=Number(control.dataset.offset);return load();
       case 'prev':offset=Math.max(0,offset-20);return load();

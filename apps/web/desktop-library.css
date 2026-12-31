@@ -411,6 +411,21 @@
 .cl .cl-traits button { width:100%; text-align:start; justify-content:space-between; padding:7px 0; color:inherit; font-size:16px; overflow-wrap:anywhere; }
 .cl .cl-traits button:hover { text-decoration:underline; }
 .cl .cl-traits small { white-space:nowrap; }
+.cl .cl-mentions { margin:0 0 30px; padding:18px 20px; border-radius:14px; border:1px solid var(--library-rule); }
+.cl .cl-mentions h2 { margin:0 0 3px; font-size:13px; color:var(--library-muted); }
+.cl .cl-mentions>p { margin:0 0 10px; font-size:13px; color:var(--library-muted); }
+.cl .cl-mention { display:flex; align-items:flex-start; gap:12px; padding:10px 0; border-top:1px solid var(--library-rule); }
+.cl .cl-mention:first-of-type { border-top:0; padding-top:4px; }
+.cl button.cl-mention-open { flex:1; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:3px 0; text-align:start; color:inherit; }
+.cl .cl-mention-open small { color:var(--library-muted); font-size:12px; }
+.cl .cl-mention-open span { font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
+.cl .cl-mention-open:hover { background:none; }
+.cl .cl-mention-open:hover span { text-decoration:underline; text-underline-offset:3px; }
+.cl button.cl-mention-add { flex:0 0 auto; white-space:nowrap; font-size:13px; border:1px solid var(--library-rule); border-radius:8px; padding:5px 9px; }
+@container (max-width:520px) {
+  .cl .cl-mention { flex-wrap:wrap; gap:4px 12px; }
+  .cl .cl-mention-add { margin-left:0; }
+}
 
 /* Category editor. The first line is the name of the collection. */
 .cl .cl-form.cl-designer {
