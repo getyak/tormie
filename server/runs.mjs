@@ -147,7 +147,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_edit_review = false, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_edit_review = false, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, reminder_card_states = [], include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -235,6 +235,7 @@ export class RunService {
     }
     if(note_research_session)this.assertResearchIdle(user,conversation.id);
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
+    if(kind==='conversation'&&Array.isArray(reminder_card_states)&&reminder_card_states.length)input.reminder_card_states=reminder_card_states;
     if(messageOnly || !history_space_authorized)input.history_space_authorized=false;
     input.workspace_history_authorized=!messageOnly&&include_workspace===true;
     if(kind==='conversation' && (messageOnly || !history_sources_authorized)) input.history_sources_authorized=false;
@@ -262,10 +263,6 @@ export class RunService {
       if(thinking)input.chat_thinking=thinking;
     }
     if(dshClient?.voiceCall===true && kind==='conversation' && !messageOnly && tools_authorized && tool_session_hash)input.voice_call=true;
-    if(typeof dshClient?.timeZone==='string' && dshClient.timeZone.length<=80){
-      try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
-      catch{input.dsh_timezone='UTC';}
-    }
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
       if(dshClient.answerView && tools_authorized && tool_session_hash && kind==='conversation' &&
@@ -274,6 +271,10 @@ export class RunService {
       if(dshClient.schedule && tools_authorized && tool_session_hash)input.schedule_cards=true;
       if(input.dsh_interactive && dshClient.goal && kind==='conversation' && !terminal_read_tools)
         input.goal=newGoal();
+      if(typeof dshClient.timeZone==='string' && dshClient.timeZone.length<=80){
+        try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
+        catch{input.dsh_timezone='UTC';}
+      }
     }
     if (kind === 'conversation' && note_research) {
       input.note_research = true;
@@ -415,7 +416,7 @@ export class RunService {
     // Do not widen a grant, inherit a new policy or replay an external action.
     for(const key of ['agent_id','context_revision','space_version','memory_space_version','workspace_selection',
       'privacy_disclosure_version','tools_authorized','tool_session_hash','tool_origin','builtin_tools_only',
-      'conversation_tool_grant','card_tool_grant','capability_manifest','contact_cards','reminder_cards','collection_access','page_access','page_generation',
+      'conversation_tool_grant','card_tool_grant','capability_manifest','contact_cards','reminder_cards','reminder_card_states','collection_access','page_access','page_generation',
       'execution_engine','chat_model','chat_thinking','dsh_interactive','answer_view_v1','allow_reaction','note_create_review']){
       if(json(prior[key])!==json(next[key]))return;
     }
@@ -712,6 +713,9 @@ export class RunService {
             has_previous:!!card.previous};
         });
       groups.push(memories);
+    }
+    if(input.capability_manifest?.mode!=='none'&&Array.isArray(input.reminder_card_states)&&input.reminder_card_states.length){
+      groups.push(input.reminder_card_states.slice(0,3));
     }
     if(input.schedule_cards&&this.tasks){
       const messages=this.store.db.prepare("SELECT id FROM messages WHERE user_id=? AND conversation_id=? AND role='assistant' ORDER BY rowid DESC LIMIT 30")

@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-12-31 — Local reminder states join the next-turn context
+
+Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone does not send reminder card states yet. See the [quality record](generative-ui-quality-2026-12-31.md).
+
 ## 2026-12-31 — iPhone reminder cards use the device reminder scheduler
 
 iPhone chat now sends the reminder-card capability header and renders `reminder_cards` with the same boundary as Web/Mac: the Agent only proposes an exact saved note version and optional future time; the owner chooses a time and saves, which calls the existing iPhone `RecordReminders` scheduling path, keeps notification copy generic and reuses its permission errors. Scheduled cards can change time or cancel; dismissing stores only a per-account card-id flag locally and shows a Not saved receipt. No server reminder is created by the card. Simulator scheduling/delivery and a completed full Swift typecheck after the latest views remain open. See the [quality record](generative-ui-quality-2026-12-31.md).

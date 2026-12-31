@@ -3232,6 +3232,25 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     requestAnimationFrame(()=>{if(active())title.focus({preventScroll:true});});
     return false;
   }
+  async function collectReminderCardStates(){
+    const cards=[];
+    for(const message of [...messages].reverse()){
+      if(message.role!=='assistant'||message.evidence_withheld||!Array.isArray(message.reminder_cards))continue;
+      for(const card of message.reminder_cards){if(card?.id)cards.push(card);if(cards.length>=8)break;}
+      if(cards.length>=8)break;
+    }
+    if(!cards.length)return [];
+    const scheduled=new Map((reminders?.list?.()||[]).map(item=>[item.id,item]));
+    const states=[];
+    for(const card of cards){
+      const item=scheduled.get(card.id);
+      if(item){states.push({card_id:card.id,state:'saved',...(item.at?{at:new Date(item.at).toISOString()}:{})});continue;}
+      let dismissed=false;
+      if(drafts?.read){try{const stored=await drafts.read('reminder-card-dismissed:'+card.id);dismissed=stored?.dismissed===true;}catch{}}
+      states.push({card_id:card.id,state:dismissed?'dismissed':'pending'});
+    }
+    return states;
+  }
   function send(withoutNotes = false) {
     if (sending || permissionCard?.querySelector('.consent-accept:disabled')) return;
     if(!research&&agentID==='tormie'&&!remoteSelected()&&ui.input?.value.trim()==='/mcp'&&capability('connection_management')){
@@ -3386,6 +3405,10 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           !attachments.length && !body.sources.length && !body.reply_to_message_id && !body.card_context &&
           !body.note_research && !body.writing_draft && !retainedComposer.prepared.writingDraft){
         body.chat_sequence=chatSequence??=crypto.randomUUID();
+      }
+      if(body.request_ai&&!messageOnly&&recipient==='tormie'){
+        const reminderStates=await collectReminderCardStates();
+        if(reminderStates.length)body.reminder_card_states=reminderStates;
       }
       queued=await delivery.enqueueMessage({body,orderAt:provisional.orderAt,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage||backgroundText,messageOnly,backgroundText,verifyBeforeDelivery});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;

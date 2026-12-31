@@ -590,8 +590,22 @@ test('Chat answers a saved-places question with a Places card that expands its n
 
 test('Chat proposes a local Reminder card that saves, survives reload, edits and dismisses',async t=>{
  const {chatToolsFixture}=await import('../../apps/ios/Tests/chat-tools-fixture.mjs');
- let noteID=null;
+ let noteID=null,secondTarget=null,sawReminderState=false;
  const fixture=await chatToolsFixture(({body,results,call})=>{
+  const lastUser=[...body.messages].reverse().find(message=>message.role==='user');
+  const userText=typeof lastUser?.content==='string'?lastUser.content:'';
+  if(userText.includes('When will you remind me')){
+   const envelope=body.messages.find(message=>message.role==='user'&&typeof message.content==='string'&&message.content.startsWith('Latest current state of editable conversation cards'));
+   assert.ok(envelope,'The local reminder state enters the next model turn');
+   const cards=JSON.parse(envelope.content.slice(envelope.content.indexOf('\n')+1));
+   const reminder=cards.find(item=>item.kind==='reminder');
+   assert.ok(reminder,'The envelope carries the reminder card state');
+   assert.equal(reminder.state,'saved');
+   assert.equal(reminder.source.version,1);
+   assert.equal(reminder.at,new Date(secondTarget).toISOString());
+   sawReminderState=true;
+   return {content:'Your reminder is set.'};
+  }
   if(!results.length){
    assert.ok(body.tools.some(tool=>tool.function.name==='tormie_reminder_propose'),'The reminder request exposes the Reminder proposal tool');
    return call('tormie_reminder_propose',{record_id:noteID,version:1});
@@ -646,7 +660,7 @@ test('Chat proposes a local Reminder card that saves, survives reload, edits and
  await reloaded.locator('[data-reminder-field="at"]').press('Escape');
  await reloaded.locator('.reminder-when').waitFor();
  assert.equal(await reloaded.locator('[data-reminder-field="at"]').count(),0);
- const secondTarget=local(Date.now()+4*3600000);
+ secondTarget=local(Date.now()+4*3600000);
  await reloaded.locator('[data-reminder-action="change"]').click();
  await reloaded.locator('[data-reminder-field="at"]').fill(secondTarget);
  await reloaded.locator('[data-reminder-field="at"]').press('Control+Enter');
@@ -657,6 +671,10 @@ test('Chat proposes a local Reminder card that saves, survives reload, edits and
  await edited.locator('[data-reminder-action="change"]').click();
  assert.equal(await edited.locator('[data-reminder-field="at"]').inputValue(),secondTarget);
  await edited.locator('[data-reminder-field="at"]').press('Escape');
+ await chat.getByRole('textbox',{name:'Message',exact:true}).fill('When will you remind me about the Kyoto note?');
+ await chat.getByRole('button',{name:'Send',exact:true}).click();
+ await chat.getByText('Your reminder is set.',{exact:true}).waitFor();
+ assert.equal(sawReminderState,true);
  await edited.locator('[data-reminder-action="remove"]').click();
  await chat.locator('.reminder-card[data-reminder-card-state="pending"]').waitFor();
  assert.match(await edited.innerText(),/Reminder cancelled\./);

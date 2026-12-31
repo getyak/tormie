@@ -356,6 +356,29 @@ function assembleApplication({
     }
   };
   const hasExcludedSource = (user, groups) => groups.flat().some(ref => typeof ref?.record_id === 'string' && library.isExcluded(user,ref.record_id));
+  const localReminderCardStates = (user, conversationId, value) => {
+    if (!Array.isArray(value)) return [];
+    const states = [], seen = new Set();
+    for (const item of value.slice(0, 8)) {
+      if (!item || typeof item !== 'object' || typeof item.card_id !== 'string' || item.card_id.length > 64 || seen.has(item.card_id)) continue;
+      if (!['pending', 'saved', 'dismissed'].includes(item.state)) continue;
+      let at;
+      if (typeof item.at === 'string' && item.at.length <= 40) {
+        const time = Date.parse(item.at);
+        if (Number.isFinite(time)) at = new Date(time).toISOString();
+      }
+      if (item.state === 'saved' && !at) continue;
+      const row = store.db.prepare(`SELECT rc.data FROM reminder_cards rc
+        JOIN messages m ON m.id = rc.message_id AND m.user_id = rc.user_id
+        WHERE rc.user_id = ? AND rc.id = ? AND m.conversation_id = ?`).get(user, item.card_id, conversationId);
+      if (!row) continue;
+      const card = JSON.parse(row.data);
+      seen.add(item.card_id);
+      states.push({ kind: 'reminder', card_id: item.card_id, state: item.state, ...(at ? { at } : {}),
+        source: { record_id: card.source.record_id, version: card.source.version } });
+    }
+    return states;
+  };
   const contextView = (session, value) => {
     if(session.kind!=='api'||!value)return value;
     const visible = ref => !hasExcludedSource(session.user_id,[[ref]]);
@@ -1861,6 +1884,7 @@ function assembleApplication({
            !conversation.anchor&&!message.sources?.length&&!input.text?.trimStart().startsWith('/'))
           personalMemory.enqueue(user,'messages',message);
         const canReadSources=signedIn||session.scopes.includes('records:read');
+        const reminderCardStates=signedIn&&!agentRoomBinding?localReminderCardStates(user,conversation.id,input.reminder_card_states):[];
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
             contacts:signedIn&&!agentRoomBinding&&request.headers['x-tormie-contact-cards']==='1',
@@ -1870,7 +1894,7 @@ function assembleApplication({
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
-          sources:message.sources,reply_to_message_id:input.reply_to_message_id,reply_space_id:input.reply_space_id,reference_day:referenceDay,
+          sources:message.sources,reply_to_message_id:input.reply_to_message_id,reply_space_id:input.reply_space_id,reference_day:referenceDay,reminder_card_states:reminderCardStates,
           note_edit_review:signedIn && !agentRoomBinding && input.note_edit_review===true && !!input.text?.trim() && !reflection &&
             !input.note_research && !calendarNoteSearch && !messageOnly && agent.id==='tormie' && conversation.anchor?.coordinate==='original_text',
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
