@@ -55,7 +55,10 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
   }
   async function ensureDetail(){
     if(detail&&detail.version===current.version)return detail;
-    detail=await getTask();sync(detail);
+    const expected=current.version;
+    const fetched=await getTask();
+    if(fetched.version!==expected||current.version!==expected)throw Object.assign(new Error(t('agent.taskChangedElsewhere')),{status:409});
+    detail=fetched;
     return detail;
   }
   function promptOptions(fields){
@@ -129,7 +132,9 @@ export function renderTaskCard(card,{request,onOpen,onUpdate}={}){
       void ensureDetail().then(task=>{
         const target=details.querySelector('[data-task-prompt]');
         if(target)target.textContent=task.prompt;
-      }).catch(error=>{
+      }).catch(async error=>{
+        if(!root.contains(details))return;
+        if(isConflict(error)){await handleError(error);draw();return;}
         details.removeAttribute('data-loaded');
         details.open=false;
         note=errorMessage(error);noteError=true;

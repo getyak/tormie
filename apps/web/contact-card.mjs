@@ -28,7 +28,9 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
     };
     const name=profile.name||words('name');
     const extra=fields.slice(4);
-    const actions=done?`<footer>
+    // The People detail page provides its own editor with a versioned target.
+    const readOnly=done&&!(card.state==='saved'&&card.id&&card.target);
+    const actions=readOnly?'':done?`<footer>
       ${editing?'<button type="button" data-contact="cancel">'+esc(activeTranslator()('ios.cancel'))+'</button>'
         :card.previous?'<button type="button" data-contact="undo">'+esc(activeTranslator()('trash.undo'))+'</button>'
         :'<span class="people-spacer" aria-hidden="true"></span>'}
@@ -48,7 +50,7 @@ export function renderContact(card,request,{editing=false,cancel,saved}={}){
       key=crypto.randomUUID();
       if(e.target.name==='notes')profile.notes=e.target.value;
     };
-    form.onsubmit=e=>{e.preventDefault();e.stopPropagation();void submit('save');};
+    form.onsubmit=e=>{e.preventDefault();e.stopPropagation();if(!readOnly)void submit('save');};
     form.onclick=e=>{
       const control=e.target.closest('[data-contact]');
       if(!control||busy)return;

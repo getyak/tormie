@@ -704,7 +704,7 @@ export class RunService {
             tags:Array.isArray(p.tags)?p.tags.slice(0,24):[],memory:clip(p.notes||'',1200)}};
       });
       const collections=target(recent(this.library.collectionCards)).slice(0,3)
-        .filter(card=>!card.source?.record_id||!this.library.isExcluded(row.user_id,card.source.record_id))
+        .filter(card=>!card.source?.record_id||(contextAllows(input,[card.source])&&!this.library.isExcluded(row.user_id,card.source.record_id)))
         .map(card=>{
           if(card.state==='dismissed')return {kind:'collection',card_id:card.id,state:'dismissed'};
           const p=card.profile||{},fields={};
@@ -736,7 +736,7 @@ export class RunService {
       const scope=new RunTools(this,row,input).noteCardScope();
       if(scope){
         const visible=recent(this.store.reminderCards);
-        groups.push(input.reminder_card_states.filter(item=>visible.some(card=>card.id===item.card_id&&
+        groups.push(input.reminder_card_states.filter(item=>visible.some(card=>card.id===item.card_id&&contextAllows(input,[card.source])&&
           (scope.kind==='library'||scope.refs.some(ref=>ref.record_id===card.source.record_id&&ref.version===card.source.version)))).slice(0,3));
       }
     }

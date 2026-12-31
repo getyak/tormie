@@ -28,15 +28,17 @@ export class DshSessions {
       'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
       'connection_grants','markdown_workspace_grants','library_settings','library_page_access','agent_page_grants','collection_settings','conversation_contexts',
       'agent_capability_selection','portable_skills','portable_skill_versions'];
-    // A restored provider log must not retain a card edited since its turn.
+    // A tool may edit an entry during its own turn. Keep the active generation
+    // valid for commit while preventing reuse of the prior provider log.
+    const mutable=['collection_events','agent_tasks'];
     for(const table of [...policies,'records','messages','contact_cards','collection_cards',
-      'personal_memory_cards','collection_events','agent_tasks','personal_items','personal_settings']){
+      'personal_memory_cards','personal_items','personal_settings',...mutable]){
       if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;
       for(const action of policies.includes(table)?['INSERT','UPDATE','DELETE']:['UPDATE','DELETE']){
         const source=action==='INSERT'?'NEW':'OLD';
         db.exec(`CREATE TRIGGER IF NOT EXISTS invalidate_dsh_${table}_${action}
           AFTER ${action} ON ${table} BEGIN
-          DELETE FROM dsh_checkpoints WHERE user_id=${source}.user_id
+          ${mutable.includes(table)?"UPDATE dsh_checkpoints SET policy=''":"DELETE FROM dsh_checkpoints"} WHERE user_id=${source}.user_id
           ${table==='conversation_contexts'?'AND conversation_id='+source+'.conversation_id':''};
           END`);
       }
