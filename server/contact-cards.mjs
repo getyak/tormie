@@ -168,10 +168,10 @@ export class ContactCards {
       ||String(a.ref.record_id).localeCompare(String(b.ref.record_id)));
     result.total=result.items.length;
     result.items=result.items.slice(0,8);
-    return {...result,related:this.coMentions(user,canonicalKey,mentions,directory,surfaces),
+    return {...result,related:this.coMentions(user,canonicalKey,terms,mentions,directory,surfaces),
       history:this.profileHistory(user,identity)};
   }
-  coMentions(user,canonicalKey,mentions,directory,surfaces){
+  coMentions(user,canonicalKey,terms,mentions,directory,surfaces){
     if(!mentions?.size)return [];
     const people=new Map();
     for(const entry of directory){
@@ -199,9 +199,13 @@ export class ContactCards {
       if(!record||record.version!==item.ref.version)continue;
       const text=item.ref.coordinate==='derived_transcript'?(record.meta?.transcript?.text||''):record.text;
       if(typeof text!=='string'||!text.trim())continue;
-      const folded=foldText(text);
+      let scan=foldText(text);
+      for(const term of terms){
+        const needle=foldText(term);
+        if(needle)scan=scan.split(needle).join(' ');
+      }
       for(const [owner,person] of people){
-        const matcher=person.matchers.find(entry=>entry.test(folded));
+        const matcher=person.matchers.find(entry=>entry.test(scan));
         if(!matcher)continue;
         const entry=found.get(owner)||{title:person.title,count:0,latest:null};
         entry.count++;

@@ -155,6 +155,7 @@ test('People details surface saved people mentioned in the same notes',async t=>
   save('林知秋','小秋');
   save('周明');
   save('Li');
+  save('林知');
   const add=(text,date,extra={},user=owner)=>store.createRecord(user,{text,kind:'text',captured_at:date,...extra},crypto.randomUUID());
   const linked=add('今天和林知秋、周明去松柏桥晨跑。','2026-09-03T01:00:00Z');
   library.collections.write(owner,'put',{category:'person',title:'林知秋',summary:'今天和林知秋、周明去松柏桥晨跑。',
@@ -178,6 +179,7 @@ test('People details surface saved people mentioned in the same notes',async t=>
   assert.ok(!result.items.some(item=>item.ref.record_id===linked.id));
   assert.deepEqual(result.related.map(item=>item.title),['周明','陈阿姨']);
   assert.ok(!result.related.some(item=>item.title==='Li'));
+  assert.ok(!result.related.some(item=>item.title==='林知'));
   const manual=await req('/library/contacts/notes',{body:{title:'陈阿姨'}});
   assert.ok(manual.related.some(item=>item.title==='林知秋'&&item.count===1));
   const [ming]=result.related;
