@@ -484,3 +484,15 @@
   .places-editor .places-primary:not(:disabled):hover { background: #b4dbbf; }
   [data-native-workspace-toolbar] .places-editor-role label:has(:checked) { box-shadow: 0 1px 3px #00000055; }
 }
+
+/* Coarse pointers keep Places browsing, map controls and the place editor at 44px. */
+@media (pointer: coarse) {
+  .desktop-places .places-query input,
+  .places-editor .places-query input { min-height: 44px; }
+  .desktop-places :is(.places-control, .places-back, .places-note-edit, .places-style button),
+  .desktop-places .places-panel-content:has(> .places-rows:empty) > .places-control,
+  .places-editor .places-editor-role label,
+  .places-editor :is(button, input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: 44px; }
+  .desktop-places .places-map-zoom .places-control,
+  .desktop-places .places-canvas .places-pin { min-width: 44px; min-height: 44px; }
+}
