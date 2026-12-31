@@ -652,6 +652,12 @@
 .pm-panel :is(input:not([type=checkbox]),textarea,select) { min-width:0; max-width:100%; width:100%; display:block; background:var(--paper,#fff); color:inherit; font:inherit; border:1px solid var(--library-rule); border-radius:8px; margin:5px 0; padding:8px 10px; box-sizing:border-box; }
 .pm-panel select { width:auto; }
 .pm-panel textarea { resize:vertical; }
+.pm-history-result { margin-top:12px; padding-top:12px; border-top:1px solid var(--library-rule); }
+.pm-history-result p { color:var(--ink); }
+.pm-history-result > small { margin-top:10px; }
+.pm-history-sample { margin:6px 0 8px; }
+.pm-history-sample blockquote { margin:3px 0; padding:7px 10px; border-left:2px solid var(--library-rule); white-space:pre-wrap; font-size:13px; }
+.pm-history-sample small { margin:0; }
 .pm-panel fieldset { border:0; padding:0; margin:12px 0; min-width:0; }
 .pm-check { display:flex; align-items:baseline; gap:9px; margin:8px 0; cursor:pointer; }
 .pm-check input { accent-color:var(--library-accent); }

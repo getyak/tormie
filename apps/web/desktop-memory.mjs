@@ -16,13 +16,33 @@ const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.fo
 export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
   const controller=new AbortController();
   const {signal}=controller;
-  let state,mode='',selected,history,merged=[],similar=[],timer,busy=false,serial=0,error=false;
+  let state,mode='',selected,history,merged=[],similar=[],past,timer,busy=false,serial=0,error=false;
   let credential;
   const live=()=>current()&&!signal.aborted;
+  const historyWork=()=>!!(state?.history?.queued||state?.history?.processing);
   const request=(body,path='')=>call('/personal-memory'+path,{signal,...(body?{method:'POST',body}:{})});
   const available=()=>state.items.filter(row=>!review(row));
+  function pastPanel(){
+    if(!past)return '';
+    if(!past.eligible)return `<div class="pm-history-result"><p>${t('historyNone')}</p><div class="pm-actions">${button('cancel','close')}</div></div>`;
+    return `<div class="pm-history-result">
+      <p>${t('historyFound',{count:past.eligible,from:date(past.range.from),to:date(past.range.to),batch:past.batch})}</p>
+      ${past.sample?.length?`<small>${t('historySamples')}</small>${past.sample.map(sample=>`<div class="pm-history-sample">
+        <blockquote>${esc(sample.preview)}</blockquote><small>${date(sample.captured_at)}</small></div>`).join('')}`:''}
+      <div class="pm-actions"><button type="button" class="pm-primary" data-mem="history-start">${t('historyStart')}</button>${button('cancel','close')}</div>
+    </div>`;
+  }
   function learning(){
     const {settings,provider,configured,ai_allowed}=state;
+    const work=(state.history?.queued||0)+(state.history?.processing||0);
+    const ready=configured&&ai_allowed&&settings.notes&&!state.paused;
+    const pastSection=ready?`<section class="pm-panel"><h2>${t('history')}</h2>
+      <p>${t('historyHint',{provider:provider||'AI',count:20})}</p>
+      ${work?`<p role="status">${t('historyProgress',{count:work})}</p>
+        <div class="pm-actions"><button type="button" data-mem="cancel-history">${t('historyStop')}</button></div>`:
+        `<div class="pm-actions"><button type="button" data-mem="history-preview">${t('historyReview')}</button></div>`}
+      ${!work?pastPanel():''}
+    </section>`:'';
     return `<form data-pm="settings" class="pm-panel">
       <h2>${t('controls')}</h2>
       <p>${t('enable',{provider:provider||'AI'})}</p>
@@ -34,7 +54,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       </fieldset>
       <p>${t('explain')}</p>
       <div class="pm-actions"><button class="pm-primary" ${configured&&ai_allowed?'':'disabled'}>${t('save')}</button>${button('cancel')}</div>
-    </form>`;
+    </form>${pastSection}`;
   }
   function form(){
     return `<form class="pm-panel" data-pm="save"><label>${t('value')}
@@ -127,7 +147,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         <div class="pm-tools">${button('controls')}${button('access')}</div>
         ${mode==='controls'?learning():mode==='access'?sharing():mode==='add'?form():''}
         ${state.paused?`<p>${t('paused')}</p>`:''}
-        ${state.jobs.queued||state.jobs.processing?`<p role="status">${t('processing')}</p>`:''}
+        ${mode!=='controls'&&(state.jobs.queued||state.jobs.processing)?`<p role="status">${t('processing')}</p>`:''}
         ${state.jobs.failed?button('retry'):''}
         ${conflicts()}
         ${section('now')}${section('ongoing')}
@@ -140,7 +160,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const box=root.querySelector('[data-pm-error]');
     if(box)box.innerHTML=t('error')+' '+button('again');
   }
-  function reset(){selected=history=credential=undefined;merged=[];similar=[];mode='';error=false;serial++;}
+  function reset(){selected=history=credential=undefined;merged=[];similar=[];past=undefined;mode='';error=false;serial++;}
   async function loadDetail(id,seq=serial){
     const result=await request(null,'/'+id);
     if(!live()||serial!==seq)return false;
@@ -149,22 +169,41 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   }
   function schedule(){
     clearTimeout(timer);
-    if(!state||!live()||mode)return;
+    if(!state||!live())return;
+    const historyWorking=historyWork(),working=state.jobs.processing||state.jobs.queued;
+    if(mode&&!(mode==='controls'&&historyWorking))return;
     const remaining=state.items.filter(r=>r.until).map(r=>Date.parse(r.until)-Date.now());
-    const delay=state.jobs.processing||state.jobs.queued?1500:Math.min(30000,...remaining);
+    const delay=historyWorking||working?1500:Math.min(30000,...remaining);
     timer=setTimeout(()=>void refresh(),Math.max(500,delay));
   }
   async function refresh(){
-    if(busy||mode||!live())return;
+    if(busy||!live()||mode&&!(mode==='controls'&&historyWork()))return;
     const seq=++serial;
     try{
       const next=await request();
       if(live()&&seq===serial){
-        if(error||JSON.stringify(state)!==JSON.stringify(next)){state=next;error=false;render();}
+        if(error||JSON.stringify(state)!==JSON.stringify(next)){
+          state=next;error=false;
+          if(mode==='controls'&&!historyWork())past=undefined;
+          render();
+        }
         schedule();
       }
     }catch{if(live()&&seq===serial){error=true;render();}}
   }
+  async function panelRequest(body,apply){
+    if(!live()||busy)return;
+    busy=true;
+    const container=root.querySelector('.pm-body');
+    container.inert=true;
+    try{const next=await request(body);if(!live())return;apply(next);error=false;}
+    catch{if(live())error=true;}
+    finally{busy=false;container.inert=false;}
+    if(live()){render();if(error)showError();schedule();}
+  }
+  function previewHistory(){return panelRequest({action:'history_preview'},next=>{past=next;});}
+  function startBackfill(){return panelRequest({action:'backfill'},next=>{past=undefined;state=next;mode='controls';});}
+  function stopHistory(){return panelRequest({action:'cancel_history'},next=>{past=undefined;state=next;mode='controls';});}
   async function submit(body){
     if(!live()||busy)return;
     const stay=body.action==='merge'||body.action==='split'?selected?.id:null;
@@ -225,6 +264,9 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       const source=history[Number(control.dataset.index)].source;
       return onOriginal({record_id:source.id,version:source.version,quote:source.quote,coordinate:'original_text'});
     }
+    if(action==='history-preview')return void previewHistory();
+    if(action==='history-start')return void startBackfill();
+    if(action==='cancel-history')return void stopHistory();
     if(action==='retry')return submit({action:'retry'});
     if(action==='revoke')return submit({action:'revoke',id:control.closest('article').dataset.grant});
     if(action.startsWith('resolve-'))return submit({action:'resolve',id:control.dataset.id,revision:Number(control.dataset.revision),resolution:action.slice(8)});

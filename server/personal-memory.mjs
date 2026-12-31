@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS personal_settings(user_id TEXT PRIMARY KEY, settings 
 CREATE TABLE IF NOT EXISTS personal_jobs(
  id TEXT PRIMARY KEY,user_id TEXT NOT NULL,source TEXT NOT NULL,source_id TEXT NOT NULL,
  version INTEGER NOT NULL,digest TEXT,time TEXT,zone TEXT,disclosure TEXT,status TEXT,
- ready INTEGER,lease TEXT,attempts INTEGER DEFAULT 0,actions TEXT,
+ ready INTEGER,lease TEXT,attempts INTEGER DEFAULT 0,actions TEXT,origin TEXT DEFAULT 'capture',
  UNIQUE(user_id,source,source_id));
 CREATE INDEX IF NOT EXISTS personal_pending ON personal_jobs(status,ready);
 CREATE TABLE IF NOT EXISTS personal_items(
@@ -78,6 +78,8 @@ export class PersonalMemory {
     const columns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_items')").all().map(c=>c.name));
     for(const [name,type] of [['scope','TEXT'],['topic','TEXT'],['merged_into','TEXT']])
       if(!columns.has(name))this.db.exec(`ALTER TABLE personal_items ADD COLUMN ${name} ${type}`);
+    const jobColumns=new Set(this.db.prepare("SELECT name FROM pragma_table_info('personal_jobs')").all().map(c=>c.name));
+    if(!jobColumns.has('origin'))this.db.exec("ALTER TABLE personal_jobs ADD COLUMN origin TEXT DEFAULT 'capture'");
     this.db.exec(`DROP TRIGGER IF EXISTS personal_withdraw;
       CREATE TRIGGER personal_withdraw AFTER UPDATE OF status ON personal_jobs WHEN NEW.status='withdrawn' BEGIN
        UPDATE personal_items SET status='withdrawn',value=NULL,scope=NULL,topic=NULL,merged_into=NULL
@@ -106,6 +108,7 @@ export class PersonalMemory {
       this.db.prepare(`UPDATE personal_jobs SET status='cancelled',lease=NULL WHERE user_id=? AND source=? AND ${pending}`).run(user,kind);
       for(const [job,controller] of this.active)
         if(job.user_id===user&&job.source===kind)controller.abort();
+      if(kind==='notes')this.db.prepare("DELETE FROM personal_jobs WHERE user_id=? AND origin='history' AND status='cancelled'").run(user);
     }
   }
 
@@ -125,6 +128,60 @@ export class PersonalMemory {
       VALUES(?,?,?,?,?,?,?,?,?,'queued',?)`).run(randomUUID(),user,source,item.id,item.version||1,sha(item.text),
         item.captured_at||item.created_at,settings.timezone,privacy.disclosure.version,Date.now());
     this.wake();
+  }
+
+  historyReady(user){
+    this.store.privacy.require(user,'ai_processing');
+    if(!this.agent)fail(409,'ai_unavailable','Configure an AI provider first.');
+    if(!this.settings(user).notes)fail(409,'history_not_enrolled','Turn on learning from new text notes first.');
+    if(this.store.proactive?.paused(user))fail(409,'proactive_paused','Resume automatic activity before reviewing past notes.');
+  }
+  historyCandidates(user){
+    const rows=this.db.prepare(`SELECT r.* FROM records r
+      WHERE r.user_id=? AND r.deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM personal_jobs j WHERE j.user_id=r.user_id AND j.source='notes' AND j.source_id=r.id)
+      AND NOT EXISTS (SELECT 1 FROM library_exclusions x WHERE x.user_id=r.user_id AND x.record_id=r.id)
+      ORDER BY COALESCE(r.captured_at,r.created_at) ASC,r.id ASC`).all(user);
+    const candidates=[];
+    for(const row of rows){
+      let record;
+      try{record=this.store.record(row);}catch{continue;}
+      if(!this.store.library.isOriginalText(record))continue;
+      if(record.meta?.source_id||record.meta?.capture_mode==='save_only'||
+        ['flomo','markdown','day-one','google-keep','api','cli','import'].includes(record.meta?.source))continue;
+      if(privateMaterial(record.text))continue;
+      candidates.push(record);
+    }
+    return candidates;
+  }
+  historyPreview(user){
+    this.historyReady(user);
+    const all=this.historyCandidates(user),batch=all.slice(0,20);
+    const at=record=>record.captured_at||record.created_at;
+    return {eligible:all.length,batch:batch.length,provider:this.provider,batch_limit:20,
+      range:all.length?{from:at(all[0]),to:at(all.at(-1))}:null,
+      batch_range:batch.length?{from:at(batch[0]),to:at(batch.at(-1))}:null,
+      sample:batch.slice(0,3).map(record=>({captured_at:at(record),
+        preview:record.text.replace(/\s+/gu,' ').trim().slice(0,160)}))};
+  }
+  backfill(user,limit=20){
+    this.historyReady(user);
+    const count=Math.max(1,Math.min(20,Number.isInteger(limit)?limit:20));
+    const batch=this.historyCandidates(user).slice(0,count);
+    if(!batch.length)return;
+    const privacy=this.store.privacy.read(user),settings=this.settings(user),now=Date.now();
+    for(const record of batch){
+      this.db.prepare(`INSERT OR IGNORE INTO personal_jobs
+        (id,user_id,source,source_id,version,digest,time,zone,disclosure,status,ready,origin)
+        VALUES(?,?,?,?,?,?,?,?,?,'queued',?,'history')`).run(randomUUID(),user,'notes',record.id,record.version,
+        sha(record.text),record.captured_at||record.created_at,settings.timezone,privacy.disclosure.version,now);
+    }
+    this.wake();
+  }
+  cancelHistory(user){
+    for(const [job,controller] of this.active)
+      if(job.user_id===user&&job.origin==='history')controller.abort();
+    this.db.prepare("DELETE FROM personal_jobs WHERE user_id=? AND origin='history' AND status IN ('queued','processing')").run(user);
   }
 
   original(job){
@@ -194,9 +251,13 @@ export class PersonalMemory {
       ORDER BY rowid DESC LIMIT 1`).get(user);
     const grants=this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.expires_at,g.selection FROM personal_grants g JOIN sessions s
       ON s.hash=g.hash AND s.user_id=g.user_id WHERE g.user_id=? AND s.expires_at>?`).all(user,new Date().toISOString());
+    const historyRows=this.db.prepare(`SELECT status,count(*) AS n FROM personal_jobs
+      WHERE user_id=? AND origin='history' AND status IN ('queued','processing') GROUP BY status`).all(user);
+    const history={queued:0,processing:0};
+    for(const row of historyRows)history[row.status]=row.n;
     return {settings:this.settings(user),provider:this.provider,configured:!!this.agent,
       ai_allowed:this.store.privacy.read(user).ai_processing,paused:!!this.store.proactive?.paused(user),
-      items:this.rows(user),conflicts:this.conflicts(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),
+      items:this.rows(user),conflicts:this.conflicts(user),jobs:Object.fromEntries(jobs.map(x=>[x.status,x.n])),history,
       last:recent?{...recent,actions:JSON.parse(recent.actions||'[]')}:null,
       grants:grants.map(({selection,...grant})=>({...grant,selection:JSON.parse(selection)}))};
   }

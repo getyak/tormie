@@ -591,4 +591,102 @@ test('merging duplicate memories keeps every source, splits cleanly and forgets 
   assert.equal((await req('/personal-memory/'+source.id)).status,404);
   assert.ok(memory.rows(user).some(item=>item.id===scopedRow.id));
 });
+test('history review previews eligible old notes and backfills them oldest first only on request',async t=>{
+  const {setup,req,change,memory,user,store,choose,calls}=await fixture(t);
+  await setup();
+  const add=(text,date,extra={})=>store.createRecord(user,{text,kind:'text',meta:{source:'web'},captured_at:date,...extra},crypto.randomUUID());
+  const old=add('For travel stories I prefer the route first.','2026-01-01T01:00:00Z');
+  const later=add('From now on, reply to me in English.','2026-01-05T01:00:00Z');
+  add('Save-only travel stories note.','2026-01-02T01:00:00Z',{meta:{source:'web',capture_mode:'save_only'}});
+  add('Imported travel stories note.','2026-01-03T01:00:00Z',{meta:{source:'flomo',source_id:'demo-1'}});
+  add('Audio travel stories note.','2026-01-04T01:00:00Z',{kind:'audio'});
+  add('password: never learn this travel story','2026-01-06T01:00:00Z');
+  const gone=add('Travel stories in the trash.','2026-01-07T01:00:00Z');
+  store.deleteRecord(user,gone.id,{expected_version:1},crypto.randomUUID());
+  choose(()=>[]);
+  store.createRecord(user,{text:'An already processed note.','kind':'text',meta:{source:'web'},captured_at:'2026-01-08T01:00:00Z'},'history-processed',{interactive:true});
+  assert.equal(await memory.processNext(),true);
+  const callsBefore=calls.length;
+
+  const preview=await change({action:'history_preview'});
+  assert.equal(preview.status,200,JSON.stringify(preview));
+  assert.equal(preview.eligible,2);
+  assert.equal(preview.batch,2);
+  assert.equal(preview.batch_limit,20);
+  assert.equal(preview.range.from,old.captured_at);
+  assert.equal(preview.range.to,later.captured_at);
+  assert.deepEqual(preview.sample.map(item=>item.preview),['For travel stories I prefer the route first.','From now on, reply to me in English.']);
+  assert.equal(calls.length,callsBefore);
+  assert.deepEqual(memory.inspect(user).history,{queued:0,processing:0});
+
+  choose(({text})=>{
+    if(text.includes('travel stories'))return [{...claim(text,'Travel stories start with the route.'),scope:'travel stories',topic:'travelogue.opening'}];
+    if(text.includes('English'))return [{value:'Reply in English.',quote:text,basis:'stated',section:'ongoing',topic:'reply.language'}];
+    return [];
+  });
+  const started=await change({action:'backfill',limit:1});
+  assert.equal(started.status,200,JSON.stringify(started));
+  assert.equal(started.history.queued,1);
+  assert.equal(calls.length,callsBefore);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(calls.length,callsBefore+1);
+  assert.equal(calls.at(-1).source.text,'For travel stories I prefer the route first.');
+  assert.equal(calls.at(-1).source.time,old.captured_at);
+  assert.equal(memory.rows(user)[0].value,'Travel stories start with the route.');
+  assert.deepEqual({...store.db.prepare('SELECT origin,status FROM personal_jobs WHERE source_id=?').get(old.id)},{origin:'history',status:'complete'});
+
+  const middle=await change({action:'history_preview'});
+  assert.equal(middle.eligible,1);
+  assert.equal(middle.range.from,later.captured_at);
+  const rest=await change({action:'backfill',limit:5});
+  assert.equal(rest.history.queued,1);
+  assert.equal(await memory.processNext(),true);
+  assert.equal(calls.at(-1).source.text,'From now on, reply to me in English.');
+  assert.ok(calls.at(-1).source.previous.some(item=>item.value==='Travel stories start with the route.'
+    &&item.scope==='travel stories'&&item.topic==='travelogue.opening'));
+  assert.ok(memory.rows(user).some(item=>item.value==='Reply in English.'));
+  const none=await change({action:'history_preview'});
+  assert.equal(none.eligible,0);
+  assert.equal(none.batch,0);
+  assert.equal(none.range,null);
+  assert.deepEqual(none.sample,[]);
+
+  const waiting=add('For travel stories, finish with a map.','2026-01-09T01:00:00Z');
+  assert.ok(waiting);
+  assert.equal((await change({action:'settings',settings:{...settings,notes:false}})).status,200);
+  const disabled=await change({action:'history_preview'});
+  assert.equal(disabled.status,409);
+  assert.equal(disabled.error.code,'history_not_enrolled');
+  assert.equal((await change({action:'backfill'})).status,409);
+  assert.equal((await change({action:'settings',settings})).status,200);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+});
+
+test('owner can stop a history batch without disabling new-note learning',async t=>{
+  const {setup,change,memory,user,store}=await fixture(t);
+  await setup();
+  const note=store.createRecord(user,{text:'For travel stories I prefer the route first.',kind:'text',
+    meta:{source:'web'},captured_at:'2026-02-01T01:00:00Z'},'history-cancel');
+  assert.ok(note);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+  let started;
+  const entered=new Promise(resolve=>{started=resolve;});
+  memory.agent=async(_source,_job,{signal})=>new Promise((resolve,reject)=>{
+    started();
+    signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+  });
+  const queued=await change({action:'backfill'});
+  assert.equal(queued.history.queued,1);
+  const running=memory.processNext();
+  await entered;
+  const stopped=await change({action:'cancel_history'});
+  assert.equal(stopped.status,200,JSON.stringify(stopped));
+  assert.deepEqual(stopped.history,{queued:0,processing:0});
+  await running;
+  assert.deepEqual(memory.rows(user),[]);
+  assert.equal(await memory.processNext(),false);
+  assert.equal((await change({action:'history_preview'})).eligible,1);
+  assert.equal(memory.settings(user).notes,true);
+});
+
 
