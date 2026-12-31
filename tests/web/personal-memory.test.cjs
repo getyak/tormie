@@ -176,3 +176,60 @@ test('Library Memory resolves conflicts, merges duplicates, splits and forgets a
   assert.deepEqual(errors,[]);
 });
 
+test('Reviewing a tentative Memory confirms it without a duplicate prior version',async t=>{
+  const {configuration}=await import('../../server/config.mjs');
+  const {createApplication}=await import('../../server/http.mjs');
+  const {createPreviewServer,closePreviewServer}=await import('../../scripts/serve.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'memory-confirm-ui-'));
+  const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,DEEPSEEK_API_KEY:'test'}),startBackgroundWork:false});
+  const server=createPreviewServer({application:app});
+  let browser;
+  t.after(async()=>{
+    await browser?.close();server.closeAllConnections();await closePreviewServer(server,app);
+    rmSync(dir,{recursive:true,force:true});
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch();
+  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1180,height:860}});
+  const user=app.store.createUser('memory-confirm-ui@example.invalid','synthetic-password');
+  const {token}=app.store.issueSession(user.id);
+  await context.addCookies([{name:'tormie_session',value:token,url:origin}]);
+  const p=await context.newPage();
+  const errors=[];
+  p.on('pageerror',e=>errors.push(e.message));
+  p.setDefaultTimeout(16000);
+  const privacy=app.store.privacy;
+  privacy.update(user.id,{ai_processing:true,voice_transcription:false,disclosure_version:privacy.disclosure().version});
+  const memory=app.store.personalMemory;
+  memory.configure(user.id,{notes:true,messages:false,chat:true,timezone:'UTC'});
+  const quote='Maybe I will learn ceramics.';
+  memory.agent=async source=>[{section:'ongoing',basis:'tentative',quote:source.text,start:0,end:source.text.length,
+    value:'Maybe learn ceramics.',tool:'tormie_memory_remember'}];
+  app.store.createRecord(user.id,{text:quote,kind:'text',meta:{source:'web'}},'tentative-note',{interactive:true});
+  assert.equal(await memory.processNext(),true);
+  assert.equal(memory.rows(user.id)[0].basis,'tentative');
+
+  await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
+  await p.locator('[data-library-action=memory]').click();
+  await p.locator('.pm-review').waitFor();
+  assert.match(await p.locator('.pm-review').innerText(),/Maybe learn ceramics/);
+  await p.locator('.pm-review .pm-row').click();
+  await p.locator('.pm-evidence').waitFor();
+  await p.locator('.pm-evidence [data-mem=edit]').click();
+  await p.locator('.pm-panel textarea[name=value]').waitFor();
+  assert.equal(await p.locator('.pm-panel textarea[name=value]').inputValue(),'Maybe learn ceramics.');
+  await p.locator('.pm-panel .pm-primary').click();
+  await p.locator('.pm-review').waitFor({state:'detached'});
+  await p.locator('.pm-row').filter({hasText:'Maybe learn ceramics.'}).waitFor();
+  const [item]=memory.rows(user.id);
+  assert.equal(item.basis,'owner');
+  assert.equal(memory.detail(user.id,item.id).history.length,1);
+  await p.locator('.pm-row').filter({hasText:'Maybe learn ceramics.'}).click();
+  await p.locator('.pm-evidence').waitFor();
+  const proof=await p.locator('.pm-evidence').innerText();
+  assert.match(proof,/Maybe I will learn ceramics\./);
+  assert.doesNotMatch(proof,/Previous wording|Past notes/);
+  assert.deepEqual(errors,[]);
+});
+
