@@ -840,6 +840,39 @@
   line-height:18px;
   cursor:pointer;
 }
+:is(#app,#application).common-desktop-root .desktop-pending-delivery article {
+  margin-top:4px;
+  padding:8px 0 2px;
+  border-top:1px solid var(--hairline);
+}
+:is(#app,#application).common-desktop-root .desktop-pending-delivery article > :is(p, strong) {
+  display:block;
+  margin:0;
+  overflow-wrap:anywhere;
+}
+:is(#app,#application).common-desktop-root .desktop-pending-delivery article > strong {
+  color:var(--ink);
+  font-weight:600;
+}
+:is(#app,#application).common-desktop-root .desktop-pending-delivery article > button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  max-width:100%;
+  min-height:32px;
+  margin:8px 8px 0 0;
+  padding:5px 12px;
+  border:1px solid var(--hairline);
+  border-radius:8px;
+  background:var(--paper);
+  color:var(--accent);
+  font:inherit;
+  font-size:12px;
+  text-align:left;
+  white-space:normal;
+  cursor:pointer;
+}
+:is(#app,#application).common-desktop-root .desktop-pending-delivery article > button:hover { background:var(--field); }
 
 :is(#app,#application).common-desktop-root .desktop-notes-tools {
   display:flex;
@@ -1813,6 +1846,8 @@
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width: 44px; min-height: 44px; }
   :is(#app,#application).common-desktop-root #desktop-more-menu [data-reset-sidebar] { min-width: 44px; }
   :is(#app,#application).common-desktop-root .desktop-filter-chip:not([hidden]) { min-width: 44px; height: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-pending-delivery > summary { min-height: 44px; line-height: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-pending-delivery article > button { min-width: 44px; min-height: 44px; padding-block: 8px; }
 }
 
 /* Narrow coarse phones give the sidebar month grid full width for 44px day cells. */
