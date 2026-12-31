@@ -684,3 +684,26 @@ test('reading links accept only sealed text from an interactive owner and enforc
   app.store.db.prepare('UPDATE reading_links SET expires=0 WHERE id=?').run(second.data.id);
   assert.equal((await fetch(origin+'/api/v1/reading/'+second.data.id)).status,404);
 });
+
+test('derived attachment text can be supplied by a client and removed through the owner API', async t => {
+  const { app, origin, token, user } = await fixture(t);
+  const asset = app.store.createAsset(user.id, { filename: 'scan.bin', mimeType: 'application/octet-stream', bytes: Buffer.from('synthetic binary') });
+  const call = (method, path, body) => fetch(origin + '/api/v1' + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  let response = await call('PUT', '/assets/' + asset.id + '/derived-text', { provider: 'client-ocr', text: 'Synthetic 蓝莓 OCR text' });
+  assert.equal(response.status, 200);
+  const saved = await response.json();
+  assert.equal(saved.provider, 'client-ocr');
+  const note = app.store.createRecord(user.id, { text: '附件记录', kind: 'file', assets: [asset] }, 'derived-http-note');
+  assert.deepEqual(app.store.listRecords(user.id, { q: '蓝莓', match: 'keywords' }).records.map(record => record.id), [note.id]);
+  response = await call('DELETE', '/assets/' + asset.id + '/derived-text');
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).deleted, true);
+  assert.deepEqual(app.store.listRecords(user.id, { q: '蓝莓', match: 'keywords' }).records, []);
+  assert.equal(app.store.db.prepare('SELECT count(*) AS count FROM asset_texts WHERE asset_id=?').get(asset.id).count, 0);
+  response = await call('PUT', '/assets/' + asset.id + '/derived-text', { provider: 'bad label!', text: 'x' });
+  assert.equal(response.status, 400);
+});

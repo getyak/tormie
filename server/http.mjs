@@ -1409,6 +1409,21 @@ function assembleApplication({
       request.assertActive?.();
       return sendImagePreview(request, response, preview);
     }
+    const assetTextPath = path.match(/^\/assets\/([0-9a-f-]+)\/derived-text$/i);
+    if (assetTextPath && ['PUT', 'DELETE'].includes(method)) {
+      scope(session, 'records:write');
+      const assetId = readAssetID(assetTextPath[1]);
+      store.asset(user, assetId);
+      if (method === 'DELETE') return json(response, 200, { asset_id: assetId, deleted: store.deleteAssetText(user, assetId) });
+      const input = await data(request);
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['provider', 'text'].includes(key))) fail(400, 'invalid_derived_text', 'Provide derived text and a provider label.');
+      const provider = typeof input.provider === 'string' ? input.provider.trim() : '';
+      if (!/^[a-z0-9-]{1,40}$/u.test(provider)) fail(400, 'invalid_derived_text', 'Use a short provider label.');
+      if (typeof input.text !== 'string' || !input.text.trim() || [...input.text].length > 120000) fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+      const text = input.text.replace(/\0/gu, ' ').replace(/\s+/gu, ' ').trim();
+      if (!text) fail(400, 'invalid_derived_text', 'Use bounded non-empty derived text.');
+      return json(response, 200, store.saveAssetText(user, assetId, provider, text));
+    }
     if (/^\/assets\/[0-9a-f-]+$/i.test(path) && ['GET', 'HEAD'].includes(method)) {
       scope(session, 'records:read');
       return await sendAsset(request, response, store.asset(user, readAssetID(path.split('/')[2])));

@@ -1092,22 +1092,35 @@ export class Store {
     });
   }
   asset(user, id) { const row = this.db.prepare('SELECT * FROM assets WHERE id=? AND user_id=?').get(id, user); if (!row) fail(404, 'not_found', 'Asset not found.'); return { ...row, url: '/api/v1/assets/' + row.id }; }
+  refreshAssetTextNotes(user, assetId) {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_fulltext_pending'").get()) return;
+    const affected = this.db.prepare(`SELECT DISTINCT r.id FROM records r, json_each(r.assets) a
+      WHERE r.user_id=? AND r.deleted_at IS NULL
+        AND (CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END)=?`).all(user, assetId);
+    for (const row of affected) {
+      this.db.prepare(`DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||?||'"' AND record_id=? AND user_id=?`).run(row.id, row.id, user);
+      this.db.prepare('INSERT OR IGNORE INTO note_fulltext_pending(record_id,user_id) VALUES(?,?)').run(row.id, user);
+    }
+  }
+  saveAssetText(user, assetId, provider, text) {
+    const asset = this.asset(user, assetId);
+    this.db.prepare(`INSERT INTO asset_texts(asset_id,user_id,provider,text,updated_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(asset_id) DO UPDATE SET provider=excluded.provider,text=excluded.text,updated_at=excluded.updated_at`)
+      .run(asset.id, user, provider, text, now());
+    this.refreshAssetTextNotes(user, asset.id);
+    return { asset_id: asset.id, provider, characters: [...text].length };
+  }
+  deleteAssetText(user, assetId) {
+    const asset = this.asset(user, assetId);
+    const result = this.db.prepare('DELETE FROM asset_texts WHERE asset_id=? AND user_id=?').run(asset.id, user);
+    if (result.changes) this.refreshAssetTextNotes(user, asset.id);
+    return result.changes > 0;
+  }
   captureAssetText(user, id, bytes) {
     const asset = this.asset(user, id);
     const extracted = extractAttachmentText({ filename: asset.filename, mimeType: asset.mime_type, bytes });
     if (!extracted) return null;
-    this.db.prepare(`INSERT INTO asset_texts(asset_id,user_id,provider,text,updated_at) VALUES(?,?,?,?,?)
-      ON CONFLICT(asset_id) DO UPDATE SET provider=excluded.provider,text=excluded.text,updated_at=excluded.updated_at`)
-      .run(asset.id, user, extracted.provider, extracted.text, now());
-    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_fulltext_pending'").get()) {
-      const affected = this.db.prepare(`SELECT DISTINCT r.id FROM records r, json_each(r.assets) a
-        WHERE r.user_id=? AND r.deleted_at IS NULL
-          AND (CASE WHEN json_type(a.value)='object' THEN json_extract(a.value,'$.id') ELSE a.value END)=?`).all(user, asset.id);
-      for (const row of affected) {
-        this.db.prepare(`DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||?||'"' AND record_id=? AND user_id=?`).run(row.id, row.id, user);
-        this.db.prepare('INSERT OR IGNORE INTO note_fulltext_pending(record_id,user_id) VALUES(?,?)').run(row.id, user);
-      }
-    }
+    this.saveAssetText(user, id, extracted.provider, extracted.text);
     return extracted;
   }
   createAsset(user, { filename, mimeType = 'application/octet-stream', bytes } = {}) {
