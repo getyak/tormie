@@ -84,6 +84,16 @@ import Foundation
       check(saved.state == "saved" && saved.target?.revision == 5, "Saved contact card keeps its target revision")
       check(saved.previous?.notes.contains("Fridays") == true && saved.profile?.notes == "We run together on Fridays.", "Saved contact card keeps previous wording for Undo")
     } else { check(false, "The contact card fixture must decode") }
+    let wireClient = try! ServiceClient(baseURL: URL(string: "https://example.invalid")!)
+    let reminderStates: [[String: Any]] = [["card_id": "88888888-1111-4111-8111-111111111111", "state": "saved", "at": "2027-01-01T09:00:00.000Z"]]
+    let reminderBody = try! wireClient.messageBody(text: "Remind me", sources: [], requestAI: true, id: UUID(), reminderCardStates: reminderStates)
+    if let object = try? JSONSerialization.jsonObject(with: reminderBody) as? [String: Any],
+       let list = object["reminder_card_states"] as? [[String: Any]] {
+      check(list.count == 1 && list.first?["state"] as? String == "saved" && list.first?["card_id"] as? String == "88888888-1111-4111-8111-111111111111", "Reminder card states serialize for AI requests")
+    } else { check(false, "Reminder card states must serialize into the message body") }
+    let quietBody = try! wireClient.messageBody(text: "Plain", sources: [], requestAI: false, id: UUID(), reminderCardStates: reminderStates)
+    let quietObject = try? JSONSerialization.jsonObject(with: quietBody) as? [String: Any]
+    check(quietObject?["reminder_card_states"] == nil, "Non-AI messages do not send reminder card states")
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")
