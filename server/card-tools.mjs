@@ -206,6 +206,11 @@ function markUsage(result) {
   for (let attempt = 0; attempt < 5; attempt++) { const count = bytes(result); if (result.byte_usage === count) break; result.byte_usage = count; }
   return result;
 }
+function assetSearchText(record) {
+  const assets = Array.isArray(record?.assets) ? record.assets : [];
+  return assets.map(asset => typeof asset === 'string' ? null : asset?.filename)
+    .filter(name => typeof name === 'string' && name.trim()).join('\n');
+}
 function requireFits(result, budget) {
   if (bytes(result) > budget) fail(413, 'card_budget_too_small', 'The structured evidence envelope does not fit this byte budget.');
   return result;
@@ -384,7 +389,7 @@ export class CardTools {
     return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
-      json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
+      json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.assets') AS assets_json,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
   }
   filterRows(filters,where,parameters) {
     for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
@@ -558,7 +563,24 @@ export class CardTools {
       }
       return null;
     };
-    const matchLayer = (text, tags) => {
+    const matchAttachments = assetText => {
+      if (!assetText || effectiveMode === 'semantic') return null;
+      const attempt = (candidate, penalty, expansion) => {
+        const hit = matchCardLayer(assetText, [], candidate, extra.any === true);
+        if (!hit) return null;
+        const matches = hit.matches.map(({ range_codepoints, ...rest }) => ({ ...rest, field: 'attachment' }));
+        return { ...hit, matches, kind: 'attachment', score: Math.round(hit.score * 0.6) - penalty,
+          ...(expansion ? { expansion } : {}) };
+      };
+      const direct = attempt(plan, 0);
+      if (direct) return direct;
+      for (const strategy of expansionStrategies) {
+        const hit = attempt(strategy.plan, 700, strategy.value);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const matchLayer = (text, tags, assetText = '') => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
@@ -572,7 +594,8 @@ export class CardTools {
         return rankCardMatch({...lexical,matches,score:lexical.score-100*(lexical.matches.length-matches.length)},plan,text);
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
-      const matched = primary || (expansionStrategies.length ? matchExpansions(text, tags) : null);
+      const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
+      const matched = primary || expandedMatch || matchAttachments(assetText);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -626,11 +649,14 @@ export class CardTools {
         ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
       for (const row of this.store.db.prepare(sql).iterate(...parameters, ...(indexMatch ? [indexMatch, user, user] : []))) {
         const tags = JSON.parse(row.tags || '[]');
+        let assets = [];
+        try { const parsed = JSON.parse(row.assets_json || '[]'); if (Array.isArray(parsed)) assets = parsed; } catch { /* ignore malformed legacy assets */ }
+        const assetText = scope.includeAttachments === false ? '' : assetSearchText({ assets });
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags);
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
@@ -666,7 +692,8 @@ export class CardTools {
     const originals=[];
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
-      const match = matchLayer(resolved.text, resolved.record.tags ?? []);
+      const assetText = scope.includeAttachments === false ? '' : assetSearchText(resolved.record);
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText);
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),

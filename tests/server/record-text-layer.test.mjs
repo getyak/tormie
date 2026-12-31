@@ -75,7 +75,7 @@ test('service storage, search and history follow the same layer rule without rew
     assert.equal(saved.versions.length, 1);
     assert.deepEqual(saved.versions[0].meta ?? saved.versions[0].snapshot.meta, record.meta);
   }
-  assert.equal(store.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='speech-search-v2'").get().count, 1);
+  assert.equal(store.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='note-search-v3'").get().count, 1);
 });
 
 test('legacy iOS captions remain originals when an edit makes the two layers identical', t => {

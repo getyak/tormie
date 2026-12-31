@@ -77,7 +77,7 @@ Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue w
 
 ## Offline retrieval comparison
 
-Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, Library recall, curated Memory matching and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
+Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, Library recall, attachment filename matching, curated Memory matching and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
 
 Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
 
@@ -105,6 +105,10 @@ Library recall with an explicit alias term (`terms: ["小秋"]`) resolves to the
 ### Conversation search
 
 Conversation search checks six queries (five positive expectations for one message or title, one negative query): exact phrase, spaced terms, punctuation, framed speech (`上次说的 预算 发布`), a title term split across words, and an absent term. Literal substring matching previously found only the exact phrase (1/5 expected); the current plan matching finds all five with 0 extra. Literal phrases still take precedence, every remaining meaningful term must occur, question fillers are ignored, and a short Chinese name is not split into independent characters. The account executor and local desktop reader use the same matching helpers from the shared conversation contract.
+
+### Attachment filenames
+
+Attachment filename matching checks three queries (two positive expectations for one note and one negative query): spaced filename terms (`发票 扫描`), the full filename (`扫描.pdf`) and an absent filename. The previous index and matcher ignored attachment names (0/2 expected); the current index finds both with 0 extra and reports `match_kind: "attachment"`. Literal and hybrid note search as well as the feed keyword filter use the same attachment column; `includeAttachments: false` scopes do not match attachment names. Existing stored indexes rebuild once under the `note-search-v3` marker. Photo pixels and file contents are still not parsed; only saved captions and attachment filenames are searchable.
 
 ### Curated Memory search
 

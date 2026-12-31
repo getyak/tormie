@@ -39,6 +39,8 @@ try {
   add('film-view','Spirited Away 看过了，配乐很喜欢。');
   add('expense','弄坏了陶瓷盖子，花了三百五。');
   add('ordinary','我朋友说下次想一起跑步。');
+  const invoiceAsset=store.createAsset(owner,{filename:'2026年发票-扫描.pdf',mimeType:'application/pdf',bytes:Buffer.from('synthetic')});
+  add('invoice','票据归档图片',{kind:'image',assets:[invoiceAsset]});
   add('peer','松柏桥 桂花茶 隔壁账号标记',{},peer);
   const gone=add('removed','松柏桥 桂花茶 已移除标记');
   store.deleteRecord(owner,gone.id,{expected_version:1},randomUUID());
@@ -149,6 +151,26 @@ try {
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
+  const attachmentCases=[
+    ['文件名词项','发票 扫描',['invoice']],
+    ['文件全名','扫描.pdf',['invoice']],
+    ['无此附件','报销材料',[]]
+  ];
+  const attachmentResults=attachmentCases.map(([type,query,expected])=>{
+    const found=run('search',{query,mode:'hybrid',limit:3}).map(row=>({key:row.key,kind:row.kind,layer:row.layer}));
+    return {type,query,expected,found};
+  });
+  let attachmentHit=0,attachmentTotal=0,attachmentReturned=0,attachmentExtra=0,attachmentComplete=0,attachmentPositive=0;
+  for(const row of attachmentResults){
+    const keys=new Set(row.found.map(item=>item.key));
+    attachmentTotal+=row.expected.length;
+    attachmentReturned+=keys.size;
+    attachmentHit+=row.expected.filter(key=>keys.has(key)).length;
+    attachmentExtra+=row.found.filter(item=>!row.expected.includes(item.key)).length;
+    if(row.expected.length){attachmentPositive++;if(row.expected.every(key=>keys.has(key)))attachmentComplete++;}
+  }
+  const attachment={hit:attachmentHit,total:attachmentTotal,returned:attachmentReturned,extra:attachmentExtra,
+    positive:attachmentPositive,complete:attachmentComplete};
   const memoryItems=[
     {id:'travel',title:'旅行偏好',text:'坐飞机时喜欢靠窗座位。'},
     {id:'drink',title:'饮品',text:'平时喝乌龙茶。'},
@@ -221,7 +243,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,memory,memoryResults,conversations,conversationResults,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,attachment,attachmentResults,memory,memoryResults,conversations,conversationResults,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

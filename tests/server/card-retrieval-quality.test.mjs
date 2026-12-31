@@ -244,6 +244,30 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('search finds notes by attachment filename while respecting attachment metadata scope', t => {
+  const f = fixture(t);
+  const asset = f.store.createAsset(f.user.id, { filename: '2026年发票-扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic PDF') });
+  const note = f.add('这是一张带有附件的记录。', { assets: [asset] });
+  const found = f.run('tormie_notes_search', { query: '发票 扫描', mode: 'hybrid' });
+  assert.equal(found.items[0].ref.record_id, note.id);
+  assert.equal(found.items[0].match_kind, 'attachment');
+  assert.equal(found.items[0].metadata.attachments[0].filename, '2026年发票-扫描.pdf');
+  assert.deepEqual(f.store.listRecords(f.user.id, { q: '发票', match: 'keywords' }).records.map(record => record.id), [note.id]);
+  const hidden = f.run('tormie_notes_search', { query: '发票 扫描', mode: 'hybrid' }, { scope: { kind: 'library', includeAttachments: false } });
+  assert.equal(hidden.items.length, 0);
+  const literal = f.run('tormie_notes_search', { query: '扫描.pdf', mode: 'literal' });
+  assert.equal(literal.items[0].ref.record_id, note.id);
+  const expanded = f.run('tormie_notes_search', { query: '报销材料', mode: 'hybrid', expansions: ['扫描.pdf'] });
+  assert.equal(expanded.items[0].ref.record_id, note.id);
+  assert.equal(expanded.items[0].matched_expansion, '扫描.pdf');
+  const receipt = f.store.createAsset(f.user.id, { filename: '报销单.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic receipt') });
+  f.store.updateRecord(f.user.id, note.id, { expected_version: 1, append_asset_ids: [receipt.id] }, 'append-receipt');
+  const appended = f.run('tormie_notes_search', { query: '报销单', mode: 'hybrid' });
+  assert.equal(appended.items[0].ref.record_id, note.id);
+  assert.equal(appended.items[0].ref.version, 2);
+  assert.equal(appended.items[0].match_kind, 'attachment');
+});
+
 test('explicit expansions merge independent clue matches after original results and mark their source', t => {
   const f = fixture(t);
   const filmPlan = f.add('想看《千与千寻》，小林推荐的。');
