@@ -244,6 +244,7 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Dark-mode note detail and Edit places dialogs at 1440px: 0 unintended bright panels and 0 horizontal overflow; the Places editor shows only the dark paper surface with light ink.
 - Settings Automations (`capture`) at 1440px dark and Library Collections/Memory tabs: 0 bright-surface candidates, 0 low-contrast text and 0 horizontal overflow.
 - Fresh synthetic account at 1440px (Notes with the Getting started welcome card, empty Trash and empty Places) in light and dark: 0 low-contrast text, 0 horizontal overflow and no dark bright surfaces.
+- Open note composer in dark appearance at 1440px (Vditor editor): capture surface and editor reset resolve to `rgb(32, 40, 33)` with light ink; 0 low-contrast text, 0 horizontal overflow and no bright surfaces.
 - Mobile dark bright-surface heuristic at 390px over Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions: no unintended light panels and no horizontal overflow.
 - 320px secondary pages in light and dark: Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions report 0 low-contrast text and 0 horizontal overflow.
 - Films at 320px in light and dark: two-column gallery, 288px Add film form and film detail all report 0 low-contrast text and 0 horizontal overflow.
