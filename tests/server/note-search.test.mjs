@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
 import { Library } from '../../server/library.mjs';
 import { recordTextLayer } from '../../server/record-text.mjs';
+import { mixedMediaQuery } from '../../apps/web/note-filter-terms.mjs';
 
 const raw = '去 北 京 看 展 览。';
 
@@ -155,6 +156,27 @@ test('list keyword search combines a media kind with remaining clues and preserv
  assert.deepEqual(keyword('语音 收据'), [audio.id]);
  assert.equal(keyword('语音 咖啡').includes(text.id), false);
  assert.equal(keyword('语音 咖啡').includes(image.id), false);
+ assert.deepEqual(mixedMediaQuery('老码头 照片'), {mediaKind:'image', terms:['老码头']});
+ assert.deepEqual(mixedMediaQuery('老码头照片'), {mediaKind:'image', terms:['老码头']});
+ assert.deepEqual(mixedMediaQuery('阿晚 老码头 照片'), {mediaKind:'image', terms:['阿晚','老码头']});
+ assert.deepEqual(mixedMediaQuery('语音 带合照'), {mediaKind:'audio', terms:['合照']});
+ assert.equal(mixedMediaQuery('语音 照片 预算'), null);
+});
+
+test('list keyword search combines alias, place metadata and mixed media clues', t => {
+ const directory = mkdtempSync(join(tmpdir(), 'note-search-mixed-alias-'));
+ const store = new Store(directory), library = new Library(store);
+ store.library = library;
+ t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+ const user = store.createUser('note-search-mixed-alias@example.invalid', 'synthetic-password').id;
+ const image = store.createRecord(user, { text: '林知秋拍的海边记录。', kind: 'image', meta: { capture_context: { place_text: '老码头' } } }, 'mixed-alias-image');
+ const text = store.createRecord(user, { text: '林知秋拍的海边文字记录。' }, 'mixed-alias-text');
+ library.collections.settings(user, { mode: 'read' });
+ library.contacts.decide(user, 'save', { profile: { name: '林知秋', alias: '小秋', tags: [], relationship: '', company: '', email: '', phone: '', notes: '' } }, randomUUID());
+ const keyword = q => store.listRecords(user, { q, match: 'keywords' }).records.map(record => record.id);
+ assert.deepEqual(keyword('小秋 老码头 照片'), [image.id]);
+ assert.equal(keyword('小秋 老码头 照片').includes(text.id), false);
+ assert.deepEqual(keyword('老码头照片'), [image.id]);
 });
 
 test('text attachment content is indexed as a derived layer and refreshed on replacement', t => {

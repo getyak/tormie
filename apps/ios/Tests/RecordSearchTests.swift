@@ -68,6 +68,23 @@ import Foundation
     precondition(sharedHit.inBothLayers && sharedHit.excerpt?.contains("meeting transcript") == true)
     precondition(RecordSearchHit.local([twoLayers], query: "meeting", filter: .init(), cutoff: nil, excluding: []).count == 1)
     precondition(RecordSearchHit(note, query: "design").excerpt == "#work/design")
+    let multi = ServiceRecord(id: "multi", text: "预算清单和房租明细", kind: "text", capturedAt: date, version: 1, tags: ["#travel"])
+    precondition(RecordSearchHit.local([multi], query: "预算 房租", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["multi"])
+    precondition(RecordSearchHit.local([multi], query: "预算 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit(multi, query: "预算 房租").excerpt?.contains("预算") == true)
+    let attached = ServiceRecord(id: "attached", text: "附件归档", kind: "file", capturedAt: date, version: 1,
+      assets: [ServiceAsset(id: "asset", filename: "老码头发票.pdf", mimeType: "application/pdf")])
+    precondition(RecordSearchHit.local([attached], query: "老码头 发票", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["attached"])
+    precondition(RecordSearchHit.local([attached], query: "发票", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["attached"])
+    let metadataDecoder = JSONDecoder()
+    metadataDecoder.keyDecodingStrategy = .convertFromSnakeCase
+    let placeNote = ServiceRecord(id: "place", text: "随手记录见闻。", kind: "text", capturedAt: date, version: 1,
+      meta: try metadataDecoder.decode(RecordMetadata.self, from: Data(#"{"capture_context":{"place_text":"老码头","selected_place":{"id":"osm:node/1","label":"云栖公园","detail":"湖畔步道","precision":"place","aliases":["云栖绿地"],"category":"park"}}}"#.utf8)))
+    precondition(RecordSearchHit.local([placeNote], query: "老码头 见闻", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "湖畔步道", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "park", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["place"])
+    precondition(RecordSearchHit.local([placeNote], query: "老码头 不存在", filter: .init(), cutoff: nil, excluding: []).isEmpty)
+    precondition(RecordSearchHit(placeNote, query: "老码头").excerpt?.contains("老码头") == true)
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 
