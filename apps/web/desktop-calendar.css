@@ -151,3 +151,7 @@
  .cal-month button[aria-current] { background: color-mix(in srgb, #8fc2a2 12%, var(--paper)); }
  .cal-month button[aria-current]>span:first-child { box-shadow: none; }
 }
+
+@media (pointer: coarse) {
+  .desktop-calendar .cal-year { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+}

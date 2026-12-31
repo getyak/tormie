@@ -5,8 +5,8 @@ const {randomUUID}=require('node:crypto');
 const {join}=require('node:path');
 const {workspace}=require('./helpers/workspace.cjs');
 
-async function fixture(t){
- const f=await workspace(t,{count:1,timezoneId:'America/Los_Angeles',viewport:{width:1410,height:920}});
+async function fixture(t,{viewport={width:1410,height:920},hasTouch=false}={}){
+ const f=await workspace(t,{count:1,timezoneId:'America/Los_Angeles',viewport,hasTouch});
  const {page,context,records}=f;
  await page.clock.setFixedTime(new Date('2026-12-22T20:00:00Z'));
  const base=records[0];
@@ -334,4 +334,22 @@ test('calendar day uses one lazy custom player and retires it when leaving the d
  await root.locator('.cal-crumb [data-cal=month]').click();
  await cell('2026-12-06').waitFor();
  assert.equal(await root.locator('.voice-player').count(),0);
+});
+test('Year month grids keep 44px touch cells on touch tablets', async t => {
+ for (const width of [820, 1024, 1440]) {
+  const { page, root } = await fixture(t, { viewport: { width, height: 1180 }, hasTouch: true });
+  await page.locator('#sidebar-nav-calendar-page').click();
+  await root.locator('[data-cal=year]').click();
+  await root.locator('.cal-year .cal-heat').first().waitFor();
+  await page.waitForTimeout(250);
+  const small = await root.locator('.cal-year button:not([disabled])').evaluateAll(nodes => nodes.filter(node => {
+   const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+   return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  }).map(node => {
+   const rect = node.getBoundingClientRect();
+   return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+  }).filter(item => item.width < 44 || item.height < 44));
+  assert.deepEqual(small, [], 'year buttons are 44px at ' + width);
+  assert.equal(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'calendar has no horizontal overflow at ' + width);
+ }
 });
