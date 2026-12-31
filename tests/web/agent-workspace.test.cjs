@@ -792,3 +792,14 @@ test('Web inspector overview preserves an open profile edit across a save confli
  await page.waitForFunction(()=>calls.filter(call=>call.method==='PUT').length===2);
  assert.equal(await page.evaluate(()=>calls.filter(call=>call.method==='PUT')[1].body.expected_version),2);
 });
+
+test('dark appearance keeps agent notices and schedule links readable', async t => {
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.evaluate(()=>{document.documentElement.style.colorScheme='dark';document.querySelector('#root').innerHTML='<section class="agent-workspace"><section class="proactive-mode"><p class="as-note">Automatic reviews paused</p></section><button type="button" class="aw-schedule-link">Automations<small>View tasks</small></button></section>';});
+ const colors=await page.evaluate(()=>{const root=document.querySelector('.agent-workspace');const style=selector=>{const s=getComputedStyle(root.querySelector(selector));return {color:s.color,border:s.borderColor};};return {note:style('.proactive-mode .as-note'),link:style('.aw-schedule-link'),small:style('.aw-schedule-link small')};});
+ assert.equal(colors.note.color,'rgb(170, 182, 170)');
+ assert.equal(colors.small.color,'rgb(170, 182, 170)');
+ assert.equal(colors.link.border,'rgb(52, 63, 55)');
+});
