@@ -1296,7 +1296,11 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
     }
     // Reserve the actual envelope and the writer's trailing newline. A
     // multi-page response may still switch to cursor replay below.
-    let available = byte_budget.saturating_sub(json_len(&result) - 2 + 1);
+    // Even an empty Memory layer carries provenance and coverage. Leave
+    // space for that metadata and the restart hint if its items are omitted.
+    let memory_reserve = if include_memory { 512 } else { 0 };
+    let envelope = json_len(&result) - json_len(&json!({})) + 1;
+    let available = byte_budget.saturating_sub(envelope + memory_reserve);
     result["context"] = card_call(
         api,
         "tormie_context_build",
@@ -1314,17 +1318,17 @@ fn context_get(api: &Api, agent: Option<&str>, mut args: Value) -> Result<Value,
                 break;
             }
             result["memory"]["coverage"]["returned"] = json!(items.len());
+            if result["memory"]["restart_required"] != true {
+                result["known_gaps"].as_array_mut().unwrap().push(json!(
+                    "Memory omitted for the total byte budget; run memory list/search separately."
+                ));
+            }
             result["memory"]["truncated"] = json!(true);
             result["memory"]["restart_required"] = json!(true);
             result["memory"]
                 .as_object_mut()
                 .unwrap()
                 .shift_remove("next_cursor");
-        }
-        if result["memory"]["restart_required"] == true {
-            result["known_gaps"].as_array_mut().unwrap().push(json!(
-                "Memory omitted for the total byte budget; run memory list/search separately."
-            ));
         }
     }
     if json_len(&result) >= byte_budget

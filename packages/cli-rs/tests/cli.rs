@@ -542,6 +542,29 @@ fn context_replays_initial_cursor_once_and_budgets_the_actual_envelope() {
 }
 
 #[test]
+fn context_reserves_room_for_empty_memory_metadata() {
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read", "space:read"])),
+        (200, json!({"capabilities":{"card_tools":true,"agent_space":true}})),
+        (200, json!({"result":{"items":[],"coverage":{"exhaustive":true}}})),
+        (200, json!({"result":{"evidence":[]}})),
+        (200, json!({"space":{"version":1,"memory":[]}})),
+    ]);
+    let result = invoke(
+        &origin,
+        &["context", "Synthetic", "--include-memory", "--byte-budget", "2048"],
+        "",
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let requests = fixture.join().unwrap();
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["memory"]["coverage"]["returned"], 0);
+    let budget = requests[3].body["arguments"]["byte_budget"].as_u64().unwrap() as usize;
+    let used = serde_json::to_vec(&output["context"]).unwrap().len();
+    assert!(budget >= 512 && budget + result.stdout.len() - used <= 2048);
+}
+
+#[test]
 fn context_pages_omit_long_recovery_cursors_when_the_budget_is_tight() {
     let long_cursor = "c".repeat(900);
     let mut responses = vec![
