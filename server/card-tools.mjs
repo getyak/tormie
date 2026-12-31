@@ -10,6 +10,7 @@ import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConce
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
+import { foldPlace } from './place-search.mjs';
 
 const inlineText = Symbol('read-authorized search');
 const researchFeed = Symbol('note research feed');
@@ -570,6 +571,11 @@ export class CardTools {
     const aliasPlan = aliasQueryPlan(rawQuery, directory);
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
+    const placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(rawQuery) : '';
+    const placeIDs = new Set();
+    if (placeTerm && this.store.db.prepare('SELECT 1 FROM record_places WHERE user_id=? LIMIT 1').get(user))
+      for (const row of this.store.db.prepare(`SELECT DISTINCT linked.record_id FROM record_places linked, json_each(linked.search_names) n WHERE linked.user_id=? AND n.value=?`).all(user, placeTerm))
+        placeIDs.add(row.record_id);
     const expansions = [], expansionSeen = new Set([fold(rawQuery).trim()]);
     for (const value of rawExpansions) {
       boundedText(value, 'Expansion', 100, false);
@@ -598,7 +604,8 @@ export class CardTools {
     const eligible = this.eligible(user, scope, hidden, extra.linked), where = [], parameters = [...eligible.parameters];
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed,
+    const placeRevision = placeTerm ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed,
       ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(expansions.length ? { expansions, expansionAliases: expansionStrategies.map(strategy => strategy.alias ? { query: strategy.alias.alternate, literal: strategy.alias.literal, terms: strategy.alias.terms } : null) } : {}),
       ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
@@ -646,7 +653,11 @@ export class CardTools {
       }
       return null;
     };
-    const matchLayer = (text, tags, assetText = '') => {
+    const matchPlaces = placeMatched => {
+      if (!placeTerm || !placeMatched) return null;
+      return { kind: 'place', matches: [{ query: rawQuery.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
+    };
+    const matchLayer = (text, tags, assetText = '', placeMatched = false) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
@@ -661,7 +672,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchAttachments(assetText);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -710,19 +721,27 @@ export class CardTools {
       // includes every pending owned row, so warming a large index can wait
       // for the normal search path without losing newly saved notes.
       if (indexMatch && !extra.any) flushNoteIndex(this.store, user);
-      const sql = base + condition + (indexMatch ? (condition ? ' AND' : ' WHERE') +
-        ' (id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)' +
-        ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
-      for (const row of this.store.db.prepare(sql).iterate(...parameters, ...(indexMatch ? [indexMatch, user, user] : []))) {
+      const placeMatch = placeTerm ? 'id IN (SELECT linked.record_id FROM record_places linked, json_each(linked.search_names) n WHERE linked.user_id=? AND n.value=?)' : '';
+      let sql = base + condition;
+      const bindings = [...parameters];
+      if (indexMatch) {
+        const parts = ['id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)',
+          'id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?)'];
+        bindings.push(indexMatch, user, user);
+        if (placeMatch) { parts.push(placeMatch); bindings.push(user, placeTerm); }
+        sql += (condition ? ' AND' : ' WHERE') + ' (' + parts.join(' OR ') + ')';
+      }
+      for (const row of this.store.db.prepare(sql).iterate(...bindings)) {
         const tags = JSON.parse(row.tags || '[]');
         let assets = [];
         try { const parsed = JSON.parse(row.assets_json || '[]'); if (Array.isArray(parsed)) assets = parsed; } catch { /* ignore malformed legacy assets */ }
         const assetText = scope.includeAttachments === false ? '' : assetSearchText({ assets });
+        const placeMatched = placeTerm && placeIDs.has(row.id);
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText);
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
@@ -759,7 +778,7 @@ export class CardTools {
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
       const assetText = scope.includeAttachments === false ? '' : assetSearchText(resolved.record);
-      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText);
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id));
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),

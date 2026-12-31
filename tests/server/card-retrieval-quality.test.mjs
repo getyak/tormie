@@ -244,6 +244,29 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('auto and hybrid search match saved place associations without widening literal search or accounts', t => {
+  const f = fixture(t);
+  const placeOnly = f.add('今天散步很舒服。');
+  const textNote = f.add('银沙滩晨跑。');
+  const peerNote = f.add('今天散步也很舒服。', {}, f.other.id);
+  const placeRow = (owner, record) => f.store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)')
+    .run(owner, record.id, 'captured', 'osm:node/1', JSON.stringify({ id: 'osm:node/1', label: '银沙滩', aliases: ['银沙滩'] }), JSON.stringify(['银沙滩', 'yinshatan']));
+  placeRow(f.user.id, placeOnly);
+  placeRow(f.other.id, peerNote);
+  const found = f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(found.items.map(item => [item.ref.record_id, item.match_kind]), [[textNote.id, 'literal'], [placeOnly.id, 'place']]);
+  assert.equal(found.items.some(item => item.ref.record_id === peerNote.id), false);
+  const auto = f.run('tormie_notes_search', { query: '银沙滩' }, { budget: 10000 });
+  assert.deepEqual(new Set(auto.items.map(item => item.ref.record_id)), new Set([textNote.id, placeOnly.id]));
+  assert.equal(f.run('tormie_notes_search', { query: '银沙滩', mode: 'literal' }, { budget: 10000 }).items.length, 1);
+  const later = f.add('未写地名的新记录。');
+  f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  placeRow(f.user.id, later);
+  f.store.event(f.user.id, 'record_place', later.id, { id: later.id });
+  const refreshed = f.run('tormie_notes_search', { query: '银沙滩', mode: 'hybrid' }, { budget: 10000 });
+  assert.ok(refreshed.items.some(item => item.ref.record_id === later.id && item.match_kind === 'place'));
+});
+
 test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {
   const f = fixture(t);
   const at = Date.parse('2026-12-31T12:00:00Z');

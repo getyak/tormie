@@ -77,7 +77,7 @@ Here the final replay occupies `candidate-0` and `candidate-250`. The dialogue w
 
 ## Offline retrieval comparison
 
-Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, feed keyword aliases, Library recall, Library Page content search, related-note People links, relative capture filters, attachment filename matching, curated Memory matching and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
+Run `node scripts/agent-eval/experience-replay.mjs` for a deterministic, synthetic diagnostic against the checkout's CardTools, People directory, feed keyword aliases, Library recall, Library Page content search, related-note People links, saved place associations, relative capture filters, attachment filename matching, curated Memory matching and conversation search. It uses a disposable local store, no account credentials and no provider. Output includes the expected sources, ranked hits with versions and text layers, separate counts of note searches and directory lookups, People lookup outcomes, Library recall keys and conversation search outcomes. The saved-link checks cover both directions, restricted scope, an edited target and removal.
 
 Each query gets at most three records. Count one hit per expected record per query. Compare literal and hybrid searches against two **assisted** conditions. One appends the results of manually supplied clues. The other checks a synthetic contact alias or a supplied film title and keeps the remaining literal terms. These are diagnostic conditions with different inputs and costs. They do not measure model performance or prove that a ranking change will generalize. Use held-out queries and controlled single-variable trials before shipping a retrieval change.
 
@@ -123,6 +123,10 @@ A related-note case starts from `林知秋第一次和我在松柏桥晨跑。` 
 ### Library Pages content search
 
 Five page-list queries cover a title match, an HTML body phrase (`报销流程`), a spaced multi-term HTML query (`预算 附件`), a blocks page phrase (`充电器`) and an absent phrase. Before this change only the title was searched, so only the title case matched (1/5 expected); the current list finds all four positive cases with 0 extra and returns a `match_excerpt` when the hit comes from content. HTML tags are stripped for matching and excerpts, and blocks content is flattened to its text and labels. Page bodies stay out of list metadata.
+
+### Saved place associations
+
+A note with no place name in its text (`今天散步很舒服。`) is associated with the saved place `银沙滩`. Text search alone returns no match (0/1); auto and hybrid note search now find it through `record_places` with `match_kind: "place"` while literal search and text matches stay unchanged. Results from another account are excluded, and the search cache signature includes the `record_place` change revision so a newly linked place is visible on the next query. This covers saved place rows, not unpersisted or legacy capture metadata.
 
 ### Attachment filenames
 
