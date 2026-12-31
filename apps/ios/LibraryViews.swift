@@ -870,7 +870,19 @@ private struct PersonalMemoryPage: View {
       let value, updated: String
       let source: Source?
     }
+    struct Candidate: Identifiable, Decodable {
+      let id: String
+      let revision: Int
+      let value: String
+      let scope: String?
+    }
     let history: [Revision]
+    let merged, similar: [Candidate]?
+  }
+  struct SharePreview: Decodable {
+    struct Entry: Decodable { let section, value: String; let scope, validUntil: String? }
+    let revision: String
+    let items: [Entry]
   }
   struct Token: Decodable { let token: String }
   enum Panel: String, Identifiable {
@@ -897,6 +909,8 @@ private struct PersonalMemoryPage: View {
   @State private var shared = Set<String>()
   @State private var following = Set<String>()
   @State private var secret: String?
+  @State private var query = ""
+  @State private var sharedPreview: SharePreview?
   @State private var generation = UUID()
 
   private func stamp(_ time: String) -> String {
@@ -904,6 +918,12 @@ private struct PersonalMemoryPage: View {
   }
   private func label(_ value: String, _ scope: String?) -> String {
     [value, scope].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+  private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private func matches(_ values: String?...) -> Bool {
+    let q = trimmedQuery
+    if q.isEmpty { return true }
+    return values.contains { ($0 ?? "").localizedCaseInsensitiveContains(q) }
   }
   private func edit(_ item: Item?) {
     selected = item
@@ -927,10 +947,20 @@ private struct PersonalMemoryPage: View {
           if state.jobs["processing"] != nil || state.jobs["queued"] != nil {
             ProgressView(language.text(.personalProcessing))
           }
-          if state.items.isEmpty, state.retired?.isEmpty != false {
+          let noMatches = !trimmedQuery.isEmpty
+            && !state.items.contains { matches($0.value, $0.scope) }
+            && !(state.conflicts ?? []).contains { matches($0.value, $0.scope, $0.current.value, $0.current.scope, $0.source.quote) }
+            && !(state.retired ?? []).contains { matches($0.value, $0.scope) }
+          if state.items.isEmpty, state.retired?.isEmpty != false, trimmedQuery.isEmpty {
             Section {
               Text(language.text(.personalEmpty)).font(.headline)
               Text(language.text(.personalHint)).foregroundStyle(.secondary)
+            }
+          }
+          if noMatches {
+            Section {
+              Text(language.text(.personalSearchEmpty)).font(.headline)
+              Text(language.text(.personalSearchEmptyHint)).foregroundStyle(.secondary)
             }
           }
           conflictsSection(state)
@@ -943,6 +973,7 @@ private struct PersonalMemoryPage: View {
           }
         } else if !failed { ProgressView() }
       }.navigationTitle(language.text(.personalTitle))
+        .searchable(text: $query, prompt: language.text(.personalSearchHint))
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
             Button { edit(nil) } label: { Label(language.text(.personalAdd), systemImage: "plus") }
@@ -958,7 +989,7 @@ private struct PersonalMemoryPage: View {
           }
         }
         .sheet(item: $panel, onDismiss: {
-          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil
+          secret = nil; shared.removeAll(); following.removeAll(); recipient = ""; proof = nil; sharedPreview = nil
           Task { await load() }
         }) { presented in
           if access.isCurrent { editor(presented).interactiveDismissDisabled(saving) }
@@ -967,7 +998,7 @@ private struct PersonalMemoryPage: View {
   }
 
   @ViewBuilder private func rows(_ state: Snapshot, _ section: String) -> some View {
-    let items = state.items.filter { $0.section == section }
+    let items = state.items.filter { $0.section == section && matches($0.value, $0.scope) }
     if !items.isEmpty {
       Section(language.text(section == "now" ? .personalNow : .personalOngoing)) {
         ForEach(items) { item in
@@ -989,7 +1020,8 @@ private struct PersonalMemoryPage: View {
   }
 
   @ViewBuilder private func conflictsSection(_ state: Snapshot) -> some View {
-    if let conflicts = state.conflicts, !conflicts.isEmpty {
+    let conflicts = (state.conflicts ?? []).filter { matches($0.value, $0.scope, $0.current.value, $0.current.scope, $0.source.quote) }
+    if !conflicts.isEmpty {
       Section {
         Text(language.text(.personalConflictExplain)).font(.footnote).foregroundStyle(.secondary)
         ForEach(conflicts) { conflict in
@@ -1014,7 +1046,8 @@ private struct PersonalMemoryPage: View {
     }
   }
   @ViewBuilder private func retiredSection(_ state: Snapshot) -> some View {
-    if let retired = state.retired, !retired.isEmpty {
+    let retired = (state.retired ?? []).filter { matches($0.value, $0.scope) }
+    if !retired.isEmpty {
       Section(language.text(.personalArchived)) {
         ForEach(retired) { item in
           let closed = item.retiredAt.map { language.text(.personalRetiredAt).replacingOccurrences(of: "{time}", with: stamp($0)) } ?? stamp(item.updated)
@@ -1132,6 +1165,36 @@ private struct PersonalMemoryPage: View {
           proof = result
         } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
       }
+      if let proof {
+        if let merged = proof.merged, !merged.isEmpty {
+          Section(language.text(.personalMerged)) {
+            ForEach(merged) { item in
+              HStack {
+                Text(label(item.value, item.scope))
+                Spacer()
+                Button(language.text(.personalSplit)) {
+                  submit(["action": "split", "id": item.id, "revision": item.revision])
+                }
+              }.buttonStyle(.borderless)
+            }
+          }.disabled(saving)
+        }
+        if let similar = proof.similar, !similar.isEmpty {
+          Section {
+            ForEach(similar) { item in
+              HStack {
+                Text(label(item.value, item.scope))
+                Spacer()
+                Button(language.text(.personalMerge)) {
+                  submit(["action": "merge", "id": item.id, "revision": item.revision,
+                    "into": selected.id, "into_revision": selected.revision])
+                }
+              }.buttonStyle(.borderless)
+            }
+            Text(language.text(.personalMergeHelp)).font(.footnote).foregroundStyle(.secondary)
+          } header: { Text(language.text(.personalSimilar)) }.disabled(saving)
+        }
+      }
       Button(language.text(.personalForget), role: .destructive) { forget = true }
         .confirmationDialog(language.text(.personalForgetAsk), isPresented: $forget, titleVisibility: .visible) {
           Button(language.text(.personalForget), role: .destructive) {
@@ -1144,6 +1207,7 @@ private struct PersonalMemoryPage: View {
   private func binding(_ id: String, _ ids: Binding<Set<String>>) -> Binding<Bool> {
     Binding(get: { ids.wrappedValue.contains(id) }, set: { on in
       if on { ids.wrappedValue.insert(id) } else { ids.wrappedValue.remove(id) }
+      sharedPreview = nil
     })
   }
 
@@ -1173,6 +1237,7 @@ private struct PersonalMemoryPage: View {
         }
         TextField(language.text(.personalRecipient), text: $recipient)
         Stepper(language.text(.personalDays) + " · \(days)", value: $days, in: 1...90)
+        Button(language.text(.personalPreview)) { loadPreview(state) }.disabled(shared.isEmpty)
         Button(language.text(.personalGrant)) {
           let selection = state.items.filter { shared.contains($0.id) }.map { item -> [String: Any] in
             ["id": item.id, "revision": item.revision, "follow": following.contains(item.id)]
@@ -1180,6 +1245,37 @@ private struct PersonalMemoryPage: View {
           submit(["action": "grant", "selection": selection, "name": recipient, "days": days])
         }.disabled(shared.isEmpty || recipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
+      if let preview = sharedPreview {
+        Section(language.text(.personalSharePreview)) {
+          ForEach(Array(preview.items.enumerated()), id: \.offset) { _, entry in
+            VStack(alignment: .leading, spacing: 3) {
+              Text(label(entry.value, entry.scope))
+              if let until = entry.validUntil {
+                Text(language.text(.personalValidUntil) + " · " + stamp(until)).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+          Text(language.text(.personalSharePreviewNote)).font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func loadPreview(_ state: Snapshot) {
+    guard !saving, let client = access.client else { return }
+    let selection = state.items.filter { shared.contains($0.id) && !$0.needsReview }.map { item -> [String: Any] in
+      ["id": item.id, "revision": item.revision]
+    }
+    guard !selection.isEmpty else { return }
+    saving = true
+    Task { @MainActor in
+      defer { saving = false }
+      do {
+        let data = try client.json(["action": "preview_grant", "selection": selection])
+        let result: SharePreview = try await client.request("personal-memory", method: "POST", body: data)
+        try access.checkCurrent()
+        sharedPreview = result; failed = false
+      } catch { if !Task.isCancelled && access.isCurrent { failed = true } }
     }
   }
 
