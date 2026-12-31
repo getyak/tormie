@@ -68,3 +68,40 @@ dialog[data-quick-reminder] [data-reminder] button[type=submit] { background:#34
 dialog[data-note-info] .places-editor .places-query input { margin:0; border:0; background:transparent; min-height:28px; padding:0; outline:none }
 dialog[data-note-info] .ar-original pre { white-space:pre-wrap; overflow-wrap:anywhere }
 dialog[data-note-info] .ar-original table { display:block; max-width:100%; overflow:auto }
+
+/* Saved originals, versions, reminders and media viewers follow the shared dark paper. */
+@media (prefers-color-scheme: dark) {
+  .account-records {
+    background:#202821; color:#eef2ea; border-color:#343f37;
+  }
+  .account-records .ar-header>span, .account-records .ar-meta, .account-records .ar-reminders>p { color:#aab6aa; }
+  .account-records button { background:#263029; color:#9cc9a8; border-color:#3d4b41; }
+  .account-records button[aria-current] { border-color:#9cc9a8; }
+  .account-records :focus-visible { outline-color:#a6cfb3; }
+  .account-records input, .account-records textarea, .account-records select { background:#1b221c; color:#eef2ea; border-color:#465449; }
+  .account-records select { color-scheme:dark; }
+  .account-records .ar-asset, .account-records .ar-reminder, .account-records .ar-tag-records article { border-bottom-color:#343f37; }
+  .account-records .ar-conflict { border-color:#6f5b3a; background:#2a2318; }
+  .account-records summary { color:#9cc9a8; }
+  .account-records [role=status] { color:#9cc9a8; }
+  .account-records .ar-sentence-timings time { color:#aab6aa; }
+  .ar-media-viewer { background:#202821; color:#eef2ea; border-color:#343f37; }
+  .ar-media-viewer::backdrop { background:#000a; }
+  dialog:is([data-note-info],[data-quick-reminder]) .account-records { color:#eef2ea; }
+  dialog[data-note-info] .account-records .ar-original { color:#eef2ea; }
+  dialog[data-note-info] .account-records :is(.record-tag,.ar-tags button) { background:#9cc9a824; color:#b9dcc2; }
+  dialog[data-note-info] .note-tools { color:#aab6aa; }
+  dialog[data-note-info] :is(.note-tools,.note-access,.note-place)>button { color:#cfe0d3; }
+  dialog[data-note-info] :is(.note-tools,.note-access,.note-place)>button:enabled:hover { background:#9cc9a81f; }
+  dialog[data-note-info] .note-facts { border-top-color:#343f37; }
+  dialog[data-note-info] .note-facts dt { color:#aab6aa; }
+  dialog[data-note-info] .note-access-review { background:#263029; }
+  dialog[data-note-info] .note-access-review button { background:#202821; }
+  dialog[data-note-info] .note-access-review button:last-child { color:#efb0a8; }
+  dialog[data-note-info] .places-editor .places-primary { background:#9cc9a8; color:#111b14; }
+  dialog[data-quick-reminder] .ar-reminders>p { color:#aab6aa; }
+  dialog[data-quick-reminder] .quick-times button { background:#263029; color:#eef2ea; }
+  dialog[data-quick-reminder] .quick-times button span { color:#aab6aa; }
+  dialog[data-quick-reminder] .quick-times button:is(:hover,[aria-pressed=true]) { background:#2f4437; }
+  dialog[data-quick-reminder] [data-reminder] button[type=submit] { background:#9cc9a8; color:#111b14; }
+}
