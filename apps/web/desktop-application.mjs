@@ -781,7 +781,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    return;
   }
   const route=event.target.closest('[data-desktop-route],[data-more-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
-  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute||route.dataset.moreRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else if(next==='settings'||next==='agent')void open(next).catch(report);else if(next==='plugins'){if(pluginsAvailable()&&workspacePage!=='plugins')void open('plugins').catch(report);}else void navigate(next).catch(report);}
+  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute||route.dataset.moreRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else if(next==='settings'||next==='agent'||next==='capture')void open(next).catch(report);else if(next==='plugins'){if(pluginsAvailable()&&workspacePage!=='plugins')void open('plugins').catch(report);}else void navigate(next).catch(report);}
   else if(agent){
    event.preventDefault();event.stopPropagation();
    const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);
