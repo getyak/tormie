@@ -62,8 +62,11 @@ function timeClueFor(query, timeZone, now) {
   } catch { return null; }
 }
 
-export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before='',timeZone=localTimeZone(),now=Date.now()}={},{serverScoped=false}={}) {
-  const timeClue = query && !from && !before && cutoff === null ? timeClueFor(query, timeZone, now) : null;
+export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before='',timeZone=localTimeZone(),now=Date.now()}={},{serverScoped=false,ignoreTimeClue=false}={}) {
+  const timeClue = !ignoreTimeClue && query && !from && !before && cutoff === null ? timeClueFor(query, timeZone, now) : null;
+  const contentFallback = results => !results.length && !serverScoped && timeClue?.explicit
+    ? searchRecords(records,{query,kind,tag,cutoff,from,before,timeZone,now},{serverScoped:false,ignoreTimeClue:true})
+    : results;
   const effectiveFrom = timeClue ? timeClue.gte : from;
   const effectiveBefore = timeClue ? timeClue.lt : before;
   const contentQuery = timeClue ? timeClue.query : query;
@@ -94,10 +97,10 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
   });
   if (direct.length) return direct;
   const concept = conceptQuery(mixed ? mixed.terms.join(' ') : contentQuery);
-  if (!concept) return [];
-  return eligible.filter(record=>
+  if (!concept) return contentFallback([]);
+  return contentFallback(eligible.filter(record=>
     (!mixed || matchesMedia(record.kind, record.assets || [], mixed.mediaKind)) &&
-    conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept));
+    conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept)));
 }
 
 const foldedCandidates = contentQuery => {

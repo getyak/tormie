@@ -6,6 +6,21 @@ import { adaptivePage, boundedResult, OutputBudgetError } from './budget.mjs';
 import { collectionTools } from '../knowledge/collection-tools.mjs';
 import { pageTools } from '../knowledge/page-tools.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
+import { localTimeZone } from '../../apps/web/retrieval-time.mjs';
+
+export function withLocalTimeZone(name, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const zone = localTimeZone();
+  if (['tormie_conversations_search', 'tormie_library_search', 'tormie_library_recall', 'tormie_notes_on_date'].includes(name)) {
+    return args.timezone === undefined ? { ...args, timezone: zone } : args;
+  }
+  if (name === 'tormie_notes_search' || name === 'tormie_notes_related') {
+    if (args.filters === undefined) return { ...args, filters: { timezone: zone } };
+    if (args.filters && typeof args.filters === 'object' && !Array.isArray(args.filters) && args.filters.timezone === undefined)
+      return { ...args, filters: { ...args.filters, timezone: zone } };
+  }
+  return args;
+}
 
 export const id = z.string().uuid().describe('The exact account-scoped record, conversation or run UUID.');
 export const coordinate = z.enum(['original_text', 'derived_transcript']).optional();
@@ -94,7 +109,7 @@ export function registerLibraryTools({tool, client, capabilities}) {
     for (const definition of libraryToolDefinitions) {
       tool(definition.name, definition.scopes, definition.description, definition.input,
         async args => {
-          const result = await callLibraryClient(client, definition.name, args);
+          const result = await callLibraryClient(client, definition.name, withLocalTimeZone(definition.name, args));
           // Keep the durable receipt reachable even for very large originals.
           return definition.name === 'tormie_library_capture' ? {
             record: { id:result.record.id, version:result.record.version }, organization:result.organization

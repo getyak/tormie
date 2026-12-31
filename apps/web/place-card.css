@@ -1,0 +1,28 @@
+.place-card{box-sizing:border-box;width:460px;max-width:100%;margin:12px 0;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;background:color-mix(in srgb,Canvas 96%,#558265);color:CanvasText;font:normal 14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere;text-align:start}
+.place-card,.place-card *{box-sizing:border-box}
+.place-body{padding:16px;display:grid;gap:10px}
+.place-head{display:flex;gap:10px;align-items:center}
+.place-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,#639779 15%,transparent);color:#295740}
+.place-head small{display:block;font-size:12px;line-height:1.35;color:color-mix(in srgb,currentColor 66%,transparent)}
+.place-head strong{font-size:15px;font-weight:600}
+.place-list{display:grid;gap:2px}
+.place-row{border-top:1px solid color-mix(in srgb,currentColor 10%,transparent)}
+.place-row>summary{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 2px;cursor:pointer;list-style:none}
+.place-row>summary::-webkit-details-marker{display:none}
+.place-pin{display:grid;place-items:center;flex:none;color:#375a4b}
+.place-title{display:grid;flex:1;min-width:0}
+.place-title strong{font-size:14px;font-weight:550;line-height:1.35}
+.place-title small{font-size:12px;color:color-mix(in srgb,currentColor 62%,transparent)}
+.place-count{font-size:12px;color:color-mix(in srgb,currentColor 62%,transparent);white-space:nowrap}
+.place-row ul{list-style:none;margin:0;padding:0 0 8px 28px;display:grid;gap:6px}
+.place-row li{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:13px;line-height:1.45}
+.place-row li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-row li small{flex:none;font-size:11px;color:color-mix(in srgb,currentColor 58%,transparent)}
+.place-row>summary:focus-visible{outline:2px solid #4e6d5b;outline-offset:1px;border-radius:8px}
+.place-card .place-note,.account-conversation .place-card .place-note{display:flex;align-items:baseline;justify-content:space-between;gap:10px;width:100%;min-height:36px;margin:0 -6px;padding:6px 6px;font:inherit;font-size:13px;line-height:1.45;color:inherit;background:transparent;border:0;border-radius:8px;text-align:start;cursor:pointer}
+.place-note span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-note small{flex:none;font-size:11px;color:color-mix(in srgb,currentColor 58%,transparent)}
+.place-card .place-note:focus-visible{outline:2px solid #4e6d5b;outline-offset:1px}
+@media(hover:hover){.place-card .place-note:hover{background:color-mix(in srgb,#639779 8%,transparent)}}
+@media(pointer:coarse){.place-card .place-note{min-height:44px}}
+@media(max-width:420px){.place-body{padding:14px}}

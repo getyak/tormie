@@ -8,7 +8,14 @@ import Foundation
     let date = Date().addingTimeInterval(600), recordID = UUID().uuidString
     var reminder = try RecordReminder(context: context, recordID: recordID, version: 3, fireAt: date)
     precondition(reminder.recordID == recordID.lowercased() && reminder.version == 3)
+    for phase in [RecordReminder.Phase.preparing, .paused, .completed] {
+      reminder.phase = phase
+      precondition(!reminder.isScheduled(for: reminder.id, account: a, recordID: recordID, version: 3))
+    }
     reminder.phase = .scheduled
+    precondition(reminder.isScheduled(for: reminder.id, account: a, recordID: recordID, version: 3))
+    precondition(!reminder.isScheduled(for: reminder.id, account: b, recordID: recordID, version: 3))
+    precondition(!reminder.isScheduled(for: reminder.id, account: a, recordID: recordID, version: 4))
     precondition(RecordReminderReconciliation.apply([reminder], knownIDs: [], snapshotRevision: 7, currentRevision: 8, installing: false) == nil)
     var preparing = reminder; preparing.phase = .preparing
     precondition(RecordReminderReconciliation.apply([preparing], knownIDs: [reminder.id], snapshotRevision: 7, currentRevision: 7, installing: true) == nil)

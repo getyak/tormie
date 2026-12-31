@@ -5,6 +5,7 @@ import {
 import { fail, sha, validateID } from './store.mjs';
 import { capturePlaceSelection } from '../apps/web/note-location.mjs';
 import { replyLanguage } from './reply-language.mjs';
+import { PlaceCards } from './place-cards.mjs';
 
 const roles = new Set(['captured', 'mentioned']);
 const featuredCities = featuredPlaces.filter(place => place.category === 'City');
@@ -157,6 +158,7 @@ export class RecordPlaces {
   constructor(store, endpoint, fetchImpl) {
     this.store = store;
     this.discovery = new PublicPlaceSearch(endpoint, fetchImpl);
+    this.cards = new PlaceCards(store);
   }
 
   list(user, recordID) {

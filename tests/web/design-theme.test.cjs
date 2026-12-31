@@ -530,3 +530,72 @@ test('Film ratings and remove action stay readable in both appearances', async t
   assert.ok(contrast(dark.empty, dark.paper) > 4.5, 'dark empty stars contrast');
   assert.ok(contrast(dark.remove, dark.paper) > 4.5, 'dark remove entry contrast');
 });
+
+test('Places browsing and editor keep 44px touch targets on narrow phones', async t => {
+  for (const width of [320, 390]) {
+    const fixture = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true, capabilities: { note_places: true } });
+    const { page, records } = fixture;
+    const note = records[0];
+    let placesPayload = { places: [], unlocated: [] };
+    await fixture.context.route('https://tiles.openfreemap.org/**', route => route.abort());
+    await fixture.context.route(/\/api\/v1\/places(\/search)?(\?.*)?$/, route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/places/search')) return route.fulfill({ json: { places: [], discovery_available: false } });
+      return route.fulfill({ json: placesPayload });
+    });
+    const smallControls = selector => page.evaluate(selector => {
+      const root = document.querySelector(selector);
+      if (!root) return [{ label: 'missing root', width: 0, height: 0 }];
+      return [...root.querySelectorAll('button, summary, .places-editor-role label, input:not([type=checkbox]):not([type=radio]), select, textarea')].filter(node => {
+        const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+        return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      }).map(node => {
+        const rect = node.getBoundingClientRect();
+        return { label: (node.getAttribute('aria-label') || node.textContent || node.tagName).trim().replace(/\s+/g, ' ').slice(0, 24), width: Math.round(rect.width), height: Math.round(rect.height) };
+      }).filter(item => item.width < 44 || item.height < 44);
+    }, selector);
+    const openPlaces = async () => {
+      if (!(await page.locator('#sidebar-more-toggle').isVisible())) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(250); }
+      await page.locator('#sidebar-more-toggle').click();
+      await page.getByRole('menuitem', { name: 'Places', exact: true }).click();
+      await page.locator('.desktop-places:not([hidden])').waitFor();
+    };
+
+    await openPlaces();
+    const openNotes = page.locator('.desktop-places').getByRole('button', { name: 'Open Notes', exact: true });
+    await openNotes.waitFor();
+    assert.deepEqual(await smallControls('.desktop-places'), [], 'Places empty state keeps 44px controls at ' + width);
+    const search = await page.locator('.desktop-places .places-query input').boundingBox();
+    assert.ok(search.height >= 44, 'Places search is 44px at ' + width + ': ' + JSON.stringify(search));
+    const emptyAction = await openNotes.boundingBox();
+    assert.ok(emptyAction.width >= 44 && emptyAction.height >= 44, 'Open Notes is 44px at ' + width + ': ' + JSON.stringify(emptyAction));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    placesPayload = { places: [], unlocated: [{ id: note.id, title: 'Synthetic imported note 1.', kind: 'text', captured_at: note.captured_at, roles: ['captured'] }] };
+    await page.reload();
+    await page.locator('.note-card').first().waitFor();
+    await openPlaces();
+    await page.locator('.desktop-places .places-unlocated').waitFor();
+    assert.deepEqual(await smallControls('.desktop-places'), [], 'Places browsing keeps 44px controls at ' + width);
+    await page.locator('.desktop-places .places-unlocated').click();
+    await page.locator('.desktop-places .places-note-edit').first().waitFor();
+    assert.deepEqual(await smallControls('.desktop-places'), [], 'Places note rows keep 44px controls at ' + width);
+    const back = await page.locator('.desktop-places .places-back').boundingBox();
+    const edit = await page.locator('.desktop-places .places-note-edit').first().boundingBox();
+    assert.ok(back.width >= 44 && back.height >= 44, 'Saved places back is 44px at ' + width + ': ' + JSON.stringify(back));
+    assert.ok(edit.width >= 44 && edit.height >= 44, 'Edit places action is 44px at ' + width + ': ' + JSON.stringify(edit));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    await page.locator('.desktop-places .places-note-edit').first().click();
+    const editor = page.locator('dialog.places-editor');
+    await editor.waitFor();
+    await editor.locator('[data-editor-query]').waitFor();
+    assert.deepEqual(await smallControls('dialog.places-editor'), [], 'Places editor keeps 44px controls at ' + width);
+    const close = await editor.locator('[data-place-close]').boundingBox();
+    assert.ok(close.width >= 44 && close.height >= 44, 'Places editor close is 44px at ' + width + ': ' + JSON.stringify(close));
+    assert.equal(await editor.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'Places editor has no horizontal overflow at ' + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await editor.locator('[data-place-close]').click();
+    await editor.waitFor({ state: 'detached' });
+  }
+});

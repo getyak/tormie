@@ -12,7 +12,7 @@ import {configuration} from '../../../server/config.mjs';
 import {createPreviewServer} from '../../../scripts/serve.mjs';
 
 // Real disposable service and MCP transport; provider decisions are deterministic.
-export async function chatToolsFixture(respond) {
+export async function chatToolsFixture(respond, options = {}) {
  const directory=mkdtempSync(join(tmpdir(),'tormie-native-chat-tools-'));
  let calls=0;const remote=createServer(async(req,res)=>{
   if(req.method!=='POST'){res.writeHead(405).end();return;}
@@ -24,8 +24,7 @@ export async function chatToolsFixture(respond) {
  const remoteURL=`http://127.0.0.1:${remote.address().port}/mcp`;
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
  config.connections={timeout_ms:2000,test_network:{allow_loopback:true}};
- // Use the service input budget for the built-in tools enabled at registration.
- config.ai={...config.ai,enabled:true,base_url:'https://synthetic-provider.invalid/v1',model:'synthetic',key:'synthetic-provider-only',output_tokens:128,timeout_ms:5000};
+ config.ai={...config.ai,enabled:true,base_url:'https://synthetic-provider.invalid/v1',model:'synthetic',key:'synthetic-provider-only',input_budget:options.input_budget??config.ai.input_budget,output_tokens:options.output_tokens??128,timeout_ms:5000};
  const call=(name,args)=>({content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}]});
  const app=createApplication({config,fetchImpl:async(url,options)=>{
   if(!String(url).startsWith('https://synthetic-provider.invalid/'))return fetch(url,options);

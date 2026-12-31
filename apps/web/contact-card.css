@@ -16,6 +16,7 @@
 .people-card details label {margin-top:8px}
 .people-card summary {cursor:pointer;font-weight:500}
 .people-card input,.people-card textarea {padding:8px 10px;background:Canvas;color:inherit;border-radius:8px;box-sizing:border-box;width:100%;font:inherit;font-size:15px;border:1px solid color-mix(in srgb,currentColor 19%, transparent)}
+.people-card footer .people-spacer {flex:1 1 auto}
 .people-card footer {gap:6px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);padding-top:12px}
 .people-card footer button {font:inherit;font-weight:500;font-size:13px;color:inherit;min-height:36px;border:0;background:transparent;padding:6px 9px;cursor:pointer;border-radius:9px}
 .people-card footer button:first-child {margin-right:auto}
