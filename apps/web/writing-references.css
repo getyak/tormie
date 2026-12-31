@@ -148,3 +148,9 @@ html.native .writing-references-root {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+@media (pointer: coarse) {
+  .writing-references-root :is(input, button) { min-height: 44px; }
+  .writing-references-root .writing-references-entry > .icon-button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .writing-references-root .writing-references-close { min-width: 44px; padding-inline: 10px; }
+}

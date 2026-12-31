@@ -125,6 +125,9 @@ import Foundation
     precondition(RecordSearchHit.local([explicitPlanned, explicitOther], query: "2026-12-25 露营", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["explicit-planned"])
     precondition(RecordSearchHit.local([explicitPlanned], query: "2026-12-25 滑雪", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).isEmpty)
     precondition(RecordSearchHit.local([explicitToday], query: "2026年12月 预算", filter: .init(), cutoff: nil, excluding: [], calendar: localCalendar, now: localNow).map(\.id) == ["explicit-today"])
+    let wide = ServiceRecord(id: "wide", text: "年度清单\nＡＢＣ 合成记录", kind: "text", capturedAt: date, version: 1)
+    precondition(RecordSearchHit.local([wide], query: "abc", filter: .init(), cutoff: nil, excluding: []).map(\.id) == ["wide"])
+    precondition(RecordSearchHit(wide, query: "abc").excerpt?.contains("ＡＢＣ") == true)
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 

@@ -89,3 +89,17 @@
 @media (prefers-color-scheme: light) {
   .record-trash-page header p, .record-trash-dialog header p, .record-trash-summary [data-trash-count], .record-trash-empty { color: #5f6d63; }
 }
+
+@media (pointer: coarse) {
+  .record-trash-page button, .record-trash-dialog button,
+  .record-trash-page select, .record-trash-dialog select { min-width: 44px; min-height: 44px; }
+  .record-trash-notice button { min-height: 44px; }
+  .record-trash-search { height: auto; min-height: 44px; }
+  .record-trash-search input { min-height: 44px; }
+  .record-trash-types button { min-height: 44px; }
+  .record-trash-select > select,
+  .record-trash-sort > select { height: 44px; min-height: 44px; }
+  .record-trash-summary { min-height: 44px; }
+  .record-trash-summary [data-trash-clear] { min-height: 44px; }
+  .record-trash-empty > button { min-height: 44px; }
+}
