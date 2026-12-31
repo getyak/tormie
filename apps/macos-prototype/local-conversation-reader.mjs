@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs';
-import {digest,fault,historyQueryPlan,historyTextMatch,historyRangeBounds,messagePreview,pageContext,preview,unique,validExcerpt,withinHistoryRange} from './conversation-contract.mjs';
+import {digest,fault,historyQueryPlan,historyTextMatch,historyRangeBounds,historySearchScope,messagePreview,pageContext,preview,unique,validExcerpt,withinHistoryRange} from './conversation-contract.mjs';
 // Packaged builds put shared desktop assets inside prototype/web.
 const desktopRoot=existsSync(new URL('./web/desktop-assets.json',import.meta.url))?'./web/':'../web/';
 const {conceptQuery,conceptTextMatches}=await import(new URL(desktopRoot+'retrieval-concepts.mjs',import.meta.url));
@@ -77,9 +77,10 @@ export function validateLocalReference(store,ref,visited){
 }
 export function readLocalConversationTool(store,name,args={}, {fence}={}){
  const owner=JSON.stringify([store.directory||'',store.data.owner?.origin,store.data.owner?.id]);
- const {op,after,append,result,resumeAfter}=pageContext(owner,name,args,'local',JSON.stringify(['thread-position-v1',fence||{}]));
- const plan=historyQueryPlan(args.query||''),query=plan.literal,concept=query?conceptQuery(query):null;
- const bounds=historyRangeBounds(args),dated=bounds.since!==null||bounds.until!==null,inRange=timestamp=>withinHistoryRange(timestamp,bounds);
+ const searchScope=historySearchScope(args);
+ const {op,after,append,result,resumeAfter}=pageContext(owner,name,args,'local',JSON.stringify(['thread-position-v1',fence||{},searchScope.query,searchScope.since??'',searchScope.until??'']));
+ const plan=historyQueryPlan(searchScope.query),query=plan.literal,concept=query?conceptQuery(query):null;
+ const bounds=historyRangeBounds(searchScope),dated=bounds.since!==null||bounds.until!==null,inRange=timestamp=>withinHistoryRange(timestamp,bounds);
  let remaining=128,last;
  function visit(position){
   if(remaining===0){resumeAfter(last);return false;}

@@ -174,6 +174,10 @@ try {
         { id: 't2', agentId: 'pi', title: '健康安排', messages: [
           { id: 'u3', role: 'user', status: 'complete', text: '最近总是失眠，晚上睡不好。', at: '2027-01-20T10:00:00Z' },
         ] },
+        { id: 't3', agentId: 'pi', title: '規劃討論', messages: [
+          { id: 'u4', role: 'user', status: 'complete', text: 'Synthetic 最近討論規劃與行程。', at: new Date(Date.now() - 3600_000).toISOString() },
+          { id: 'u5', role: 'user', status: 'complete', text: 'Synthetic 早期討論規劃與行程。', at: new Date(Date.now() - 15 * 86400000).toISOString() },
+        ] },
       ]
     }
   };
@@ -183,9 +187,17 @@ try {
     { query: '渡轮', expected: ['u2'] },
     { query: 'budgeting coffee', expected: [] },
     { query: undefined, since: '2027-01-01T00:00:00Z', until: '2027-02-01T00:00:00Z', expected: ['u1', 'u3'] },
+    { query: '最近7天 规划', timezone: 'UTC', expected: ['u4'] },
+    { query: '最近7天 雪山', timezone: 'UTC', expected: [] },
   ];
   const localConversations = lane('local.conversations', localCases, row => {
-    const args = row.query ? { query: row.query, limit: 10 } : { since: row.since, until: row.until, limit: 10 };
+    const args = {
+      limit: 10,
+      ...(row.query !== undefined ? { query: row.query } : {}),
+      ...(row.timezone ? { timezone: row.timezone } : {}),
+      ...(row.since ? { since: row.since } : {}),
+      ...(row.until ? { until: row.until } : {}),
+    };
     return readLocalConversationTool(historyStore, 'tormie_conversations_search', args).matches.map(item => item.message_id).filter(Boolean);
   }, row => row.expected);
 

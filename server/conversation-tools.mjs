@@ -1,4 +1,4 @@
-import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,historyRangeBounds,messagePreview,pageContext,preview,withinHistoryRange} from '../packages/conversation-tools/contract.mjs';
+import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,historyRangeBounds,historySearchScope,messagePreview,pageContext,preview,withinHistoryRange} from '../packages/conversation-tools/contract.mjs';
 import {aliasQueryPlan,conceptQuery,matchConceptLayer} from './card-search.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
@@ -90,12 +90,13 @@ export class ConversationTools {
  }
  execute(user,name,args={}, {scopes=historyScopes,fence,generation=0,context}={}){
   if(!scopes.includes('messages:read'))fail(403,'scope_denied','Reading conversations requires history access.');
+  const searchScope=historySearchScope(args);
   let page;
-  try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision]));}
+  try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision,searchScope.query,searchScope.since??'',searchScope.until??'']));}
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
-  const plans=this.historyQueryPlans(user,args.query||'');
-  const concept=args.query?conceptQuery(args.query):null;
+  const plans=this.historyQueryPlans(user,searchScope.query);
+  const concept=searchScope.query?conceptQuery(searchScope.query):null;
   const matchQuery=text=>{
    const match=this.historyQueryMatch(text,plans);
    if(match)return match;
@@ -105,7 +106,7 @@ export class ConversationTools {
    const position=conceptMatch.matches?.[0]?.range_codepoints?.[0];
    return {position:Number.isInteger(position)?position:0,kind:'concept'};
   };
-  const bounds=historyRangeBounds(args), dated=bounds.since!==null||bounds.until!==null;
+  const bounds=historyRangeBounds(searchScope), dated=bounds.since!==null||bounds.until!==null;
   const inRange=timestamp=>withinHistoryRange(timestamp,bounds);
   // Advance over rejected rows too so a sparse archive cannot monopolize a request.
   let remaining=128,lastScanned;
@@ -120,7 +121,7 @@ export class ConversationTools {
     WHERE c.user_id=? AND c.rowid<? ORDER BY c.rowid DESC`);
    for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER)){
     if(!canScan(0,row.seq))return result;
-    if(dated||row.kind==='feedback'||args.query&&!matchQuery(row.title)||context?.excluded_conversations?.includes(row.id))continue;
+    if(dated||row.kind==='feedback'||searchScope.query&&!matchQuery(row.title)||context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
@@ -140,7 +141,7 @@ export class ConversationTools {
    if(!canScan(1,row.seq))return result;
    if(dated&&!inRange(row.created_at))continue;
    let matchPosition=0;
-   if(args.query){
+   if(searchScope.query){
     const match=matchQuery(row.text);
     if(!match||row.status!=='complete'||row.conversation_kind==='feedback')continue;
     matchPosition=match.position;
