@@ -82,8 +82,8 @@ const englishDayBeforePattern = /\b(?:the\s+)?day\s+before\s+yesterday(?:\s+(?:m
 // its suffix would turn a range, decimal or malformed count into a different day.
 const chineseDaysAgoPattern = /(?<![0-9零〇一二两兩三四五六七八九十百千万萬亿億])([0-9零〇一二两兩三四五六七八九十百千万萬亿億]+)天前/gu;
 const englishDaysAgoPattern = /\b([0-9]+)\s+days?\s+ago\b/giu;
-const approximateOrSigned = /(?:[+\-−–—~～负負几幾]|(?<![纽紐])[约約]|大概|大約|大约|\b(?:about|around|roughly|approximately|minus))\s*$/iu;
-const partialCount = /(?:\.$|[零〇一二两兩三四五六七八九十百千0-9](?:\s+|\s*(?:或|、|和|至|到|点|點|[.,/⁄]|to|or|and)\s*)$)/iu;
+const approximateOrSigned = /(?:[+\-−–—~～负負几幾]|(?<!\p{L})[约約]|大概|大約|大约|\b(?:about|around|roughly|approximately|minus))\s*$/iu;
+const partialCount = /(?:\.$|[零〇一二两兩三四五六七八九十百千0-9]\s*(?:或|、|和|至|到|点|點|[.,/⁄]|to|through|or|and)\s*$)/iu;
 
 function dayCount(value) {
   if (/^[1-9]\d{0,3}$/.test(value)) return Number(value);
@@ -175,7 +175,10 @@ export function parseRelativeTimeQuery(query, { acceptedAt = Date.now(), timeZon
     for (const match of daysAgoMatches) {
       if (!match[0]) continue;
       const prefix = normalized.slice(0, match.index);
-      if (approximateOrSigned.test(prefix) || partialCount.test(prefix)) continue;
+      // Reject a split thousands group (1 200), but keep numbered terms
+      // such as "iPhone 17" when the following count is an independent clue.
+      const splitThousands = /^\d{3}$/.test(match[1]) && /\b\d{1,3}\s+$/u.test(prefix);
+      if (approximateOrSigned.test(prefix) || partialCount.test(prefix) || splitThousands) continue;
       const days = dayCount(match[1]);
       if (!Number.isInteger(days) || days < 1 || days > 3660) continue;
       const date = calendarShift(today, -days);
