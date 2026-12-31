@@ -289,6 +289,23 @@ test('auto and hybrid search match saved place associations without widening lit
   assert.ok(refreshed.items.some(item => item.ref.record_id === later.id && item.match_kind === 'place'));
 });
 
+test('auto and hybrid search match capture place metadata and place-plus-content clues', t => {
+  const f = fixture(t);
+  const typed = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } });
+  const selected = f.add('傍晚沿着堤岸散步。', { meta: { capture_context: { selected_place: { id: 'osm:node/77', label: '云栖公园', detail: '湖畔步道', category: 'park', aliases: ['云栖绿地'], latitude: 31.2, longitude: 121.4, precision: 'place' } } } });
+  const city = f.add('临时出差行程。', { meta: { capture_context: { place: { city: '杭州', district: '西湖区' } } } });
+  const peer = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } }, f.other.id);
+  const found = (query, mode = 'auto') => f.run('tormie_notes_search', { query, mode }, { budget: 10000 }).items.map(item => item.ref.record_id);
+  assert.ok(found('老码头').includes(typed.id));
+  assert.ok(found('老码头 见闻').includes(typed.id));
+  assert.equal(found('老码头 见闻').includes(peer.id), false);
+  assert.ok(found('湖畔步道').includes(selected.id));
+  assert.ok(found('park').includes(selected.id));
+  assert.ok(found('杭州 出差').includes(city.id));
+  assert.ok(found('云栖绿地 散步', 'hybrid').includes(selected.id));
+  assert.equal(found('老码头', 'literal').length, 0);
+});
+
 test('relative capture ranges resolve deterministic local calendar windows and reject ambiguous combinations', t => {
   const f = fixture(t);
   const at = Date.parse('2026-12-31T12:00:00Z');
