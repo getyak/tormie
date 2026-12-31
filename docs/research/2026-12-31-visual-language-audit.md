@@ -171,3 +171,15 @@ A second pass covered the secondary flows left open above.
 - **Memory empty states.** The Library Memory empty and search-empty views showed only a centered serif question and one line of guidance, unlike Collections, Places, Trash, Search and Spaces which lead with a rounded icon tile. Both Memory states now include the same 43px rounded mark: an insight sparkle for no memories and a search glyph for no matches, built from `--library-surface` / `--library-accent` tokens (light `#f2f4ef` / `#3e6650`, dark `#26382e` / `#9cc9a8`) with a 14px bottom margin.
 - **Trash item audit.** A delete/restore round trip with one synthetic note confirmed populated Trash items and the deletion notice pass contrast and overflow checks in light and dark before restoring the synthetic data.
 - **Verification.** `tests/web/personal-memory.test.cjs` now asserts the 43px mark on the empty state; the targeted Library Memory test passes 1/1 and local 1440px light/dark captures were reviewed.
+
+## Coverage confirmations
+
+Additional browser passes with the shared contrast scanner found no new low-contrast text, missing dark surfaces or horizontal overflow:
+
+- Sign-in at 1440px and 390px in light and dark; the serif welcome heading, fields, primary action and paper scene stay consistent.
+- Populated Trash: one synthetic note was created, deleted, reviewed in both themes and restored; item rows, expiry copy, Restore and the deletion notice all passed.
+- All six Agents workspace tabs (Overview, Workspace, Tools, Tasks, Connections, Activity) and all five Connections & Skills tabs (Connect Apps, Connections, Skills, Reference links, Preview) in both themes.
+- Chat Sources and Chat history panels, the emoji shortcut row and its attachment panel; all follow the current theme surface.
+- Library Spaces/Collections/Memory, the Memory add panel, Notes inline edit mode, the capture place picker, mobile Agents / Connections / Trash at 390px and the Calendar day interaction.
+- Dark-mode bright-surface heuristic over Notes, Chat, Calendar, Library, Places and Settings: only the intentional light portrait avatar tiles remain.
+- Placeholder-aware pass over Notes (closed and opened composer), Chat, Library, Places, Settings, Tags, Trash, Share studio, Agents and Connections & Skills: no placeholder below 4.5:1.
