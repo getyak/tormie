@@ -41,7 +41,7 @@ const placeMeta = alias => `CASE WHEN json_valid(${alias}.meta) THEN
   COALESCE(json_extract(${alias}.meta,'$.capture_context.place.district'),'') || char(10) ||
   COALESCE((SELECT group_concat(item.value,char(10)) FROM json_each(${alias}.meta,'$.capture_context.selected_place.aliases') item WHERE item.type='text'),'')
   ELSE '' END`;
-const searchPlace = alias => `tormie_search_fold(
+export const notePlaceTextSQL = alias => `tormie_search_fold(
   (CASE WHEN NOT EXISTS (SELECT 1 FROM record_places captured WHERE captured.user_id=${alias}.user_id AND captured.record_id=${alias}.id AND captured.role='captured')
     THEN ${placeMeta(alias)} ELSE '' END)
   || char(10) ||
@@ -168,7 +168,7 @@ export function flushNoteIndex(store, user) {
     const transcript = searchTranscript('r');
     const tags = "tormie_search_fold(COALESCE((SELECT group_concat(value,char(10)) FROM json_each(r.tags)),''))";
     const assets = searchAssets('r');
-    const place = searchPlace('r');
+    const place = notePlaceTextSQL('r');
     db.prepare(`INSERT INTO note_fulltext(record_id,user_id,body,transcript,tags,assets,place,han_pairs)
       SELECT r.id,r.user_id,${body},${transcript},${tags},${assets},${place},tormie_search_han(${body}||char(10)||${transcript}||char(10)||${tags}||char(10)||${assets}||char(10)||${place})
       FROM note_fulltext_pending p JOIN records r ON r.id=p.record_id AND r.user_id=p.user_id ${where}`).run(...params);
@@ -201,11 +201,11 @@ function noteFeedTextCore(store, user, query, { spelling = true, indexed = true,
   const check = (term, tolerance) => {
     const parts = [`instr(${searchBody('records')},?)>0`, `instr(${searchTranscript('records')},?)>0`,
       `instr(${searchAssets('records')},?)>0`, `EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0)`];
-    if (includePlaces) parts.push(`instr(${searchPlace('records')},?)>0`);
+    if (includePlaces) parts.push(`instr(${notePlaceTextSQL('records')},?)>0`);
     if (tolerance) {
       parts.push(`tormie_search_spelling(records.text,?)`, `tormie_search_spelling(json_extract(records.meta,'$.transcript.text'),?)`,
         `tormie_search_spelling(${searchAssets('records')},?)`, `EXISTS(SELECT 1 FROM json_each(records.tags) WHERE tormie_search_spelling(value,?))`);
-      if (includePlaces) parts.push(`tormie_search_spelling(${searchPlace('records')},?)`);
+      if (includePlaces) parts.push(`tormie_search_spelling(${notePlaceTextSQL('records')},?)`);
     }
     return { sql: '(' + parts.join(' OR ') + ')', count: parts.length };
   };
@@ -248,7 +248,7 @@ export function noteFeedTextFilter(store, user, query, options = {}) {
 }
 
 export function noteFeedConceptFilter(concept, { includePlaces = true } = {}) {
-  const place = includePlaces ? ` || char(10) || ${searchPlace('records')}` : '';
+  const place = includePlaces ? ` || char(10) || ${notePlaceTextSQL('records')}` : '';
   const haystack = `(${searchBody('records')} || char(10) || ${searchTranscript('records')} || char(10) || ${searchAssets('records')}${place} || char(10) || COALESCE((SELECT group_concat(value,char(10)) FROM json_each(records.tags)),''))`;
   return { where: `tormie_search_concept(${haystack}, ?)`, parameters: [JSON.stringify(concept)] };
 }
