@@ -124,6 +124,21 @@
 .voice-saved .voice-options>summary:hover { background: var(--voice-track); }
 .voice-saved .voice-media-status { margin: 2px 0; }
 .voice-saved :focus-visible { outline-color: var(--voice-wave-played); }
+
+@media (prefers-color-scheme: dark) {
+  .voice-player:not(.voice-saved) { color: var(--mac-secondary, #aab6aa); }
+  .voice-layer { color: var(--mac-secondary, #aab6aa); }
+  .voice-play, .voice-wave-retry, .voice-processing button { color: var(--voice-wave-played, #a4d6ba); }
+  .voice-options > summary { color: var(--mac-secondary, #aab6aa); }
+  .voice-hoverhead { background: var(--mac-secondary, #aab6aa); }
+  .voice-playhead { background: var(--voice-wave-played, #a4d6ba); }
+  .voice-preview { background: var(--mac-paper, #202821); color: var(--mac-ink, #eef2ea); box-shadow: 0 2px 8px #00000055; }
+  .voice-processing button:disabled { color: var(--mac-secondary, #aab6aa); }
+  .voice-player :focus-visible { outline-color: var(--mac-focus, #a6cfb3); }
+  .voice-options-actions > button { color: var(--voice-wave-played, #a4d6ba); }
+  .voice-transcript-editor textarea { background: var(--mac-paper, #202821); color: var(--mac-ink, #eef2ea); border-color: var(--mac-line, #343f37); }
+}
+
 @container voice (max-width: 360px) {
   .voice-saved .voice-controls { gap: 4px; }
   .voice-saved .voice-time { font-size: 11px; }

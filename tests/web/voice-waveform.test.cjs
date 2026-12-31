@@ -199,3 +199,26 @@ test('a saved note keeps one custom transport through missing, failed and recove
  await card.locator('[data-waveform=complete]').waitFor();await check();
  assert.deepEqual(await page.evaluate(()=>[original.currentTime,original.playbackRate,loads,plays,attempts]),[5,1.25,1,1,2]);
 });
+
+test('saved voice player and its options follow dark appearance', async t => {
+  const page = await player(t);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => { document.documentElement.style.colorScheme = 'dark'; });
+  const colors = await page.evaluate(() => {
+    const root = document.querySelector('.voice-player');
+    const menu = document.createElement('div');
+    menu.className = 'voice-options-actions';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Remove audio';
+    menu.append(button);
+    root.append(menu);
+    const style = selector => getComputedStyle(root.querySelector(selector)).color;
+    return { play: style('.voice-play'), time: style('.voice-time'), wave: style('.voice-wave-unplayed'), played: style('.voice-wave-played'), option: getComputedStyle(button).color };
+  });
+  assert.equal(colors.play, 'rgb(164, 214, 186)');
+  assert.equal(colors.time, 'rgb(179, 197, 188)');
+  assert.equal(colors.wave, 'rgb(128, 149, 139)');
+  assert.equal(colors.played, 'rgb(164, 214, 186)');
+  assert.equal(colors.option, 'rgb(164, 214, 186)');
+});
