@@ -1,4 +1,5 @@
 import {escapeHTML as esc} from './api.mjs';
+import {simplifyChinese} from './retrieval-simplified.mjs';
 import {activeTranslator,documentLanguage} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 
@@ -20,8 +21,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
   let credential;
   const live=()=>current()&&!signal.aborted;
   const textMatches=(...values)=>{
-    const q=query.normalize('NFKC').toLowerCase().trim();
-    return !q||values.some(value=>String(value??'').normalize('NFKC').toLowerCase().includes(q));
+    const q=simplifyChinese(query.normalize('NFKC').toLowerCase().trim());
+    return !q||values.some(value=>simplifyChinese(String(value??'').normalize('NFKC').toLowerCase()).includes(q));
   };
   const historyWork=()=>!!(state?.history?.queued||state?.history?.processing);
   const request=(body,path='')=>call('/personal-memory'+path,{signal,...(body?{method:'POST',body}:{})});

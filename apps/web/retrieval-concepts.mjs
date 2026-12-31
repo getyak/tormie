@@ -1,7 +1,8 @@
 // Pure shared concept vocabulary for the service, CLI/MCP and desktop clients.
-// Keep this module leaf: shared-domain delivery checks require no imports or DOM.
+// Only import registered shared-domain modules; keep DOM out of this module.
+import { simplifyChinese } from './retrieval-simplified.mjs';
 
-const foldCardText = value => String(value).normalize('NFKC').toLowerCase();
+const foldCardText = value => simplifyChinese(String(value).normalize('NFKC').toLowerCase());
 // Keep segmentation in sync with note-filter-terms.mjs.
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 const navigationWords = new Set(['我', '我想', '想', '的', '了', '在', '和', '与', '关于', '请', '帮', '帮我', '找', '一下', '笔记', '卡片', '搜', '搜索', '查找', '找到', '哪些', '什么', '有没有', '一下子',

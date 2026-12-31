@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './store.mjs';
 import {libraryNameKey, anonymousPerson} from './library-types.mjs';
+import {simplifyChinese} from '../apps/web/retrieval-simplified.mjs';
 
 const short=z.string().trim().max(160);
 // One editable memory per person. Keep the v1 notes key for existing
@@ -44,7 +45,7 @@ const parse=(schema,value)=>{const result=schema.safeParse(value);if(!result.suc
 const identity=row=>({id:row.id,revision:row.revision,title:row.title});
 const matches=(row,expected)=>row&&row.id===expected.id&&row.revision===expected.revision;
 const summary=p=>[p.relationship,p.company,p.alias,p.notes,p.phone,p.email,...p.tags].filter(Boolean).join(' · ').slice(0,600)||p.name;
-const foldText=value=>String(value||'').normalize('NFKC').toLowerCase();
+const foldText=value=>simplifyChinese(String(value||'').normalize('NFKC').toLowerCase());
 const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 function termMatcher(term){
   const value=foldText(term);

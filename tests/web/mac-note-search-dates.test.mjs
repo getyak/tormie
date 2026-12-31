@@ -122,3 +122,21 @@ test('Mac search resolves relative time clues and strips them from content match
  assert.equal(highlightedParts(records[0].text,'上周 海边',{timeZone:'UTC',now}).match,'海边');
  assert.deepEqual(searchHit(records[2],'昨天',{timeZone:'UTC',now}),{title:'昨天去了图书馆。'});
 });
+
+test('Mac search folds traditional and simplified Chinese together',()=>{
+ const records=[
+  {id:'trad',text:'整理記憶卡備份。',captured_at:'2026-12-30T10:00:00Z'},
+  {id:'simp',text:'整理记忆卡备份。',captured_at:'2026-12-30T11:00:00Z'},
+  {id:'budget',text:'年度預算表。',captured_at:'2026-12-30T12:00:00Z'},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'记忆卡'}).map(record=>record.id).sort(),['simp','trad']);
+ assert.deepEqual(searchRecords(records,{query:'記憶卡'}).map(record=>record.id).sort(),['simp','trad']);
+ assert.deepEqual(searchRecords(records,{query:'budgeting'}).map(record=>record.id),['budget']);
+ const note={id:'long',text:'週末記錄\n整理記憶卡備份。'};
+ assert.deepEqual(searchHit(records[0],'记忆卡'),{title:'整理記憶卡備份。'});
+ const hit=searchHit(note,'记忆卡');
+ assert.equal(hit.title,'週末記錄');
+ assert.match(hit.excerpt,/記憶卡/);
+ assert.equal(highlightedParts(note.text,'记忆卡').match,'記憶卡');
+ assert.equal(highlightedParts('年度預算表。','budgeting').match,'預算');
+});

@@ -28,6 +28,7 @@ const SHARED_DOMAIN = [
   'record-text-layer.mjs',
   'reply-excerpt.mjs',
   'retrieval-concepts.mjs',
+  'retrieval-simplified.mjs',
   'retrieval-time.mjs',
 ];
 const DOM_API = /\b(?:document|window|navigator|HTMLElement|localStorage|sessionStorage|indexedDB|MutationObserver|ResizeObserver|requestAnimationFrame|cancelAnimationFrame|getComputedStyle|matchMedia)\b/;
@@ -69,7 +70,11 @@ test('service and package imports resolve only to pure shared domain modules', a
   for (const name of SHARED_DOMAIN) {
     const source = await readFile(web(name), 'utf8');
     assert.doesNotMatch(sharedCode(source), DOM_API, name + ' must keep DOM work out of shared functions');
-    assert.doesNotMatch(source, /\bimport\s*\(|\bfrom\s+['"]|\bimport\s+['"]/, name + ' must stay a leaf shared module');
+    assert.doesNotMatch(source, /\bimport\s*\(|\bimport\s+['"]/, name + ' must use static shared imports only');
+    for (const match of source.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) {
+      assert.match(match[1], /^\.\/[a-z0-9-]+\.mjs$/u, name + ' must import only sibling shared modules');
+      assert.ok(SHARED_DOMAIN.includes(match[1].slice(2)), name + ' imports unregistered shared module ' + match[1]);
+    }
   }
 });
 

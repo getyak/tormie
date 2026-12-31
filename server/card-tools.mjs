@@ -9,7 +9,7 @@ import {evaluateNotes} from './note-eval.mjs';
 import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance, aliasQueryPlan } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
-import { relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
+import { foldCardText, relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
 import { mediaCondition, mediaQueryKind, matchesMedia, mixedMediaQuery } from './media-query.mjs';
 import { foldPlace } from './place-search.mjs';
 import { parseRelativeTimeQuery, validTimeZone } from '../apps/web/retrieval-time.mjs';
@@ -44,7 +44,7 @@ function boundedExcerpt(text, offset, length, supplementary) {
   const selection = points(text.slice(start, end));
   return count => selection.slice(0, count).join('');
 }
-const fold = value => String(value).normalize('NFKC').toLowerCase();
+const fold = foldCardText;
 const recordIdentity = value => `${value.record_id}:${value.version}`;
 const identity = value => `${recordIdentity(value)}:${value.coordinate ?? 'default'}`;
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;

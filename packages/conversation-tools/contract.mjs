@@ -1,5 +1,6 @@
 // Shared by the account executor and the local-only desktop reader.
 import {createHash} from 'node:crypto';
+import {simplifyChinese} from '../../apps/web/retrieval-simplified.mjs';
 
 const string={type:'string',minLength:1,maxLength:256};
 const paging={limit:{type:'integer',minimum:1,maximum:20},cursor:{type:'string',maxLength:1024}};
@@ -10,7 +11,7 @@ const searchSegments=new Intl.Segmenter('zh',{granularity:'word'});
 const searchFillers=new Set(['我','你','他','她','它','我们','你们','他们','的','了','在','和','与','关于','请','帮','帮我','找','找找','查','查查','查一下','搜','搜一下','搜索','查找','之前','上次','说的','聊的','讲的','说过的','聊过的','刚才','以前','那个','这个','那','这','时候','聊','聊过','说过','说','提过','提到','讨论','记录','消息','聊天','对话','会话','the','a','an','my','me','i','about','what','did','do','you','we','said','say','talk','talked','chat','on','in','of','to','and','or','for']);
 // Literal phrases win. Otherwise all meaningful query terms must occur.
 export function historyQueryPlan(query){
- const literal=String(query||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+ const literal=simplifyChinese(String(query||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim());
  if(!literal)return {literal:'',terms:[]};
  const raw=[...new Set([...searchSegments.segment(literal)].filter(part=>part.isWordLike).map(part=>part.segment))];
  const filtered=raw.filter(term=>!searchFillers.has(term));
@@ -22,7 +23,7 @@ export function historyQueryPlan(query){
 }
 export function historyTextMatch(text,plan){
  if(!plan?.literal)return {position:0,kind:'all'};
- const source=String(text??''),folded=source.normalize('NFKC').toLowerCase();
+ const source=String(text??''),folded=simplifyChinese(source.normalize('NFKC').toLowerCase());
  const position=index=>folded.length===source.length?Array.from(source.slice(0,index)).length:0;
  const literal=folded.indexOf(plan.literal);
  if(literal>=0)return {position:position(literal),kind:'literal'};

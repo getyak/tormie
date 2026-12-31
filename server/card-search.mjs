@@ -1,5 +1,6 @@
 import { foldCardText, noteFilterTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
 import { latinAlias, aliasPattern, conceptQuery } from '../apps/web/retrieval-concepts.mjs';
+import { simplifyChinese } from '../apps/web/retrieval-simplified.mjs';
 export { foldCardText, noteFilterTerms, conceptQuery };
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
@@ -30,7 +31,27 @@ function view(text) {
     for (let i = 0; i < char.toLowerCase().length; i++) { lowerStarts.push(starts[index]); lowerEnds.push(ends[index + char.length - 1]); }
     index += char.length;
   }
-  return { normalized: normalized.toLowerCase(), starts: lowerStarts, ends: lowerEnds };
+  const lowered = normalized.toLowerCase();
+  const simplified = simplifyChinese(lowered);
+  if (simplified === lowered) return { normalized: lowered, starts: lowerStarts, ends: lowerEnds };
+  const sourceCharStarts = [], sourceCharEnds = [];
+  for (let offset = 0; offset < lowered.length;) {
+    const length = lowered.codePointAt(offset) > 0xffff ? 2 : 1;
+    sourceCharStarts.push(lowerStarts[offset]);
+    sourceCharEnds.push(lowerEnds[offset + length - 1]);
+    offset += length;
+  }
+  const outputChars = Array.from(simplified);
+  if (outputChars.length !== sourceCharStarts.length) return { normalized: simplified, starts: [], ends: [] };
+  const simplifiedStarts = [], simplifiedEnds = [];
+  for (let position = 0; position < outputChars.length; position++) {
+    const length = outputChars[position].codePointAt(0) > 0xffff ? 2 : 1;
+    for (let unit = 0; unit < length; unit++) {
+      simplifiedStarts.push(sourceCharStarts[position]);
+      simplifiedEnds.push(sourceCharEnds[position]);
+    }
+  }
+  return { normalized: simplified, starts: simplifiedStarts, ends: simplifiedEnds };
 }
 export function prepareCardQuery(query, mode = 'auto') {
   const literal = [...new Set(foldCardText(query).trim().split(/\s+/u).filter(Boolean))];
@@ -95,9 +116,9 @@ function matchTerm(text, term, field, fuzzy, tag, wholeWord = false) {
   const at = find(normalized);
   if (at >= 0) {
     let range;
-    if (text.normalize('NFKC') === text && normalized.length === text.length) {
-      const start = [...text.slice(0, at)].length;
-      range = [start, start + [...text.slice(at, at + term.length)].length];
+    if (text.normalize('NFKC') === text && [...normalized].length === [...text].length) {
+      const start = [...normalized.slice(0, at)].length;
+      range = [start, start + [...normalized.slice(at, at + term.length)].length];
     } else {
       const mapped = view(text), start = find(mapped.normalized);
       if (start < 0) return null;

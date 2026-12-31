@@ -51,6 +51,8 @@ try {
   const clueNow = Date.now();
   const recentClue = add('recentClue', '周末海边看潮。', { captured_at: new Date(clueNow - 3600_000).toISOString() });
   const oldClue = add('oldClue', '周末海边看潮。', { captured_at: new Date(clueNow - 15 * 86400000).toISOString() });
+  const traditionalCard = add('traditionalCard', '整理記憶卡備份。');
+  const simplifiedCard = add('simplifiedCard', '整理记忆卡备份。');
 
   const contacts = store.library.contacts;
   store.library.collections.settings(owner, { mode: 'read' });
@@ -117,7 +119,8 @@ try {
     { type: '负例锚点', query: 'budgeting coffee', expected: [] },
     { type: '歧义别名', query: '小满 胶片', expected: [] },
     { type: '其他账号', query: '隔壁账号标记', expected: [] },
-    { type: '时间线索', query: '最近7天 海边', expected: ['recentClue'] }
+    { type: '时间线索', query: '最近7天 海边', expected: ['recentClue'] },
+    { type: '繁简', query: '记忆卡', expected: ['traditionalCard', 'simplifiedCard'] }
   ];
   const noteLiteral = lane('notes.literal', noteCases, row => labelSearch(row.query, 'literal', row.filters ? { filters: row.filters } : {}), row => row.expected);
   const noteAuto = lane('notes.auto', noteCases, row => labelSearch(row.query, 'auto', row.filters ? { filters: row.filters } : {}), row => row.expected);
@@ -131,7 +134,8 @@ try {
     { query: 'moving house', expected: ['move'] },
     { query: 'ferry delay', expected: ['ferry'] },
     { query: 'budgeting coffee', expected: [] },
-    { query: '最近7天 海边', expected: ['recentClue'] }
+    { query: '最近7天 海边', expected: ['recentClue'] },
+    { query: '記憶卡', expected: ['traditionalCard', 'simplifiedCard'] }
   ];
   const listKeyword = lane('list.keywords', listCases, row => store.listRecords(owner, { q: row.query, match: 'keywords', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
   const listLiteral = lane('list.literal', listCases, row => store.listRecords(owner, { q: row.query, match: 'literal', limit: 20 }).records.map(record => notes.get(record.id)).filter(Boolean), row => row.expected);
@@ -194,6 +198,8 @@ try {
     { id: 'o6', text: '出差整理材料。', meta: { capture_context: { place: { city: '临川', district: '东湖区' } } } },
     { id: 'o7', text: '周末海边看潮。', captured_at: new Date(Date.now() - 3600_000).toISOString() },
     { id: 'o8', text: '周末海边看潮。', captured_at: new Date(Date.now() - 15 * 86400000).toISOString() },
+    { id: 'o9', text: '整理記憶卡備份。' },
+    { id: 'o10', text: '整理记忆卡备份。' },
   ];
   const offlineCases = [
     { query: '预算报告', expected: ['o2'] },
@@ -210,6 +216,8 @@ try {
     { query: '临川 预算', expected: [] },
     { query: '最近7天 海边', expected: ['o7'] },
     { query: '最近7天 雪山', expected: [] },
+    { query: '记忆卡', expected: ['o9', 'o10'] },
+    { query: '記憶卡', expected: ['o9', 'o10'] },
   ];
   const macOffline = lane('mac.offline', offlineCases, row => searchRecords(offlineRecords, { query: row.query }).map(record => record.id), row => row.expected);
   const timeRange = lane('conversations.time_window', [{ query: 'budgeting', expected: ['u1'] }], row => {

@@ -100,6 +100,26 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
     conceptTextMatches(searchFieldTexts(record).join('\n'), [], concept));
 }
 
+const foldedCandidates = contentQuery => {
+  const normalized = String(contentQuery || '');
+  if (!normalized) return [];
+  const concept = conceptQuery(normalized);
+  return [...new Set([normalized, ...noteFilterTerms(normalized), ...(concept ? [...concept.groups.flat(), ...concept.primary] : [])]
+    .map(value => foldCardText(value)).filter(Boolean))];
+};
+const foldedSpan = (text, candidate) => {
+  const source = String(text ?? ''), folded = foldCardText(source);
+  if (!candidate || !folded) return null;
+  const index = folded.indexOf(candidate);
+  if (index < 0) return null;
+  const sourceChars = Array.from(source), foldedChars = Array.from(folded);
+  if (sourceChars.length !== foldedChars.length) return null;
+  const start = Array.from(folded.slice(0, index)).length;
+  const length = Array.from(folded.slice(index, index + candidate.length)).length;
+  if (!length) return null;
+  return { start, end: start + length, match: sourceChars.slice(start, start + length).join('') };
+};
+
 export function searchHit(record,query,{timeZone=localTimeZone(),now=Date.now()}={}) {
   const firstLine = (record.text || '').slice(0,512).split(/\r?\n/u).find(line=>line.trim());
   const fallback = {text:'Note',photo:'Photo',audio:'Voice',video:'Video',file:'Attachment'};
@@ -112,13 +132,24 @@ export function searchHit(record,query,{timeZone=localTimeZone(),now=Date.now()}
   const transcript = attachedTranscript(record);
   const assetFields = recordAssetTexts(record).map(value => [value, false]);
   const placeFields = recordPlaceTexts(record).map(value => [value, false]);
-  for (const pattern of patterns) for (const [text,isTranscript] of [[record.text,transcriptBody(record)],[transcript,true],...assetFields,...placeFields]) {
+  const fields = [[record.text,transcriptBody(record)],[transcript,true],...assetFields,...placeFields];
+  for (const pattern of patterns) for (const [text,isTranscript] of fields) {
     pattern.lastIndex=0;
     const match = pattern.exec(text || '');
     if (!match) continue;
     if (!isTranscript && pattern.test(title.slice(0,36))) return {title};
     const start = Math.max(0,match.index-25), end = match.index+match[0].length+62;
     const excerpt = (start?'…':'')+text.slice(start,end).replace(/\s+/gu,' ')+(end<text.length?'…':'');
+    return {title,excerpt,transcript:isTranscript};
+  }
+  const candidates = foldedCandidates(contentQuery);
+  for (const candidate of candidates) for (const [text,isTranscript] of fields) {
+    const found = foldedSpan(text, candidate);
+    if (!found) continue;
+    if (!isTranscript && foldCardText(title).includes(candidate)) return {title};
+    const chars = Array.from(text || '');
+    const start = Math.max(0, found.start - 25), end = Math.min(chars.length, found.end + 62);
+    const excerpt = (start ? '…' : '') + chars.slice(start, end).join('').replace(/\s+/gu, ' ') + (end < chars.length ? '…' : '');
     return {title,excerpt,transcript:isTranscript};
   }
   return {title,excerpt:tagsFor(record).find(tag=>patterns.some(pattern=>pattern.test(tag)))};
@@ -130,6 +161,12 @@ export function highlightedParts(text,query,{timeZone=localTimeZone(),now=Date.n
   for(const pattern of contentQuery ? queryPatterns(contentQuery) : []){
     const match=pattern.exec(text);
     if(match) return {before:text.slice(0,match.index),match:match[0],after:text.slice(match.index+match[0].length)};
+  }
+  for (const candidate of foldedCandidates(contentQuery)) {
+    const found = foldedSpan(text, candidate);
+    if (!found) continue;
+    const chars = Array.from(text);
+    return { before: chars.slice(0, found.start).join(''), match: found.match, after: chars.slice(found.end).join('') };
   }
   return {before:text,match:'',after:''};
 }
