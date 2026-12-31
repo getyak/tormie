@@ -242,6 +242,7 @@ Additional browser passes with the shared contrast scanner found no new low-cont
 - Dark-mode bright-surface heuristic over the secondary surfaces (Tags, Agents overview, Trash, Connections & Skills, Help and Share studio): no unintended light panels; the only bright candidates were Library Space/Word cover art, the account portrait and Share studio's theme swatch samples.
 - Dark-mode Settings dialogs (profile, password, credential and delete): profile, password and credential report no unintended bright surfaces; the delete dialog's disabled and enabled danger actions are covered by the twenty-ninth pass.
 - Dark-mode note detail and Edit places dialogs at 1440px: 0 unintended bright panels and 0 horizontal overflow; the Places editor shows only the dark paper surface with light ink.
+- Settings Automations (`capture`) at 1440px dark and Library Collections/Memory tabs: 0 bright-surface candidates, 0 low-contrast text and 0 horizontal overflow.
 - Mobile dark bright-surface heuristic at 390px over Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions: no unintended light panels and no horizontal overflow.
 - 320px secondary pages in light and dark: Notes, Chat, Calendar, Library, Tags, Agents, Trash, Settings and Saved permissions report 0 low-contrast text and 0 horizontal overflow.
 - Films at 320px in light and dark: two-column gallery, 288px Add film form and film detail all report 0 low-contrast text and 0 horizontal overflow.
