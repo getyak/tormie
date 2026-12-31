@@ -247,3 +247,41 @@ test('list keyword concept fallback keeps media and mixed-media constraints', t 
  assert.deepEqual(keyword('语音 budgeting coffee'), []);
  assert.deepEqual(keyword('照片 budgeting'), []);
 });
+
+test('derived attachment text emits asset_text sync changes and deletion events', t => {
+  const { store, user } = fixture(t);
+  const asset = store.createAsset(user, { filename: 'scan.pdf', mimeType: 'application/pdf', bytes: Buffer.from('pdf') });
+  store.saveAssetText(user, asset.id, 'pdf-text', 'Synthetic archived budget text');
+  const before = store.sync(user, '0').changes.filter(change => change.entity === 'asset_text' && change.id === asset.id);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].operation, 'upsert');
+  assert.equal(before[0].data.text, 'Synthetic archived budget text');
+  assert.equal(before[0].data.asset_id, asset.id);
+  assert.equal(before[0].data.user_id, user);
+  const cursor = store.sync(user, '0').cursor;
+  store.deleteAssetText(user, asset.id);
+  const after = store.sync(user, cursor).changes.filter(change => change.entity === 'asset_text' && change.id === asset.id);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].operation, 'delete');
+  assert.equal(after[0].data.text, undefined);
+});
+
+test('existing derived attachment text is backfilled once into the sync stream', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'note-search-asset-sync-'));
+  let store = new Store(directory);
+  t.after(() => { try { store?.close(); } catch {} rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('asset-sync@example.invalid', 'synthetic-password').id;
+  const asset = store.createAsset(user, { filename: 'scan.pdf', mimeType: 'application/pdf', bytes: Buffer.from('pdf') });
+  store.saveAssetText(user, asset.id, 'pdf-text', 'Synthetic backfilled text');
+  store.db.prepare("DELETE FROM note_index_meta WHERE name='asset-text-sync-v1'").run();
+  store.db.prepare("DELETE FROM changes WHERE entity='asset_text'").run();
+  store.close();
+  store = new Store(directory);
+  const first = store.sync(user, '0').changes.filter(change => change.entity === 'asset_text');
+  assert.equal(first.length, 1);
+  assert.equal(first[0].data.text, 'Synthetic backfilled text');
+  assert.equal(first[0].operation, 'upsert');
+  store.close();
+  store = new Store(directory);
+  assert.equal(store.sync(user, '0').changes.filter(change => change.entity === 'asset_text').length, 1);
+});

@@ -1154,16 +1154,23 @@ export class Store {
   }
   saveAssetText(user, assetId, provider, text) {
     const asset = this.asset(user, assetId);
+    const prior = this.db.prepare('SELECT provider,text FROM asset_texts WHERE asset_id=? AND user_id=?').get(asset.id, user);
     this.db.prepare(`INSERT INTO asset_texts(asset_id,user_id,provider,text,updated_at) VALUES(?,?,?,?,?)
       ON CONFLICT(asset_id) DO UPDATE SET provider=excluded.provider,text=excluded.text,updated_at=excluded.updated_at`)
       .run(asset.id, user, provider, text, now());
     this.refreshAssetTextNotes(user, asset.id);
+    if (!prior || prior.provider !== provider || prior.text !== text) {
+      this.event(user, 'asset_text', asset.id, { asset_id: asset.id, user_id: user, provider, text });
+    }
     return { asset_id: asset.id, provider, characters: [...text].length };
   }
   deleteAssetText(user, assetId) {
     const asset = this.asset(user, assetId);
     const result = this.db.prepare('DELETE FROM asset_texts WHERE asset_id=? AND user_id=?').run(asset.id, user);
-    if (result.changes) this.refreshAssetTextNotes(user, asset.id);
+    if (result.changes) {
+      this.refreshAssetTextNotes(user, asset.id);
+      this.event(user, 'asset_text', asset.id, { asset_id: asset.id, user_id: user }, 'delete');
+    }
     return result.changes > 0;
   }
   captureAssetText(user, id, bytes) {

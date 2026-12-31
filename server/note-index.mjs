@@ -109,6 +109,14 @@ export function installNoteIndex(store) {
       `);
       db.prepare('INSERT INTO note_index_meta(name) VALUES(?)').run(speechIndexVersion);
     }
+    const assetTextSync = 'asset-text-sync-v1';
+    if (!db.prepare('SELECT 1 FROM note_index_meta WHERE name=?').get(assetTextSync)) {
+      const insert = db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)');
+      for (const row of db.prepare('SELECT user_id,asset_id,provider,text,updated_at FROM asset_texts ORDER BY user_id,asset_id').all()) {
+        insert.run(row.user_id, 'asset_text', row.asset_id, 'upsert', JSON.stringify({ asset_id: row.asset_id, user_id: row.user_id, provider: row.provider, text: row.text }), row.updated_at);
+      }
+      db.prepare('INSERT INTO note_index_meta(name) VALUES(?)').run(assetTextSync);
+    }
   });
   flushNoteIndex(store);
 }

@@ -442,3 +442,26 @@ test('Mac keeps confirmed Library shortcuts per account and rediscovers them aft
   assert.equal(restored.public().capabilities.note_words,undefined);
   assert.equal(restored.store.data.offlineCapabilities.library_pages,undefined);
 });
+
+test('synced derived attachment text reaches offline records and deletion removes it', async t => {
+  const f = fixture(t), user = f.users['a@example.test'], assetId = randomUUID();
+  const note = { ...f.record(user, '材料附件'), assets: [{ id: assetId, filename: 'report.pdf', mime_type: 'application/pdf' }] };
+  const state = f.states.get(user.id);
+  state.changes.push({ seq: state.changes.length + 1, entity: 'asset_text', id: assetId, operation: 'upsert',
+    data: { asset_id: assetId, user_id: user.id, provider: 'pdf-text', text: 'Synthetic 蓝莓预算报告' } });
+  f.add(user, note);
+  await f.account.login({ email: user.email, password: 'synthetic' });
+  await settled(f.account);
+  const store = f.account.store;
+  assert.equal(store.data.assetTexts[assetId].text, 'Synthetic 蓝莓预算报告');
+  assert.equal(store.data.records.find(record => record.id === note.id).assets[0].derived_text, 'Synthetic 蓝莓预算报告');
+  const { searchRecords } = await import('../../web/mac-note-search-model.mjs');
+  assert.deepEqual(searchRecords(store.data.records, { query: '蓝莓' }).map(record => record.id), [note.id]);
+  state.changes.push({ seq: state.changes.length + 1, entity: 'asset_text', id: assetId, operation: 'delete',
+    data: { asset_id: assetId, user_id: user.id } });
+  await f.account.synchronize();
+  await settled(f.account);
+  assert.equal(store.data.assetTexts[assetId], undefined);
+  assert.equal('derived_text' in store.data.records.find(record => record.id === note.id).assets[0], false);
+  assert.deepEqual(searchRecords(store.data.records, { query: '蓝莓' }), []);
+});
