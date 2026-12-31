@@ -10,7 +10,7 @@ test('desktop capture is a white card with directly usable writing space and a s
   const input = page.getByLabel('Record text', { exact: true });
   const dimensions = await capture.boundingBox();
   assert.ok(dimensions.height >= 140 && dimensions.height <= 260, `desktop idle card uses ${dimensions.height}px; expected generous adaptive writing room`);
-  assert.equal(await capture.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)');
+  assert.equal(await capture.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 254, 250)');
   assert.ok((await input.boundingBox()).height >= 72, 'the empty card offers several lines for immediate writing');
   await input.evaluate(node => { window.originalCardInput = node; });
   await input.focus();

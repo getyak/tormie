@@ -1689,9 +1689,11 @@
     :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) .desktop-search-field > svg { margin: 0; }
     :root :is(#app,#application).common-desktop-root .desktop-notes-search:not(:focus-within):not([data-search-active]) .desktop-search-field input {
       position: absolute;
-      inset: 0;
-      width: 100%;
-      min-height: 100%;
+      inset: -1px;
+      box-sizing: border-box;
+      width: calc(100% + 2px);
+      height: calc(100% + 2px);
+      min-height: 44px;
       padding: 0;
       opacity: 0;
       cursor: text;
