@@ -49,6 +49,12 @@ try {
   add('peer','松柏桥 桂花茶 隔壁账号标记',{},peer);
   const gone=add('removed','松柏桥 桂花茶 已移除标记');
   store.deleteRecord(owner,gone.id,{expected_version:1},randomUUID());
+  add('sleep','最近晚上总是失眠，凌晨三点还睡不着。');
+  add('rent','房东说下个月房租涨了，要重新记账。');
+  add('medical','明天去诊所挂号，牙有点疼。');
+  add('gift','朋友生日我准备了伴手礼。');
+  add('pet','小猫今天不吃饭，宠物医院说可能感冒。');
+  add('interview','明天有个工作面试，要准备自我介绍。');
   // Synthetic, owner-confirmed identity and title. These are NOT generated.
   store.library.collections.settings(owner,{mode:'read'});
   const contacts=store.library.contacts;
@@ -115,6 +121,27 @@ try {
     return {type,query,expected,clue,expansions,alternate,exact,hybrid,expanded,assisted,verified};
   });
   const metrics={};
+  const conceptCases=[
+    ['失眠改写','翻来覆去睡不着',['sleep']],
+    ['租房预算','租房预算',['rent']],
+    ['就医','去医院看牙',['medical']],
+    ['生日礼物','生日礼物',['gift']],
+    ['宠物生病','狗狗生病了',['pet']],
+    ['面试准备','面试准备',['interview']]
+  ];
+  const conceptResults=conceptCases.map(([type,query,expected])=>{
+    const found=run('search',{query,mode:'hybrid',limit:3}).map(row=>({key:row.key,kind:row.kind}));
+    return {type,query,expected,found};
+  });
+  let conceptHit=0,conceptTotal=0,conceptExtra=0,conceptComplete=0,conceptPositive=0;
+  for(const row of conceptResults){
+    const keys=new Set(row.found.map(item=>item.key));
+    conceptTotal+=row.expected.length;
+    conceptHit+=row.expected.filter(key=>keys.has(key)).length;
+    conceptExtra+=row.found.filter(item=>!row.expected.includes(item.key)).length;
+    if(row.expected.length){conceptPositive++;if(row.expected.every(key=>keys.has(key)))conceptComplete++;}
+  }
+  const concepts={hit:conceptHit,total:conceptTotal,extra:conceptExtra,positive:conceptPositive,complete:conceptComplete};
   for(const lane of ['exact','hybrid','expanded','assisted','verified']){
     let hit=0,total=0,returned=0,complete=0,emptyWithHits=0,positive=0,extra=0,allVersioned=true;
     const hitLayers={},hitKinds={},returnedLayers={},returnedKinds={};
@@ -364,7 +391,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

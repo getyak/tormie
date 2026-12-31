@@ -371,6 +371,25 @@ test('auto and hybrid resolve saved People aliases in both directions while lite
   assert.deepEqual(run({ query: '林知秋', mode: 'hybrid' }).items.map(item => item.ref.record_id), [canonical.id]);
 });
 
+test('local bilingual concepts recall everyday paraphrases without widening literal or constrained queries', t => {
+  const f = fixture(t);
+  const cases = [
+    [f.add('最近晚上总是失眠，凌晨三点还睡不着。'), '翻来覆去睡不着'],
+    [f.add('房东说下个月房租涨了，要重新记账。'), '租房预算'],
+    [f.add('明天去诊所挂号，牙有点疼。'), '去医院看牙'],
+    [f.add('朋友生日我准备了伴手礼。'), '生日礼物'],
+    [f.add('小猫今天不吃饭，宠物医院说可能感冒。'), '狗狗生病了'],
+    [f.add('明天有个工作面试，要准备自我介绍。'), '面试准备'],
+  ];
+  for (const [note, query] of cases) {
+    const found = f.run('tormie_notes_search', { query, mode: 'hybrid' });
+    assert.equal(found.items[0]?.ref.record_id, note.id, query);
+    assert.equal(found.items[0].match_kind, 'concept', query);
+    assert.equal(f.run('tormie_notes_search', { query, mode: 'literal' }).items.length, 0, query);
+  }
+  assert.equal(f.run('tormie_notes_search', { query: '看病 咖啡 合同', mode: 'hybrid' }).items.length, 0);
+});
+
 test('search finds notes by attachment filename while respecting attachment metadata scope', t => {
   const f = fixture(t);
   const asset = f.store.createAsset(f.user.id, { filename: '2026年发票-扫描.pdf', mimeType: 'application/pdf', bytes: Buffer.from('Synthetic PDF') });
@@ -411,7 +430,9 @@ test('explicit expansions merge independent clue matches after original results 
     withExpansion.items.findIndex(item => item.ref.record_id === filmView.id));
   const expense = f.add('弄坏了陶瓷盖子，花了三百五。');
   const paraphrase = f.run('tormie_notes_search', { query: '替换餐具的开销', mode: 'hybrid', expansions: ['陶瓷盖子 三百五'] });
-  assert.equal(paraphrase.items.find(item => item.ref.record_id === expense.id)?.matched_expansion, '陶瓷盖子 三百五');
+  const expenseItem = paraphrase.items.find(item => item.ref.record_id === expense.id);
+  assert.equal(expenseItem.match_kind, 'concept');
+  assert.equal(expenseItem.matched_expansion, undefined);
   assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: 'Spirited Away' }), { code: 'invalid_card_arguments' });
   assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: Array.from({ length: 11 }, (_, i) => 'clue ' + i) }), { code: 'invalid_card_arguments' });
   assert.throws(() => f.run('tormie_notes_search', { query: '千与千寻', expansions: [''] }), { code: 'invalid_card_arguments' });

@@ -89,14 +89,18 @@ On 2026-12-31 the synthetic fixture produced these deterministic counts (13 quer
 | --- | --- | --- | --- | --- | --- |
 | Literal | 5/14 | 3/10 | 0 | 13 | 0 |
 | Hybrid before alias resolution | 7/14 | 5/10 | 0 | 13 | 0 |
-| Hybrid with saved People aliases | 12/14 | 8/10 | 0 | 13 | 0 |
+| Hybrid with saved aliases and bilingual concepts | 13/14 | 9/10 | 0 | 13 | 0 |
 | Hybrid with explicit expansions | 14/14 | 10/10 | 0 | 13 | 0 |
-| Manual clue appended (assisted) | 13/14 | 9/10 | 6 | 20 | 0 |
-| Verified directory/title clue (assisted) | 13/14 | 9/10 | 0 | 18 | 13 |
+| Manual clue appended (assisted) | 14/14 | 10/10 | 6 | 20 | 0 |
+| Verified directory/title clue (assisted) | 14/14 | 10/10 | 0 | 18 | 13 |
 
-The script also reports per-lane call and credibility metrics: `toolCalls`, `modelCalls` (zero for these deterministic diagnostics), process-local latency, `all_versioned`, hit and returned `layers` (`original_text` or `derived_transcript`), hit and returned `kinds` (`literal`, `concept`, `alias`, `partial`, etc.) and `expansion_hits`. In the recorded run every returned reference was versioned. Hybrid hits were 9 original-text and 3 transcript hits, split into 5 literal, 2 concept and 5 alias matches. The expanded lane had 2 hits attributed to supplied expansion phrases (whose outer kind remains the matched lexical kind). The assisted lane returned 4 partial extra records; the verified lane used 13 directory lookups and 31 total tool calls. People lookups used 8 tool calls at about 1.4 ms mean in this process. Latency here is not a cross-machine benchmark.
+The script also reports per-lane call and credibility metrics: `toolCalls`, `modelCalls` (zero for these deterministic diagnostics), process-local latency, `all_versioned`, hit and returned `layers` (`original_text` or `derived_transcript`), hit and returned `kinds` (`literal`, `concept`, `alias`, `partial`, etc.) and `expansion_hits`. In the recorded run every returned reference was versioned. Hybrid hits were 10 original-text and 3 transcript hits, split into 5 literal, 3 concept and 5 alias matches. The expanded lane had 1 hit attributed to a supplied expansion phrase (its outer kind remains the matched lexical kind). The assisted lane returned 6 extra records; the verified lane used 13 directory lookups and 31 total tool calls. People lookups used 8 tool calls at about 1.4 ms mean in this process. Latency here is not a cross-machine benchmark.
 
-The remaining automatic hybrid misses are a zero-term-overlap paraphrase (`替换餐具的开销`) and the second language title for `千与千寻` (`Spirited Away`). Passing explicit expansion phrases (`陶瓷盖子 三百五` and `Spirited Away`) in the same search call returns both with no extra records or calls (14/14). The expansions are supplied clues, not proof that a model will discover them. The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.
+The remaining automatic hybrid miss is the second language title for `千与千寻` (`Spirited Away`). Passing that explicit expansion phrase in the same search call returns it with no extra records or calls (14/14). The zero-term-overlap paraphrase `替换餐具的开销` is now covered by the local concept vocabulary. The expansions are supplied clues, not proof that a model will discover them. The assisted lanes use extra inputs or directory lookups and are not the same cost as an automatic query. The script also reports process-local latency; treat it as noisy and compare only on the same machine and warm state. This fixture is synthetic and small, so it is a regression diagnostic rather than proof of general retrieval quality.
+
+### Semantic concept recall
+
+Six paraphrase queries (sleep, rent and budgeting, medical visit, birthday gift, pet illness, interview preparation) check the local bilingual concept vocabulary with no model calls. Before the added concept groups and time-word anchor handling they matched none (0/6); now all six match with `match_kind: "concept"` (6/6, 0 extra). The zero-overlap query `替换餐具的开销` also now matches the ceramic-lid expense note via the expense, repair and tableware concept groups, raising automatic hybrid recall to 13/14. This is a deterministic curated vocabulary rather than embeddings; ambiguous single-word English aliases are avoided and literal mode is unchanged.
 
 ### People and Library recall
 
