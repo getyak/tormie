@@ -571,6 +571,24 @@ test('arrow keys move through Notes and enter the next loaded page',async t=>{
  assert.ok(await feed.locator('[data-record]').count()>=13);
 });
 
+test('IME start and direct text input open the next note from the focused writer',async t=>{
+ const {page}=await current(t,{count:1});
+ const rest=page.locator('[data-capture-rest]');
+ await rest.click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.fill('IME first note');
+ await editor.press('Control+Enter');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await page.keyboard.insertText('中');
+ await page.waitForFunction(()=>document.querySelector('#captureForm')?.innerText.includes('中'));
+ assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#captureForm')),true);
+ await page.keyboard.press('Control+Enter');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-capture-rest'));
+ await rest.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Process',bubbles:true,cancelable:true})));
+ await page.waitForFunction(()=>document.querySelector('.records-pane')?.hasAttribute('data-composer-open'));
+ assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'New record');
+});
+
 test('right-click and ContextMenu open note actions at the pointer and keep native text menus',async t=>{
  const {page,records}=await current(t,{count:2});
  const feed=page.getByRole('region',{name:'Saved notes'});
