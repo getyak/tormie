@@ -422,6 +422,8 @@
   border-radius: 8px;
 }
 .places-editor-current :is(strong, small) { display: block; overflow-wrap: anywhere; }
+.places-editor-current > div { min-width: 0; }
+.places-editor-current [data-place-remove] { flex: none; white-space: nowrap; }
 .places-editor-current small:empty { display: none; }
 .places-editor .places-query { margin-top: 9px; }
 .places-candidates { max-height: min(245px, 34dvh); overflow: auto; }
@@ -447,14 +449,14 @@
   overflow: hidden; overflow-wrap: anywhere;
 }
 [data-native-workspace-toolbar] .places-editor-role {
-  display: flex; gap: 2px; padding: 3px; border: none; background: #efefef; border-radius: 10px;
+  display: flex; gap: 2px; padding: 3px; border: none; background: var(--places-surface); border-radius: 10px;
 }
 [data-native-workspace-toolbar] .places-editor-role legend,
 [data-native-workspace-toolbar] .places-editor-role input { position: absolute; opacity: 0; width: 1px; height: 1px }
 [data-native-workspace-toolbar] .places-editor-role label {
   flex: 1; justify-content: center; padding: 6px 2px; cursor: pointer; font-size: 13px; border-radius: 8px;
 }
-[data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: white; box-shadow: 0 1px 3px #0002 }
+[data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: var(--places-paper); box-shadow: 0 1px 3px #0002 }
 [data-native-workspace-toolbar] .places-editor-role label:has(:focus-visible) { outline: 2px solid var(--places-action) }
 @media (prefers-color-scheme: dark) {
   .desktop-places {
@@ -467,5 +469,17 @@
     --places-hover: #ffffff0d;
   }
   .places-style button[aria-pressed=true], .places-scope .places-control[aria-pressed=true] { background: var(--mac-paper, #202821); }
-  [data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: var(--mac-paper, #202821); box-shadow: 0 1px 3px #00000055; }
+  .places-editor {
+    --places-paper: var(--mac-paper, #202821);
+    --places-ink: var(--mac-ink, #eef2ea);
+    --places-muted: var(--mac-secondary, #aab6aa);
+    --places-line: #343f37;
+    --places-surface: #1c231d;
+    --places-action: #9cc9a8;
+    --places-hover: #ffffff0d;
+  }
+  .places-editor::backdrop { background: #05090599; }
+  .places-editor .places-primary { color: #10271c; }
+  .places-editor .places-primary:not(:disabled):hover { background: #b4dbbf; }
+  [data-native-workspace-toolbar] .places-editor-role label:has(:checked) { box-shadow: 0 1px 3px #00000055; }
 }
