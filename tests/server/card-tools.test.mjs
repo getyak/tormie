@@ -423,7 +423,7 @@ test('collection evidence rejects fabricated quotes and stale hashes without sav
 test('literal tag queries match tag content rather than serialized JSON punctuation', t => {
   const { add, run } = fixture(t);
   const original = add('Synthetic tag source.', { tags: ['Research'] });
-  assert.equal(run('tormie_notes_search', { query: '"Research"' }).items.length, 0);
+  assert.equal(run('tormie_notes_search', { query: '"Research"', mode: 'literal' }).items.length, 0);
   assert.deepEqual(run('tormie_notes_search', { query: 'Research' }).items.map(item => item.ref.record_id), [original.id]);
 });
 
@@ -574,4 +574,24 @@ test('mixed media and content queries require the media kind and match the remai
   const pure=run('tormie_notes_search',{query:'语音',mode:'auto'});
   assert.ok(pure.items.some(item=>item.ref.record_id===audio.id));
   assert.equal(pure.items.some(item=>item.ref.record_id===text.id),false);
+});
+
+test('default auto search falls back to local concepts only after literal results are empty', t => {
+  const { add, run } = fixture(t);
+  const first=add('最近晚上总是失眠，凌晨三点还睡不着。');
+  const second=add('连续几天睡不好，白天没精神。');
+  const auto=run('tormie_notes_search',{query:'翻来覆去睡不着',limit:1});
+  assert.equal(auto.fallback_from,'auto');
+  assert.equal(auto.effective_mode,'hybrid');
+  assert.equal(auto.items[0].match_kind,'concept');
+  assert.ok(auto.next_cursor);
+  const next=run('tormie_notes_search',{query:'翻来覆去睡不着',limit:1,cursor:auto.next_cursor});
+  assert.ok(next.items.length);
+  assert.notEqual(next.items[0].ref.record_id,auto.items[0].ref.record_id);
+  assert.deepEqual(new Set([auto.items[0].ref.record_id,next.items[0].ref.record_id]),new Set([first.id,second.id]));
+  assert.equal(run('tormie_notes_search',{query:'翻来覆去睡不着',mode:'literal'}).items.length,0);
+  const literal=run('tormie_notes_search',{query:'失眠'});
+  assert.equal(literal.fallback_from,undefined);
+  assert.equal(literal.effective_mode,'auto');
+  assert.ok(literal.items.some(item=>item.ref.record_id===first.id));
 });

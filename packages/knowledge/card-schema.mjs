@@ -20,7 +20,7 @@ const searchFilters = { ...filterSchema, properties: { ...filterSchema.propertie
 const searchProperties = { ...queryProperties,
   filters: searchFilters,
   query: { ...queryProperties.query, description: 'Use the original question or concrete terms. Omit for filter-only browsing.' },
-  mode: { ...queryProperties.mode, description: 'Hybrid combines indexed keywords, local bilingual concepts and saved People names or aliases. Semantic uses those concepts and reports when a query falls back to literal. Auto and fuzzy also support conservative spelling tolerance, and auto and hybrid resolve saved People names or aliases in both directions.' },
+  mode: { ...queryProperties.mode, description: 'Hybrid combines indexed keywords, local bilingual concepts and saved People names or aliases. Semantic uses those concepts and reports when a query falls back to literal. Auto and fuzzy also support conservative spelling tolerance, and auto and hybrid resolve saved People names or aliases in both directions. Auto (default) falls back once to local hybrid concepts when the literal plan finds nothing.' },
   expansions: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 100 }, maxItems: 10, description: 'Optional independent clue phrases such as translations, synonyms or related details. Results from every phrase are merged and deduplicated; original-query matches rank first.' },
 };
 const word = {type:'string',minLength:1,maxLength:100,description:'One Han phrase or a single Latin token. No synonyms or homophones.'};

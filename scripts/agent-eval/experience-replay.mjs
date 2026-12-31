@@ -104,10 +104,11 @@ try {
       return {key,layer:ref.coordinate,version:ref.version,kind:match_kind,...(matched_expansion?{expansion:matched_expansion}:{})};
     });
   }
-  const timings={exact:0,hybrid:0,expanded:0,assisted:0,verified:0};
+  const timings={exact:0,auto:0,hybrid:0,expanded:0,assisted:0,verified:0};
   const timed=(lane,fn)=>{const start=performance.now();const value=fn();timings[lane]+=performance.now()-start;return value;};
   const results=cases.map(([type,query,expected,clue,expansions])=>{
     const search=(mode,q=query,extra={})=>run('search',{query:q,mode,limit:3,...extra});
+    const auto=timed('auto',()=>run('search',{query,limit:3}));
     const exact=timed('exact',()=>search('literal')),hybrid=timed('hybrid',()=>search('hybrid'));
     const expanded=expansions?timed('expanded',()=>search('hybrid',query,{expansions})):hybrid;
     // Preserve the initial order. A verified clue is a second query only.
@@ -120,7 +121,7 @@ try {
     const narrow=alternate?timed('verified',()=>search('literal',alternate)):[];
     const merged=[...hybrid,...narrow];
     const verified=merged.filter((r,i)=>merged.findIndex(t=>t.key===r.key)===i).slice(0,3);
-    return {type,query,expected,clue,expansions,alternate,exact,hybrid,expanded,assisted,verified};
+    return {type,query,expected,clue,expansions,alternate,auto,exact,hybrid,expanded,assisted,verified};
   });
   const metrics={};
   const conceptCases=[
@@ -144,7 +145,7 @@ try {
     if(row.expected.length){conceptPositive++;if(row.expected.every(key=>keys.has(key)))conceptComplete++;}
   }
   const concepts={hit:conceptHit,total:conceptTotal,extra:conceptExtra,positive:conceptPositive,complete:conceptComplete};
-  for(const lane of ['exact','hybrid','expanded','assisted','verified']){
+  for(const lane of ['exact','auto','hybrid','expanded','assisted','verified']){
     let hit=0,total=0,returned=0,complete=0,emptyWithHits=0,positive=0,extra=0,allVersioned=true;
     const hitLayers={},hitKinds={},returnedLayers={},returnedKinds={};
     const count=(bucket,key)=>bucket[key]=(bucket[key]??0)+1;

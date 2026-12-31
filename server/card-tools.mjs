@@ -899,7 +899,20 @@ export class CardTools {
     return requireFits(result, budget);
   }
   search(user, args, scope, budget, excludedSources) {
-    return this.query(user, args, scope, budget, { excludedSources });
+    const mode = args.mode;
+    const auto = mode === undefined || mode === 'auto';
+    if (auto && args.cursor != null) {
+      try { return this.query(user, args, scope, budget, { excludedSources }); }
+      catch (error) {
+        if (error.code !== 'invalid_card_cursor') throw error;
+        try { return this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources }); }
+        catch (fallbackError) { throw fallbackError.code === 'invalid_card_cursor' ? error : fallbackError; }
+      }
+    }
+    const result = this.query(user, args, scope, budget, { excludedSources });
+    if (!auto || result.items.length || args.cursor != null || !String(args.query ?? args.q ?? '').trim()) return result;
+    const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, { excludedSources });
+    return fallback.items.length ? { ...fallback, fallback_from: 'auto' } : result;
   }
   onDate(user, args, scope, budget, excludedSources) {
     const timezone = args.timezone ?? args.filters?.timezone ?? 'UTC', formatter = timezoneFormatter(timezone);
