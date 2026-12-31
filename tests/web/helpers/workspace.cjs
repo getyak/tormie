@@ -20,13 +20,13 @@ before(async () => {
 });
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
 
-async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 },hasTouch=false,persistent=false,engine:requestedEngine } = {}) {
+async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 },hasTouch=false,persistent=false,engine:requestedEngine,locale } = {}) {
   // Route-backed fixtures must stay synthetic after reload; real worker/offline
   // behavior is covered separately against the actual local application.
   const selectedEngine = requestedEngine || (process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium);
   const ownBrowser = requestedEngine && !persistent ? await selectedEngine.launch({ headless: true, ...(selectedEngine === chromium ? { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } : {}) }) : null;
   const profile=persistent?await mkdtemp(path.join(tmpdir(),'tormie-desktop-profile-')):null;
-  const context = persistent?await selectedEngine.launchPersistentContext(profile,{headless:true,viewport,timezoneId,hasTouch,serviceWorkers:'block'}):await (ownBrowser || browser).newContext({ viewport, timezoneId,hasTouch, serviceWorkers: 'block' });
+  const context = persistent?await selectedEngine.launchPersistentContext(profile,{headless:true,viewport,timezoneId,hasTouch,serviceWorkers:'block',...(locale?{locale}:{})}):await (ownBrowser || browser).newContext({ viewport, timezoneId,hasTouch, serviceWorkers: 'block', ...(locale?{locale}:{}) });
   t.after(async()=>{await context.close();if(ownBrowser)await ownBrowser.close();if(profile)await rm(profile,{recursive:true,force:true});});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
