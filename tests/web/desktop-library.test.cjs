@@ -476,3 +476,35 @@ test('Chinese Words sort controls keep 44px touch targets on a 390px phone', asy
   assert.equal(await page.locator('.desktop-library').evaluate(node => node.scrollWidth <= node.clientWidth), true, 'Words view should not overflow horizontally');
 });
 
+
+test('Chinese Collections localize built-in category labels and keep touch targets', async t => {
+  const categories = [
+    { id: 'person', name: 'People', layout: 'timeline', builtin: true, revision: 1, count: 0, template: '', fields: [] },
+    { id: 'film', name: 'Films', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [] },
+    { id: 'book', name: 'Books', layout: 'list', builtin: true, revision: 1, count: 0, template: '', fields: [] }
+  ];
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'none', configured: false, ai_allowed: false, paused: false, items: [], conflicts: [], retired: [], jobs: {}, history: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [] };
+  const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/library/collections/browse', route => route.fulfill({ json: { items: [], total: 0, next_offset: null, categories, settings: { mode: 'edit', contact_cards: true, organizing: false } } }));
+    await context.route('**/api/v1/personal-memory*', route => route.fulfill({ json: memory }));
+  }, { hasTouch: true, locale: 'zh-CN', capabilities: { library_pages: true, library_collections: true, personal_context_v1: true } });
+  const library = page.locator('#sidebar-nav-library');
+  if (!(await library.isVisible())) await page.locator('#sidebar-toggle').click();
+  await library.click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  await page.locator('.desktop-library .space-grid').waitFor();
+  const collectionsTab = page.locator('.desktop-library .library-sections button').filter({ hasText: /^合集$/ }).first();
+  await collectionsTab.click();
+  await page.locator('.desktop-library .cl-tabs').waitFor();
+  const labels = await page.locator('.desktop-library .cl-tabs button').evaluateAll(nodes => nodes.map(node => node.textContent.trim()));
+  assert.ok(labels.some(label => label.includes('人物')), 'Chinese person category is shown: ' + labels.join(', '));
+  assert.ok(labels.some(label => label.includes('电影')), 'Chinese film category is shown: ' + labels.join(', '));
+  assert.ok(labels.some(label => label.includes('书籍')), 'Chinese book category is shown: ' + labels.join(', '));
+  assert.equal(labels.some(label => /People|Films|Books/.test(label)), false, 'built-in category labels are not left in English: ' + labels.join(', '));
+  const small = await librarySmallControls(page);
+  assert.deepEqual(small, [], 'Chinese Collections view should have no visible control below 44px');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Collections view should not overflow horizontally');
+});
+

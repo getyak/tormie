@@ -16,6 +16,7 @@ const layouts=()=>[['list',tr('capture.list')],['gallery',tr('collections.galler
 const kinds=()=>[['text',tr('library.formatText')],['number',tr('collections.number')],['boolean',tr('collections.yesNo')],['date',tr('collections.date')],['json','JSON']];
 const hintKeys={person:'collections.hintPerson',film:'collections.hintFilm',book:'collections.hintBook'};
 const hint=category=>hintKeys[category]?tr(hintKeys[category]):'';
+const categoryName=type=>!type?'':type.id==='person'?tr('library.personPlural'):type.id==='film'?tr('library.filmPlural'):type.id==='book'?tr('library.bookPlural'):type.name;
 
 // Copy formatting from inert markup. No source node, resource or script is mounted.
 const tags=new Set('article header section div p br hr small time h2 h3 h4 span strong b i em u code pre mark blockquote ul ol li dl dt dd'.split(' '));
@@ -76,7 +77,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     }
     const note=item.fields.observation||item.fields.status||item.summary;
     return `<button type="button" class="cl-card" data-collection="item" data-i="${i}" ${item.legacy_id?'aria-label="'+esc(item.title+' '+({film:tr('library.filmSingular'),book:tr('share.styleBook'),person:tr('library.personSingular')})[item.category])+'"':''}>
-      ${art(item)}<span class="cl-content"><small>${esc(type?.name||'')} · ${date(item.occurred_at)}</small>
+      ${art(item)}<span class="cl-content"><small>${esc(categoryName(type))} · ${date(item.occurred_at)}</small>
       ${code?`<div class="cl-code">${renderEntryTemplate(code,item)||esc(item.title)}</div>`:
         `<strong>${esc(item.title)}</strong><span>${esc(display(note).slice(0,180))}</span>`}
       </span><small class="cl-count">${esc(item.count===1?tr('collections.entryOne',{count:item.count}):tr('collections.entryMany',{count:item.count}))} ${icon('right',13)}</small></button>`;
@@ -108,7 +109,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const active=selected(),films=category==='film',shelf=films&&!title;
     lastShelf=shelf?data:null;
     const layout=shelf&&filmView&&active?.layout!=='timeline'?filmView:(active?.layout||'list');
-    const tabs=[{id:'',name:tr('ios.appsCatAll')},...types];
+    const tabs=[{id:'',name:tr('ios.appsCatAll')},...types.map(t=>({...t,name:categoryName(t)}))];
     const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
     const traits=observations.length?`<section class="cl-traits"><h2>${esc(tr('library.wordsFromNotes'))}</h2>
       ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
@@ -133,7 +134,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         ${item.latest?.ref?`<button type="button" class="cl-mention-add" data-collection="related-note" data-i="${index}" aria-label="${esc(tr('collections.openNote'))} · ${esc(item.title)}">${esc(tr('collections.openNote'))}</button>`:''}
       </article>`).join('')}</section>`:'';
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
-      <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
+      <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(categoryName(active))} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
       <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>
       ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${relatedSection}${mentionSection}`:'';
     const tools=`<div class="cl-tools">
@@ -148,7 +149,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const noMatches=(query||shelf&&filmStatus)&&!title;
     const emptyIcon=noMatches?'search':Object.hasOwn(hintKeys,category)?category:'library';
     const empty=`<div class="library-empty"><span>${icon(emptyIcon,24)}</span>
-      <h2>${noMatches?esc(tr('collections.noMatches')):title?esc(tr('collections.noEntriesLeft')):esc(active?.name||tr('collections.yourCollections'))}</h2>
+      <h2>${noMatches?esc(tr('collections.noMatches')):title?esc(tr('collections.noEntriesLeft')):esc(active?categoryName(active):tr('collections.yourCollections'))}</h2>
       <p>${noMatches?esc(shelf&&filmStatus?tr('collections.tryViewingStatus'):tr('collections.tryTitlePhrase')):esc(hint(category)||tr('collections.hintFallback'))}</p></div>`;
     const entries=items.map(title?timeline:(item,i)=>card(item,i,layout)).join('')||empty;
     const content=films&&title?
@@ -357,7 +358,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const turn=++seq,type=await spec(id);
     if(!valid()||turn!==seq)return;
     mode='put';formSeq++;entry=item;formType=type;editCategory=id;
-    form(item?tr('collections.editEntry'):tr('library.addEntry'),`${item||title?`<p>${esc(type.name)}</p>`:select(tr('collections.categoryLabel'),'category',types.map(t=>[t.id,t.name]),id)}
+    form(item?tr('collections.editEntry'):tr('library.addEntry'),`${item||title?`<p>${esc(categoryName(type))}</p>`:select(tr('collections.categoryLabel'),'category',types.map(t=>[t.id,categoryName(t)]),id)}
       ${input(tr('ios.editorTitle'),'title',item?.title||title,'required maxlength="160"')}
       <label>${esc(tr('collections.entryLabel'))}<textarea name="summary" maxlength="1000" required>${esc(item?.summary||'')}</textarea></label>
       <div data-fields>${fieldInputs(type,item?.fields||{})}</div>
