@@ -11591,7 +11591,7 @@ enum InterfaceMessage: CaseIterable {
     case .contactRestoreConfirm: return ["Restore this earlier version? A new version will be saved and the current wording stays in history.","恢复到这个旧版本？会保存为一个新版本，当前内容仍保留在历史里。","恢復到這個舊版本？會儲存為新版本，目前內容仍保留在歷史裡。","この以前の版に戻しますか？新しい版として保存され、現在の内容も履歴に残ります。"]
     case .contactEarlier: return ["Earlier version","更早的版本","更早的版本","以前の版"]
     case .contactSavedChat: return ["Saved from chat","在对话中保存","在對話中儲存","チャットから保存"]
-    case .contactSavedPeople: return ["Saved in People","在 People 中保存","在 People 中儲存","People で保存"]
+    case .contactSavedPeople: return ["Saved in People","在人物中保存","在人物中儲存","人物に保存"]
     case .contactMemoryFull: return ["Shorten this memory to 8,000 characters to save.","请将记忆缩短到 8,000 字符以内再保存。","請將記憶縮短至 8,000 字元以內再儲存。","8,000 文字以内にしてください。"]
     case .contactNotes: return ["Notes","备注","備註","メモ"]
     case .contactMore: return ["More details","更多资料","更多資料","詳細"]
