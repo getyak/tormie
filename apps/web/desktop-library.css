@@ -397,7 +397,7 @@
 .cl-code [style],.cl-code pre { max-width:100%; white-space:pre-wrap; }
 .cl .cl-field { display:grid; align-items:end; }
 .cl .cl-field label:has(input[type=checkbox]) { padding-bottom:12px; }
-.cl button.cl-danger { color:#b9604e; justify-self:start; }
+.cl button.cl-danger { color:var(--tormie-error, #96453e); justify-self:start; }
 .cl .cl-template summary { font-size:15px; font-weight:550; }
 @container (max-width:600px) {
   .cl .cl-field { border-bottom:1px solid var(--library-rule); padding-bottom:10px; }
