@@ -84,7 +84,7 @@ try {
     return result.items.map(({ref,match_kind,matched_expansion})=>{
       const key=notes.get(ref.record_id);
       assert.ok(key && !['peer','removed'].includes(key),'Unexpected source');
-      if(key==='voice')assert.equal(ref.coordinate,'derived_transcript');
+      if(key==='voice'&&match_kind!=='media')assert.equal(ref.coordinate,'derived_transcript');
       return {key,layer:ref.coordinate,version:ref.version,kind:match_kind,...(matched_expansion?{expansion:matched_expansion}:{})};
     });
   }
@@ -190,6 +190,25 @@ try {
     if(row.expected.length){placePositive++;if(row.expected.every(key=>keys.has(key)))placeComplete++;}
   }
   const placeSearch={hit:placeHit,total:placeTotal,extra:placeExtra,positive:placePositive,complete:placeComplete};
+  const mediaCases=[
+    ['语音','语音',['voice']],
+    ['照片','照片',['invoice']],
+    ['附件','附件',['invoice']],
+    ['混合词','语音 咖啡',[]]
+  ];
+  const mediaResults=mediaCases.map(([type,query,expected])=>{
+    const found=run('search',{query,mode:'hybrid',limit:5}).map(row=>({key:row.key,kind:row.kind}));
+    return {type,query,expected,found};
+  });
+  let mediaHit=0,mediaTotal=0,mediaExtra=0,mediaComplete=0,mediaPositive=0;
+  for(const row of mediaResults){
+    const keys=new Set(row.found.map(item=>item.key));
+    mediaTotal+=row.expected.length;
+    mediaHit+=row.expected.filter(key=>keys.has(key)).length;
+    mediaExtra+=row.found.filter(item=>!row.expected.includes(item.key)).length;
+    if(row.expected.length){mediaPositive++;if(row.expected.every(key=>keys.has(key)))mediaComplete++;}
+  }
+  const mediaSearch={hit:mediaHit,total:mediaTotal,extra:mediaExtra,positive:mediaPositive,complete:mediaComplete};
   const attachmentCases=[
     ['文件名词项','发票 扫描',['invoice']],
     ['文件全名','扫描.pdf',['invoice']],
@@ -337,7 +356,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,pages,pageResults,placeSearch,placeResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,feedAlias,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

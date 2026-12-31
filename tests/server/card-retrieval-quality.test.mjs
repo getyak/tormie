@@ -244,6 +244,28 @@ test('Chinese feed filters combine literal keyword intersections, hierarchical t
   assert.equal(f.store.listRecords(f.user.id, options).total, 0);
 });
 
+test('auto and hybrid find notes by media kind and attachment type while literal stays text-only', t => {
+  const f = fixture(t);
+  const audio = f.add('周六录音', { kind: 'audio' });
+  const image = f.add('周末散步', { kind: 'image' });
+  const pdf = f.store.createAsset(f.user.id, { filename: '归档.bin', mimeType: 'application/pdf', bytes: Buffer.from('pdf') });
+  const fileNote = f.add('材料', { kind: 'file', assets: [pdf] });
+  const textNote = f.add('关于语音的笔记。');
+  const peerAudio = f.add('周末录音', { kind: 'audio' }, f.other.id);
+  const found = f.run('tormie_notes_search', { query: '语音', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([audio.id, textNote.id]));
+  assert.equal(found.items.find(item => item.ref.record_id === audio.id).match_kind, 'media');
+  assert.equal(found.items.find(item => item.ref.record_id === textNote.id).match_kind, 'literal');
+  assert.equal(found.items.some(item => item.ref.record_id === peerAudio.id), false);
+  const photos = f.run('tormie_notes_search', { query: '我的照片', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(photos.items.map(item => item.ref.record_id), [image.id]);
+  const attachments = f.run('tormie_notes_search', { query: '附件', mode: 'hybrid' }, { budget: 10000 });
+  assert.deepEqual(attachments.items.map(item => item.ref.record_id), [fileNote.id]);
+  assert.equal(attachments.items[0].match_kind, 'media');
+  assert.deepEqual(f.run('tormie_notes_search', { query: '语音', mode: 'literal' }, { budget: 10000 }).items.map(item => item.ref.record_id), [textNote.id]);
+  assert.equal(f.run('tormie_notes_search', { query: '语音 咖啡', mode: 'hybrid' }, { budget: 10000 }).items.length, 0);
+});
+
 test('auto and hybrid search match saved place associations without widening literal search or accounts', t => {
   const f = fixture(t);
   const placeOnly = f.add('今天散步很舒服。');

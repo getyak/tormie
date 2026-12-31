@@ -9,7 +9,7 @@ import {evaluateNotes} from './note-eval.mjs';
 import { prepareCardQuery, matchCardLayer, cardExcerpt, conceptQuery, matchConceptLayer, rankCardMatch, noteFilterTerms, partialCardQueryTerms, supportsSpellingTolerance, aliasQueryPlan } from './card-search.mjs';
 import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
-import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
+import { relatedNoteTerms, segmentNoteQuery } from '../apps/web/note-filter-terms.mjs';
 import { foldPlace } from './place-search.mjs';
 
 const inlineText = Symbol('read-authorized search');
@@ -252,6 +252,44 @@ function assetSearchText(record) {
   const assets = Array.isArray(record?.assets) ? record.assets : [];
   return assets.map(asset => typeof asset === 'string' ? null : asset?.filename)
     .filter(name => typeof name === 'string' && name.trim()).join('\n');
+}
+const mediaWords = new Map([
+  ['语音','audio'],['录音','audio'],['音频','audio'],['声音','audio'],['audio','audio'],['voice','audio'],['recording','audio'],['recordings','audio'],
+  ['图片','image'],['照片','image'],['图像','image'],['相片','image'],['image','image'],['images','image'],['photo','image'],['photos','image'],['picture','image'],['pictures','image'],
+  ['视频','video'],['录像','video'],['video','video'],['videos','video'],
+  ['文件','file'],['文档','file'],['file','file'],['files','file'],['document','file'],['documents','file'],
+  ['附件','attachment'],['attachment','attachment'],['attachments','attachment']
+]);
+const mediaFillers = new Set(['我的','所有','全部','一些','这些','那些','一个','一张','一条','一份','里','中','的','这个','那个']);
+function mediaQueryKind(query) {
+  const terms = segmentNoteQuery(query).filter(term => !mediaFillers.has(term));
+  if (!terms.length) return null;
+  let kind = null;
+  for (const term of terms) {
+    const next = mediaWords.get(term);
+    if (!next || (kind && kind !== next)) return null;
+    kind = next;
+  }
+  return kind;
+}
+function matchesMedia(kind, assets = [], mediaKind) {
+  const mimes = (Array.isArray(assets) ? assets : []).map(asset => typeof asset === 'string' ? null : asset?.mime_type).filter(value => typeof value === 'string');
+  const has = prefix => mimes.some(value => value.startsWith(prefix));
+  if (mediaKind === 'audio') return kind === 'audio' || has('audio/');
+  if (mediaKind === 'image') return kind === 'image' || has('image/');
+  if (mediaKind === 'video') return kind === 'video' || has('video/');
+  if (mediaKind === 'file') return kind === 'file' || mimes.some(value => !/^(?:audio|image|video)\//u.test(value));
+  if (mediaKind === 'attachment') return (Array.isArray(assets) ? assets.length : 0) > 0;
+  return false;
+}
+function mediaCondition(mediaKind) {
+  const mime = prefix => `EXISTS(SELECT 1 FROM json_each(snapshot,'$.assets') a WHERE json_extract(a.value,'$.mime_type') LIKE '${prefix}/%')`;
+  if (mediaKind === 'audio') return `(kind='audio' OR ${mime('audio')})`;
+  if (mediaKind === 'image') return `(kind='image' OR ${mime('image')})`;
+  if (mediaKind === 'video') return `(kind='video' OR ${mime('video')})`;
+  if (mediaKind === 'file') return `(kind='file' OR EXISTS(SELECT 1 FROM json_each(snapshot,'$.assets') a WHERE COALESCE(json_extract(a.value,'$.mime_type'),'') NOT LIKE 'image/%' AND COALESCE(json_extract(a.value,'$.mime_type'),'') NOT LIKE 'audio/%' AND COALESCE(json_extract(a.value,'$.mime_type'),'') NOT LIKE 'video/%'))`;
+  if (mediaKind === 'attachment') return `EXISTS(SELECT 1 FROM json_each(snapshot,'$.assets') a)`;
+  return null;
 }
 function seedPersonTerms(text, directory) {
   const folded = fold(text), terms = [];
@@ -572,6 +610,7 @@ export class CardTools {
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
     const placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(rawQuery) : '';
+    const mediaKind = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && scope.includeAttachments !== false ? mediaQueryKind(rawQuery) : null;
     const placeIDs = new Set();
     if (placeTerm && this.store.db.prepare('SELECT 1 FROM record_places WHERE user_id=? LIMIT 1').get(user))
       for (const row of this.store.db.prepare(`SELECT DISTINCT linked.record_id FROM record_places linked, json_each(linked.search_names) n WHERE linked.user_id=? AND n.value=?`).all(user, placeTerm))
@@ -657,7 +696,11 @@ export class CardTools {
       if (!placeTerm || !placeMatched) return null;
       return { kind: 'place', matches: [{ query: rawQuery.trim(), matched_text: placeTerm, field: 'place', kind: 'literal' }], score: 6500 };
     };
-    const matchLayer = (text, tags, assetText = '', placeMatched = false) => {
+    const matchMedia = mediaMatched => {
+      if (!mediaKind || !mediaMatched) return null;
+      return { kind: 'media', matches: [{ query: rawQuery.trim(), matched_text: mediaKind, field: 'media', kind: 'literal' }], score: 4200 };
+    };
+    const matchLayer = (text, tags, assetText = '', placeMatched = false, mediaMatched = false) => {
       const lexical = effectiveMode === 'semantic' ? null : matchCardLayer(text, tags, plan, extra.any === true);
       const alias = lexical ? null : matchAlias(text, tags);
       const expanded = lexical || alias ? null : matchConceptLayer(text, tags, concept);
@@ -672,7 +715,7 @@ export class CardTools {
       }
       const primary = lexical || alias || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null);
       const expandedMatch = primary ? null : (expansionStrategies.length ? matchExpansions(text, tags) : null);
-      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText);
+      const matched = primary || expandedMatch || matchPlaces(placeMatched) || matchAttachments(assetText) || matchMedia(mediaMatched);
       return rankCardMatch(matched, plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -729,6 +772,7 @@ export class CardTools {
           'id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?)'];
         bindings.push(indexMatch, user, user);
         if (placeMatch) { parts.push(placeMatch); bindings.push(user, placeTerm); }
+        if (mediaKind) { const clause = mediaCondition(mediaKind); if (clause) parts.push(clause); }
         sql += (condition ? ' AND' : ' WHERE') + ' (' + parts.join(' OR ') + ')';
       }
       for (const row of this.store.db.prepare(sql).iterate(...bindings)) {
@@ -737,11 +781,12 @@ export class CardTools {
         try { const parsed = JSON.parse(row.assets_json || '[]'); if (Array.isArray(parsed)) assets = parsed; } catch { /* ignore malformed legacy assets */ }
         const assetText = scope.includeAttachments === false ? '' : assetSearchText({ assets });
         const placeMatched = placeTerm && placeIDs.has(row.id);
+        const mediaMatched = mediaKind ? matchesMedia(row.kind, assets, mediaKind) : false;
         // Rank only granted layers. A match count or ordering can reveal hidden words too.
         const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
           ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
-        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched) : null, coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched);
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags, assetText, placeMatched, mediaMatched) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags, assetText, placeMatched, mediaMatched);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
@@ -778,7 +823,8 @@ export class CardTools {
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
       const assetText = scope.includeAttachments === false ? '' : assetSearchText(resolved.record);
-      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id));
+      const mediaMatched = mediaKind ? matchesMedia(resolved.record.kind, resolved.record.assets ?? [], mediaKind) : false;
+      const match = matchLayer(resolved.text, resolved.record.tags ?? [], assetText, placeTerm && placeIDs.has(row.id), mediaMatched);
       const item = { ...this.preview(resolved, [], 280), ...cardExcerpt(resolved.text, match.matches),
         matched_terms: match.matches.map(match => match.query), match_kind: match.kind,
         ...(match.expansion ? { matched_expansion: match.expansion } : {}),
