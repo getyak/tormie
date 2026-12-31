@@ -1812,6 +1812,7 @@
   :is(#app,#application).common-desktop-root .desktop-draft-panel button { min-width: 44px; min-height: 44px; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width: 44px; min-height: 44px; }
   :is(#app,#application).common-desktop-root #desktop-more-menu [data-reset-sidebar] { min-width: 44px; }
+  :is(#app,#application).common-desktop-root .desktop-filter-chip:not([hidden]) { min-width: 44px; height: 44px; }
 }
 
 /* Narrow coarse phones give the sidebar month grid full width for 44px day cells. */
