@@ -1,4 +1,4 @@
-import {conversationDefinitions,digest,messagePreview,pageContext,preview} from '../packages/conversation-tools/contract.mjs';
+import {conversationDefinitions,digest,historyQueryPlan,historyTextMatch,messagePreview,pageContext,preview} from '../packages/conversation-tools/contract.mjs';
 import {ConversationEvidence,historyScopes,messageReference,contextAllows} from './conversation-evidence.mjs';
 import {fail,validateID} from './store.mjs';
 
@@ -74,6 +74,7 @@ export class ConversationTools {
   try{page=pageContext(user,name,args,'account',[...scopes].sort().join(',')+JSON.stringify([fence,generation,context?.context_revision]));}
   catch(e){fail(e.status,e.code,e.message);}
   const {op,result,append,after}=page;
+  const plan=historyQueryPlan(args.query||'');
   // Advance over rejected rows too so a sparse archive cannot monopolize a request.
   let remaining=128,lastScanned;
   function canScan(phase,seq) {
@@ -83,11 +84,11 @@ export class ConversationTools {
   if(op!=='search'&&args.conversation_id)this.agents.contexts.get(user,validateID(args.conversation_id));
   if(args.message_id)validateID(args.message_id);
   if(op!=='read'&&(!after||after[0]===0)){
-   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind,instr(lower(c.title),lower(?)) AS match_position FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
+   const titles=this.db.prepare(`SELECT c.rowid AS seq,c.id,c.title,c.updated_at,x.kind FROM conversations c LEFT JOIN conversation_contexts x ON x.conversation_id=c.id AND x.user_id=c.user_id
     WHERE c.user_id=? AND c.rowid<? ORDER BY c.rowid DESC`);
-   for(const row of titles.iterate(args.query||'',user,after?.[1]||Number.MAX_SAFE_INTEGER)){
+   for(const row of titles.iterate(user,after?.[1]||Number.MAX_SAFE_INTEGER)){
     if(!canScan(0,row.seq))return result;
-    if(row.kind==='feedback'||args.query&&!row.match_position||context?.excluded_conversations?.includes(row.id))continue;
+    if(row.kind==='feedback'||args.query&&!historyTextMatch(row.title,plan)||context?.excluded_conversations?.includes(row.id))continue;
     let protectedTitle=false,sources=[];
     if(row.kind==='card'){
      try{if(scopes.includes('records:read'))sources=this.evidence.titleSources(user,row.id);else protectedTitle=true;}catch{protectedTitle=true;}
@@ -102,16 +103,21 @@ export class ConversationTools {
   if(args.conversation_id){where.push('m.conversation_id=?');params.push(args.conversation_id);}
   if(args.message_id){where.push('m.id=?');params.push(args.message_id);}
   if(fence){where.push('(m.conversation_id!=? OR m.rowid<=?)');params.push(fence.conversation_id,fence.sequence);}
-  const rows=this.db.prepare(`SELECT m.*,x.kind AS conversation_kind,m.rowid seq,instr(lower(m.text),lower(?)) AS match_position FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
-  for(const row of rows.iterate(args.query||'',...params)){
+  const rows=this.db.prepare(`SELECT m.*,x.kind AS conversation_kind,m.rowid seq FROM messages m LEFT JOIN conversation_contexts x ON x.conversation_id=m.conversation_id AND x.user_id=m.user_id WHERE ${where.join(' AND ')} ORDER BY m.rowid DESC`);
+  for(const row of rows.iterate(...params)){
    if(!canScan(1,row.seq))return result;
-   if(args.query&&(!row.match_position||row.status!=='complete'||row.conversation_kind==='feedback'))continue;
+   let matchPosition;
+   if(args.query){
+    const match=historyTextMatch(row.text,plan);
+    if(!match||row.status!=='complete'||row.conversation_kind==='feedback')continue;
+    matchPosition=match.position;
+   }
    if(context?.excluded_conversations?.includes(row.conversation_id))continue;
    const evidence=this.evidence.inspect(user,row,scopes,context);
    if(op==='search'&&evidence.state!=='eligible')continue;
    let value;
    try{value=evidence.state==='eligible'?messagePreview({...messageReference(row),role:row.role,created_at:row.created_at,
-    ...(evidence.memory.length?{memory_manifest:evidence.memory}:{}),...(evidence.history.length?{conversation_sources:evidence.history}:{})},row.text,evidence.sources,args.query?Math.max(0,row.match_position-65):args.offset||0):
+    ...(evidence.memory.length?{memory_manifest:evidence.memory}:{}),...(evidence.history.length?{conversation_sources:evidence.history}:{})},row.text,evidence.sources,args.query?Math.max(0,matchPosition-65):args.offset||0):
     {conversation_id:row.conversation_id,message_id:row.id,evidence_state:evidence.state};
    }catch(error){if(error.code==='invalid_excerpt_range')fail(error.status,error.code,error.message);throw error;}
    if(op==='search'&&value.evidence_state!=='eligible')continue;

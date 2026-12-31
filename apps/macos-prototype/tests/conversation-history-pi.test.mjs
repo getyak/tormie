@@ -129,3 +129,15 @@ test('sparse local search resumes after bounded candidates and only computes the
  }while(cursor);
  assert.equal(found.length,1);assert.match(found[0].message_id,/^local-/);
 });
+
+test('local history search matches all meaningful terms when no literal phrase exists',()=>{
+ const store={directory:'/synthetic',data:{threads:[{id:'pi-thread',agentId:'pi',title:'季度复盘计划',messages:[
+  {id:'m1',role:'user',status:'complete',text:'我们下周讨论预算方案和发布时间。'},
+  {id:'m2',role:'user',status:'complete',text:'无关内容。'},
+ ]}],runs:[]}};
+ const page=readLocalConversationTool(store,'tormie_conversations_search',{query:'上次说的 预算 发布'});
+ assert.ok(page.matches.some(row=>row.message_id==='m1'));
+ assert.equal(page.matches.some(row=>row.message_id==='m2'),false);
+ assert.ok(readLocalConversationTool(store,'tormie_conversations_search',{query:'季度 复盘'}).matches.some(row=>row.title_hash));
+ assert.equal(readLocalConversationTool(store,'tormie_conversations_search',{query:'预算 咖啡'}).matches.length,0);
+});

@@ -155,3 +155,17 @@ test('nested reads preserve the original citation tool and the current admission
  assert.deepEqual(input.conversation_sources.find(r=>r.message_id===original.id),{...inherited,admission_tool_name:read});
  assert.equal(input.conversation_sources.find(r=>r.message_id===answer.id).tool_name,read);
 });
+
+test('search falls back to all meaningful terms when no literal phrase matches',t=>{
+ const {send,call,owner,service}=fixture(t);
+ const message=send('我们下周讨论预算方案和发布时间。');
+ send('无关的测试记录。');
+ for(const query of ['预算 发布','预算方案？','上次说的 预算 发布']){
+  assert.ok(call('search',{query}).matches.some(row=>row.message_id===message.id),query);
+ }
+ assert.equal(call('search',{query:'预算 咖啡'}).matches.length,0);
+ assert.equal(call('search',{query:'小秋'}).matches.length,0);
+ const titled=service.agents.contexts.topic(owner,'tormie',{title:'季度复盘计划'});
+ const titleHit=call('search',{query:'季度 复盘'}).matches;
+ assert.ok(titleHit.some(row=>row.conversation_id===titled.id&&row.title_hash&&row.message_id===undefined));
+});

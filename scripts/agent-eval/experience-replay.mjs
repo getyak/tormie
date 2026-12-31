@@ -9,6 +9,7 @@ import {Store} from '../../server/store.mjs';
 import {Library} from '../../server/library.mjs';
 import {CardTools} from '../../server/card-tools.mjs';
 import {createNoteLinks} from '../../server/note-links.mjs';
+import {RunService} from '../../server/runs.mjs';
 
 const directory=mkdtempSync(join(tmpdir(),'tormie-recall-'));
 const store=new Store(directory);
@@ -146,6 +147,36 @@ try {
       extra:[...new Set(keys)].filter(key => !expectedRecall.includes(key)).length};
   };
   const libraryRecall = {alias:recallLane(['小秋']),literal:recallLane(['林知秋'])};
+  const runs=new RunService({store,config:{ai:{}}});
+  const chat=runs.agents.contexts.topic(owner,'tormie',{title:'季度复盘计划'});
+  const chatMessage=store.createMessage(owner,{conversation_id:chat.id,text:'我们下周讨论预算方案和发布时间。'},randomUUID());
+  store.createMessage(owner,{conversation_id:chat.id,text:'无关的测试记录。'},randomUUID());
+  const conversationCases=[
+    ['原词','讨论预算',['message']],
+    ['多词','预算 发布',['message']],
+    ['标点','预算方案？',['message']],
+    ['口语','上次说的 预算 发布',['message']],
+    ['标题','季度 复盘',['title']],
+    ['无此记录','预算 咖啡',[]]
+  ];
+  const conversationResults=conversationCases.map(([type,query,expected])=>{
+    const started=performance.now();
+    const rows=runs.conversationTools.execute(owner,'tormie_conversations_search',{query},{scopes:['messages:read']}).matches;
+    const found=rows.map(row=>row.message_id?(row.message_id===chatMessage.id?'message':'other-message'):
+      row.title_hash?(row.conversation_id===chat.id?'title':'other-title'):'other');
+    return {type,query,expected,found,ms:Math.round((performance.now()-started)*100)/100};
+  });
+  let chatHit=0,chatTotal=0,chatReturned=0,chatExtra=0,chatComplete=0,chatPositive=0;
+  for(const row of conversationResults){
+    const found=new Set(row.found);
+    chatTotal+=row.expected.length;
+    chatReturned+=found.size;
+    chatHit+=row.expected.filter(key=>found.has(key)).length;
+    chatExtra+=row.found.filter(key=>!row.expected.includes(key)).length;
+    if(row.expected.length){chatPositive++;if(row.expected.every(key=>found.has(key)))chatComplete++;}
+  }
+  const conversations={hit:chatHit,total:chatTotal,returned:chatReturned,extra:chatExtra,
+    positive:chatPositive,complete:chatComplete};
   const ref=n=>({record_id:n.id,version:1});
   const linked=(n,scope)=>run('related',{seeds:[ref(n)],saved_only:true},scope);
   assert.deepEqual(linked(palette),[]);
@@ -159,7 +190,7 @@ try {
   links.change(owner,palette.id,{...link,remove:connection.id});
   assert.deepEqual(linked(palette),[]);
   assert.deepEqual(linked(ferry),[]);
-  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,metrics,results,people,peopleResults,libraryRecall,conversations,conversationResults,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

@@ -1,4 +1,4 @@
-import {digest,fault,messagePreview,pageContext,preview,unique,validExcerpt} from './conversation-contract.mjs';
+import {digest,fault,historyQueryPlan,historyTextMatch,messagePreview,pageContext,preview,unique,validExcerpt} from './conversation-contract.mjs';
 
 const localThread=t=>!t.remoteConversationId&&t.agentId!=='tormie'&&t.profile?.kind!=='tormie';
 const titleOf=t=>t.title||'Local discussion';
@@ -74,7 +74,7 @@ export function validateLocalReference(store,ref,visited){
 export function readLocalConversationTool(store,name,args={}, {fence}={}){
  const owner=JSON.stringify([store.directory||'',store.data.owner?.origin,store.data.owner?.id]);
  const {op,after,append,result,resumeAfter}=pageContext(owner,name,args,'local',JSON.stringify(['thread-position-v1',fence||{}]));
- const query=args.query?.trim().toLowerCase();
+ const plan=historyQueryPlan(args.query||''),query=plan.literal;
  let remaining=128,last;
  function visit(position){
   if(remaining===0){resumeAfter(last);return false;}
@@ -96,7 +96,7 @@ export function readLocalConversationTool(store,name,args={}, {fence}={}){
   foundThread=true;
   if(!same&&op!=='read'){
    const title=titleOf(thread);
-   if(!query||title.toLowerCase().includes(query)){
+   if(!query||historyTextMatch(title,plan)){
     const p=preview(title,120);
     if(!append([pos,''],{id:thread.id,conversation_id:thread.id,title:p.text,title_truncated:p.truncated,title_hash:digest(title)}))return result;
    }
@@ -110,11 +110,16 @@ export function readLocalConversationTool(store,name,args={}, {fence}={}){
    if(!visit(position))return result;
    const entry=entryAt(thread,index),m=entry.message;
    if(args.message_id && args.message_id!==entry.id)continue;
-   if(query&&(m.status&&!['complete','completed'].includes(m.status)||!m.text?.toLowerCase().includes(query)))continue;
+   let match;
+   if(query){
+    if(m.status&&!['complete','completed'].includes(m.status))continue;
+    match=historyTextMatch(m.text,plan);
+    if(!match)continue;
+   }
    let row={conversation_id:thread.id,message_id:entry.id};
    try{
     const refs=sourcesFor(store,thread,entry);
-    row=messagePreview({...row,location:'local',role:m.role,message_hash:digest(m.text)},m.text,refs,query?Math.max(0,Array.from(m.text.slice(0,m.text.toLowerCase().indexOf(query))).length-64):args.offset||0);
+    row=messagePreview({...row,location:'local',role:m.role,message_hash:digest(m.text)},m.text,refs,query?Math.max(0,match.position-64):args.offset||0);
    }catch(e){if(e.code==='invalid_excerpt_range')throw e;row.evidence_state=m.role==='assistant'&&!m.text?'unavailable':'ineligible';}
    if(query&&row.evidence_state!=='eligible')continue;
    if(!append(position,row)||args.message_id)return result;
