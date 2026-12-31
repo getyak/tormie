@@ -101,6 +101,8 @@ struct RecordSearchHit: Identifiable, Sendable {
         matchContext = "Transcript"
       } else if let tag = record.tags?.first(where: { Self.previewMatch(query, in: $0) != nil }) {
         snippet = tag
+      } else if let place = Self.placeTexts(record).first(where: { Self.previewMatch(query, in: $0) != nil }) {
+        snippet = place
       }
     }
     excerpt = snippet
@@ -135,11 +137,30 @@ struct RecordSearchHit: Identifiable, Sendable {
     return earliest
   }
 
+  static func placeTexts(_ record: ServiceRecord) -> [String] {
+    guard let context = record.meta?.captureContext else { return [] }
+    var values: [String] = []
+    if let text = context.placeText, !text.isEmpty { values.append(text) }
+    if let place = context.place {
+      values.append(place.city)
+      if let district = place.district, !district.isEmpty { values.append(district) }
+    }
+    if let selected = context.selectedPlace {
+      values.append(selected.label)
+      values.append(selected.detail)
+      if let category = selected.category, !category.isEmpty { values.append(category) }
+      values.append(contentsOf: selected.aliases ?? [])
+    }
+    var seen = Set<String>()
+    return values.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert($0).inserted }
+  }
+
   static func matches(_ query: String, in record: ServiceRecord) -> Bool {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return true }
     let filenames = (record.assets ?? []).compactMap(\.filename).joined(separator: " ")
-    let fields = [record.text, record.attachedTranscriptText ?? "", record.tags?.joined(separator: " ") ?? "", filenames]
+    let places = placeTexts(record).joined(separator: " ")
+    let fields = [record.text, record.attachedTranscriptText ?? "", record.tags?.joined(separator: " ") ?? "", filenames, places]
     if fields.contains(where: { $0.range(of: trimmed, options: .caseInsensitive) != nil }) { return true }
     let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }
     guard tokens.count > 1 else { return false }
