@@ -1,5 +1,9 @@
 # Decisions
 
+## 2027-01-01 — iPhone AnswerView gate matches the component catalog
+
+`AnswerView.allowed` now includes `Checklist`, `Metric` and `Table`, matching the server catalog. A parity test compares both the iPhone gate list and the Web renderer switch against `ui_catalog` keys so new components cannot silently disappear on one client. See the [quality record](generative-ui-quality-2026-12-31.md).
+
 ## 2027-01-01 — Shared SwiftUI card chrome on iPhone
 
 The five native chat card views now share one private `ChatCardChrome` modifier for paper surface, padding, tint and disabled state, plus one conflict-message helper, while keeping their labels, controls and accessibility identifiers. Web and server cards already share the action contract from the twenty-seventh pass. See the [quality record](generative-ui-quality-2026-12-31.md).

@@ -208,6 +208,19 @@ test('a repaired ui_present spec replaces the warned draft before commit',()=>{
   assert.equal(turn.answer_view.refs.s1,ref.record_id+':2:derived_transcript');
 });
 
+test('the iPhone and Web AnswerView gates list every server catalog component',()=>{
+  const input=()=>({});
+  const catalog=Object.keys(presentAnswer(input(),'ui_catalog',{}).components).sort();
+  const source=readFileSync(new URL('../../apps/ios/AnswerView.swift',import.meta.url),'utf8');
+  const match=source.match(/let supported = \[([^\]]+)\]/);
+  assert.ok(match,'AnswerView supported component list is present');
+  const supported=[...match[1].matchAll(/"([A-Za-z]+)"/g)].map(item=>item[1]).sort();
+  assert.deepEqual(catalog,supported);
+  const web=readFileSync(new URL('../../apps/web/answer-view.mjs',import.meta.url),'utf8');
+  const webComponents=[...new Set([...web.matchAll(/case '([A-Za-z]+)'/g)].map(item=>item[1]))].sort();
+  assert.deepEqual(catalog,webComponents);
+});
+
 test('Checklist binds unique boolean state keys and validates with the shared fixture',()=>{
   const {answer_view:view}=JSON.parse(readFileSync(new URL('../fixtures/answer-view-checklist.json',import.meta.url),'utf8'));
   const {dates,...candidate}=view;

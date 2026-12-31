@@ -449,4 +449,18 @@ Checks run for this pass:
 
 - `xcrun --sdk iphonesimulator swiftc -parse apps/ios/LibraryViews.swift` — passed.
 - `bash apps/ios/check-system-types.sh` — completed in 4m21.185s, `System app layer, widgets/Live Activity and Share extension types passed.`
+
 - `bash apps/ios/build.sh` — completed in 2m24.672s and rebuilt `apps/ios/build/Tormie.app`.
+
+
+## Thirty-third pass — iPhone AnswerView accepts every catalog component
+
+Review found that `AnswerView.allowed` still listed only the older components, so an iPhone answer view containing `Checklist`, `Metric` or `Table` would be rejected at the gate even though SwiftUI renderers and shared fixtures existed. Added all three names to the supported list. A new parity test compares the iOS gate list and the Web `answer-view.mjs` switch cases against `ui_catalog` component keys, so adding a server component without updating both clients fails the test.
+
+Checks run for this pass:
+
+- `node --test tests/server/answer-view.test.mjs` — 15 passed (new iPhone/Web catalog parity test).
+- `xcrun --sdk iphonesimulator swiftc -parse apps/ios/AnswerView.swift` — passed.
+- `bash apps/ios/check-system-types.sh` — completed in 4m22.489s, `System app layer, widgets/Live Activity and Share extension types passed.`
+- `bash apps/ios/build.sh` — completed in 2m29.155s and rebuilt `apps/ios/build/Tormie.app`.
+- `npm run check` — passed.
