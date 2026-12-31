@@ -198,8 +198,8 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${section('now')}${section('ongoing')}
         ${reviewSection()}
         ${retiredHTML}
-        ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
-          noMatches&&!mode?`<section class="pm-empty"><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
+        ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('insight',24)}</span><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
+          noMatches&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('search',24)}</span><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
       `}</div></div>`;
     if(error)showError();
     root.querySelector('textarea[autofocus]')?.focus();

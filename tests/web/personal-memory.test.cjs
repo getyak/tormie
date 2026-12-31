@@ -38,6 +38,8 @@ test('Library Memory preserves sources, moves past expired work and shares only 
   const open=()=>p.locator('[data-library-action=memory]').click();
   const press=key=>p.locator('[data-mem='+key+']').first().click();
   await open();await p.locator('.pm-empty').waitFor();
+  assert.equal(await p.locator('.pm-empty .pm-empty-mark').count(),1);
+  assert.equal(await p.locator('.pm-empty .pm-empty-mark').evaluate(el=>getComputedStyle(el).width),'43px');
   await press('controls');await p.locator('.pm-panel [name=notes]').check();
   await p.locator('.pm-panel .pm-primary').click();
   await p.locator('.pm-panel').waitFor({state:'detached'});
