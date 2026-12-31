@@ -143,3 +143,49 @@ for (const engine of [chromium, webkit]) {
     assert.equal(hit, true); assert.deepEqual(errors, []);
   });
 }
+
+test('chromium: citations and source preview follow dark appearance', async t => {
+  const { page, errors } = await fixture(t, chromium);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => { document.documentElement.style.colorScheme = 'dark'; });
+  const chip = await page.locator('a.card-citation').first().evaluate(node => {
+    const style = getComputedStyle(node);
+    return { color: style.color, background: style.backgroundColor };
+  });
+  assert.equal(chip.background, 'rgb(38, 56, 46)');
+  assert.equal(chip.color, 'rgb(192, 225, 201)');
+  await page.locator('a.card-citation').first().hover();
+  const panel = page.getByRole('dialog', { name: 'Cited card' });
+  await panel.locator('.card-citation-preview-text').waitFor();
+  const preview = await panel.evaluate(node => ({
+    color: getComputedStyle(node).color,
+    background: getComputedStyle(node).backgroundImage,
+    text: getComputedStyle(node.querySelector('.card-citation-preview-text')).color,
+    open: getComputedStyle(node.querySelector('.card-citation-open')).color,
+  }));
+  assert.equal(preview.color, 'rgb(238, 242, 234)');
+  assert.match(preview.background, /rgb\(32, 40, 33\)/);
+  assert.equal(preview.text, 'rgb(238, 242, 234)');
+  assert.equal(preview.open, 'rgb(192, 225, 201)');
+  await page.evaluate(() => {
+    const trigger = window.controller.sourceTrigger(Array(6).fill(window.sources[0]));
+    trigger.id = 'synthetic-source-trigger';
+    document.body.append(trigger);
+  });
+  await page.locator('#synthetic-source-trigger').click();
+  await page.locator('.source-preview-panel').waitFor();
+  const source = await page.evaluate(() => {
+    const preview = document.querySelector('.source-preview-panel');
+    return {
+      color: getComputedStyle(preview).color,
+      background: getComputedStyle(preview).backgroundImage,
+      kind: getComputedStyle(preview.querySelector('.source-preview-kind')).color,
+      dismiss: getComputedStyle(preview.querySelector('.source-preview-dismiss')).color,
+    };
+  });
+  assert.equal(source.color, 'rgb(238, 242, 234)');
+  assert.match(source.background, /rgb\(32, 40, 33\)/);
+  assert.equal(source.kind, 'rgb(192, 225, 201)');
+  assert.equal(source.dismiss, 'rgb(170, 182, 170)');
+  assert.deepEqual(errors, []);
+});

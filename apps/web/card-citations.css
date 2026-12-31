@@ -257,3 +257,31 @@ button.source-preview-trigger {
 @media (prefers-reduced-motion: reduce) {
   .source-preview-panel { animation: none; }
 }
+
+@media (prefers-color-scheme: dark) {
+  .card-citation { background: #26382e; color: #c0e1c9; text-decoration-color: #6f8d7b; }
+  .card-citation:hover, .card-citation[aria-expanded=true] { background: #2f4437; }
+  .card-citation:focus-visible { outline-color: var(--tormie-focus, #a6cfb3); }
+  .card-citation-preview, .source-preview-panel {
+    border-color: var(--mac-line, #343f37);
+    background: radial-gradient(130% 105% at 12% 0%, #232c25 0%, #202821 46%, #1c231d 100%);
+    color: var(--mac-ink, #eef2ea);
+    box-shadow: inset 0 1px 0 #ffffff0d, 0 4px 0 -1px #191f1a, 0 4px 0 0 #00000055, 0 22px 46px -18px #00000080, 0 8px 16px -8px #00000055;
+  }
+  .card-citation-layer, .card-citation-date, .card-citation-preview-limit { color: var(--mac-secondary, #aab6aa); }
+  .card-citation-preview-body, .source-preview-list { scrollbar-color: #4a584d transparent; }
+  .card-citation-preview-text { color: var(--mac-ink, #eef2ea); }
+  .card-citation-preview-text::before { background: linear-gradient(180deg, #4e6b59, #2a3a30); }
+  .card-citation-preview-status, .source-preview-date, .source-preview-attachment-name, .source-preview-attachment-status { color: var(--mac-secondary, #aab6aa); }
+  .card-citation-preview[data-unavailable=true] .card-citation-preview-status { color: #efb0a8; }
+  .card-citation-open, button.source-preview-trigger, .source-preview-open, .source-preview-file, .source-preview-meta svg, .source-preview-kind, .source-preview-attachment :is(a, .quiet-button) { color: #c0e1c9; }
+  .source-preview-dismiss { color: var(--mac-secondary, #aab6aa); }
+  .card-citation-open:hover, .source-preview-trigger:is(:hover,[aria-expanded=true]), .source-preview-dismiss:hover, .source-preview-open:hover, .source-preview-file:hover { background: #26382e; color: #eef2ea; }
+  .card-citation-open:focus-visible, .source-preview-trigger:focus-visible, .source-preview-panel :is(button,a):focus-visible { outline-color: var(--tormie-focus, #a6cfb3); }
+  .source-preview-header { border-bottom-color: var(--mac-line, #343f37); }
+  .source-preview-list > * + *, .source-preview-memory > .source-preview-entry + .source-preview-entry { border-top-color: var(--mac-line, #343f37); }
+  .source-preview-excerpt { border-inline-start-color: #4e6b59; }
+  .source-preview-file { background: #263029; }
+  .source-preview-file[aria-disabled=true] { color: var(--mac-secondary, #aab6aa); }
+}
+
