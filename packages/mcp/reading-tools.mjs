@@ -4,6 +4,7 @@ import {ApiError} from '../cli/client.mjs';
 import {adaptivePage} from './budget.mjs';
 import {id} from './knowledge-tools.mjs';
 import {historyQueryPlan,historyTextMatch} from '../conversation-tools/contract.mjs';
+import {conceptQuery,conceptTextMatches} from '../../apps/web/retrieval-concepts.mjs';
 
 const agent = z.union([z.literal('tormie'), id]).default('tormie');
 const paging = {agent, limit: z.number().int().min(1).max(20).default(8), cursor: z.string().max(2048).optional()};
@@ -47,8 +48,13 @@ async function memory(client, mode, input) {
       total_chars: points.length, next_offset: end < points.length ? end : null, text_truncated: end < points.length,
     }), {limit: input.length}, 6000);
   }
-  const plan = historyQueryPlan(input.query ?? '');
-  const matches = eligible.filter(item => Boolean(historyTextMatch(`${item.title}\n${item.text}`, plan)));
+  const query = input.query ?? '';
+  const plan = historyQueryPlan(query);
+  let matches = eligible.filter(item => Boolean(historyTextMatch(`${item.title}\n${item.text}`, plan)));
+  const concept = query ? conceptQuery(query) : null;
+  if (!matches.length && concept) {
+    matches = eligible.filter(item => conceptTextMatches(`${item.title}\n${item.text}`, [], concept));
+  }
   const signature = fingerprint([client.expectedUserId, agent, space.version,
     eligible.map(item => [item.id, item.revision]), mode, plan.literal, plan.terms]);
   const start = cursorOffset(input.cursor, signature, matches.length);
@@ -102,7 +108,7 @@ export function registerReadingTools({tool, client, capabilities}) {
     const scopes = ['space:read', 'records:read'];
     tool('tormie_memory_list', scopes, 'List available curated interpretations. Use read_args for a revision-pinned read.',
       paging, args => memory(client, 'list', args), true, 'agent_space');
-    tool('tormie_memory_search', scopes, 'Search curated Memory by literal phrase or meaningful query terms, including segmented Chinese words. Previews are interpretations, not evidence.',
+    tool('tormie_memory_search', scopes, 'Search curated Memory by literal phrase or meaningful query terms, including segmented Chinese words, with a bounded local concept fallback when direct matching finds nothing. Previews are interpretations, not evidence.',
       {...paging, query: z.string().trim().min(1).max(500)}, args => memory(client, 'search', args), true, 'agent_space');
     tool('tormie_memory_read', scopes, 'Use exact read_args. Follow next_offset for more. Inspect sources with tormie_notes_read before citing originals.',
       {agent, id: z.string().min(1).max(240), revision: z.string().regex(/^[a-f0-9]{64}$/), offset,

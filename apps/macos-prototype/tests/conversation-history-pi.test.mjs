@@ -142,6 +142,20 @@ test('local history search matches all meaningful terms when no literal phrase e
  assert.equal(readLocalConversationTool(store,'tormie_conversations_search',{query:'预算 咖啡'}).matches.length,0);
 });
 
+test('local history search falls back to shared local concepts and keeps stated anchors',()=>{
+ const store={directory:'/synthetic',data:{threads:[{id:'pi-thread',agentId:'pi',title:'季度复盘计划',messages:[
+  {id:'m1',role:'user',status:'complete',text:'我们下周讨论预算方案和发布时间。'},
+  {id:'m2',role:'user',status:'complete',text:'无关内容。'},
+ ]}],runs:[]}};
+ const budgeting=readLocalConversationTool(store,'tormie_conversations_search',{query:'budgeting'});
+ const budgetRow=budgeting.matches.find(row=>row.message_id==='m1');
+ assert.ok(budgetRow);
+ assert.equal(budgetRow.offset,0);
+ assert.equal(budgeting.matches.some(row=>row.message_id==='m2'||row.title_hash),false);
+ assert.equal(readLocalConversationTool(store,'tormie_conversations_search',{query:'budgeting coffee'}).matches.length,0);
+ assert.ok(readLocalConversationTool(store,'tormie_conversations_search',{query:'lessons learned'}).matches.some(row=>row.title_hash));
+});
+
 test('local history search applies an ISO date range without a query and omits titles',()=>{
  const store={directory:'/synthetic',data:{threads:[{id:'pi-thread',agentId:'pi',title:'2026 plan',messages:[
   {id:'m1',role:'user',status:'complete',text:'Synthetic January planning',at:'2026-01-15T10:00:00Z'},

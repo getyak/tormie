@@ -127,6 +127,7 @@
   "record-trash.mjs",
   "related-notes.mjs",
   "reply-excerpt.mjs",
+  "retrieval-concepts.mjs",
   "reply-ink.mjs",
   "select-menu.mjs",
   "share-core.mjs",

@@ -115,6 +115,22 @@ test('scoped writes require per-operation approval and a retry key, without acce
   assert.equal(calls[0].body.request_ai, undefined);
 });
 
+test('Memory search falls back to shared local concepts only when direct matching misses', async t => {
+  const {state, call} = await connect(t, ['space:read', 'records:read']);
+  const base = {enabled: true, source_available: true};
+  state.result = {space: {version: 3, memory: [
+    {...base, id: 'budget', title: '伦敦搬家', text: '整理房租、预算和押金清单。'},
+    {...base, id: 'other', title: '猫咪', text: '预约宠物疫苗。'},
+  ]}};
+  const concept = (await call('tormie_memory_search', {query: 'budgeting'})).structuredContent;
+  assert.deepEqual(concept.items.map(item => item.id), ['budget']);
+  assert.equal(concept.items[0].preview, '整理房租、预算和押金清单。');
+  assert.deepEqual(concept.items[0].range_codepoints, [0, 13]);
+  assert.equal((await call('tormie_memory_search', {query: 'budgeting coffee'})).structuredContent.total, 0);
+  const direct = (await call('tormie_memory_search', {query: '预算'})).structuredContent;
+  assert.deepEqual(direct.items.map(item => item.id), ['budget']);
+});
+
 test('Memory uses CLI-compatible revisions and cursors, hides disabled or unavailable sources and preserves Unicode', async t => {
   const {state, call} = await connect(t, ['space:read', 'records:read']);
   const ref = {record_id: id, version: 2, coordinate: 'original_text', source_hash: 'f'.repeat(64)};

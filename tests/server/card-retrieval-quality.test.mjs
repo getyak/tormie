@@ -715,3 +715,21 @@ test('combined place and media constraints find place-linked media without text 
   assert.deepEqual(new Set(natural.items.map(item => item.ref.record_id)), new Set([imageAt.id]));
   assert.equal(run('tormie_notes_search', { query: '银沙滩 照片', mode: 'literal' }).items.length, 0);
 });
+
+test('shared client concept matcher agrees with the service concept layer', async () => {
+  const { conceptQuery, matchConceptLayer } = await import('../../server/card-search.mjs');
+  const { conceptTextMatches } = await import('../../apps/web/retrieval-concepts.mjs');
+  const samples = [
+    ['budgeting', '整理房租、预算和押金清单。', true],
+    ['budgeting coffee', '整理房租、预算和押金清单。', false],
+    ['lessons learned', '季度复盘计划', true],
+    ['换工作', '我准备跳槽了。', true],
+    ['替换餐具的开销', '陶瓷盖子摔坏了，花了三百五。', true],
+    ['opaqueidentifier', '整理房租、预算和押金清单。', false],
+  ];
+  for (const [query, text, expected] of samples) {
+    const concept = conceptQuery(query);
+    assert.equal(Boolean(matchConceptLayer(text, [], concept)), expected, query);
+    assert.equal(conceptTextMatches(text, [], concept), expected, query);
+  }
+});
