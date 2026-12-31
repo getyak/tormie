@@ -2948,6 +2948,38 @@ test('a browser note edited twice offline keeps one pending draft and syncs the 
  assert.equal(note.version,2);
 });
 
+test('Settings opened from Library or Places returns to the same view and state', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true,library_collections:true,personal_context_v1:true,note_places:true}});
+ await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
+ await context.route('**/api/v1/library/pages/access',route=>route.fulfill({json:{mode:'edit',agents:[]}}));
+ const memory={settings:{notes:false,messages:false,chat:false,timezone:'UTC'},provider:'none',configured:false,ai_allowed:false,paused:false,items:[],conflicts:[],retired:[],jobs:{},history:{queued:0,processing:0},stopped:[],last:null,grants:[]};
+ await context.route('**/api/v1/personal-memory*',route=>route.fulfill({json:memory}));
+ await context.route('**/api/v1/places',route=>route.fulfill({json:{places:[],unlocated:[]}}));
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ await page.locator('[data-desktop-library] .space-grid').waitFor();
+ await page.locator('[data-desktop-library] .library-sections button').filter({hasText:/^Memory$/}).click();
+ const memoryInput=page.locator('[data-desktop-library] input[data-mem-query]');
+ await memoryInput.waitFor(); await memoryInput.fill('Synthetic');
+ await page.locator('#accountButton').click();
+ await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ assert.equal(await page.locator('[data-desktop-library] input[data-mem-query]').inputValue(),'Synthetic');
+ assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Places',exact:true}).click();
+ await page.locator('.desktop-places:not([hidden])').waitFor();
+ await page.locator('.desktop-places input[type=search]').fill('Synthetic');
+ await page.locator('#accountButton').click();
+ await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.locator('.desktop-places:not([hidden])').waitFor();
+ assert.equal(await page.locator('.desktop-places input[type=search]').inputValue(),'Synthetic');
+});
+
 test('Tags returns to Notes with an open directory and query from another view', async t => {
  const {page,context}=await current(t,{count:1,capabilities:{shared_library:true}});
  await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[]}}));
