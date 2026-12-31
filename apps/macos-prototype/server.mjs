@@ -70,7 +70,7 @@ const commonFiles = macDesktopFiles(desktopRoot);
 const desktopURL = pathToFileURL(desktopRoot + '/');
 const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
 const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
-const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms } =
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms, mediaQueryKind, matchesMedia } =
   await import(new URL('mac-note-search-model.mjs', desktopURL));
 const { searchableNoteBody, searchableNoteTranscript } =
   await import(new URL('record-text-layer.mjs', desktopURL));
@@ -965,14 +965,16 @@ async function route(method, path, input, query, context) {
     if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
     const tag=query.get('tag'),{from,before}=recordCaptureRange(query),sort=recordSort(query);
-    const terms=query.get('match')==='keywords'?noteFilterTerms((query.get('q')||'').slice(0,500)):null;
+    const searchText=(query.get('q')||'').slice(0,500);
+    const terms=query.get('match')==='keywords'?noteFilterTerms(searchText):null;
+    const mediaKind=terms?mediaQueryKind(searchText):null;
     const list=orderedRecords(store).filter(record=>{
       const captured=Date.parse(recordDate(record));
       if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
       if(tag&&!cachedRecordHasTag(record,tag))return false;
       if(!terms)return record.text.toLowerCase().includes(text);
       const fields=[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,searchableNoteBody(record),searchableNoteTranscript(record),...(record.tags||[])].map(value=>foldCardText(value??''));
-      return terms.every(term=>fields.some(field=>field.includes(term)));
+      return terms.every(term=>fields.some(field=>field.includes(term)))||Boolean(mediaKind&&matchesMedia(record.kind,record.assets||[],mediaKind));
     });
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
     return { sort_scope:sort, revision: store.recordsRevision, records: list.slice(offset, offset + 60), nextOffset: offset + 60 < list.length ? offset + 60 : null, total: list.length,

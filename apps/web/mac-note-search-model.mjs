@@ -1,4 +1,5 @@
-export {foldCardText,noteFilterTerms} from './note-filter-terms.mjs';
+export {foldCardText,noteFilterTerms,mediaQueryKind,matchesMedia} from './note-filter-terms.mjs';
+import {mediaQueryKind,matchesMedia} from './note-filter-terms.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {extractTags,normalizeTag} from './record-tags.mjs';
 
@@ -25,6 +26,7 @@ export function dateCutoff(days, now = new Date()) {
 
 export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from='',before=''},{serverScoped=false}={}) {
   const pattern = query && searchPattern(query);
+  const mediaKind = query ? mediaQueryKind(query) : null;
   return records.filter(record=>{
     if (kind && noteKind(record) !== kind &&
         !record.assets?.some(asset=>mediaTypes[kind] && assetType(asset).startsWith(mediaTypes[kind]))) return false;
@@ -35,7 +37,9 @@ export function searchRecords(records,{query='',kind='',tag='',cutoff=null,from=
       const tags = tagsFor(record);
       if (![...tags,...extractTags(record.text,tags)].map(normalizeTag).some(path=>path===tag || path?.startsWith(tag+'/'))) return false;
     }
-    return serverScoped || !pattern || [record.text,attachedTranscript(record),...tagsFor(record)].some(text=>pattern.test(text || ''));
+    if (serverScoped || !pattern) return true;
+    return [record.text,attachedTranscript(record),...tagsFor(record)].some(text=>pattern.test(text || '')) ||
+      Boolean(mediaKind && matchesMedia(record.kind, record.assets || [], mediaKind));
   });
 }
 

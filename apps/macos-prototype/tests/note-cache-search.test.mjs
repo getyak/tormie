@@ -35,8 +35,10 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
     createdAt: '2026-12-20T01:03:00Z',
     meta: { source: 'web', text_layer: 'original_text', transcript: { derived: true, provider: 'doubao', text: '这里 有 一段， 里面有 New York 和 42 个例子。' } },
   };
+  const photo = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'image', text: '周末散步', createdAt: '2026-12-20T01:04:00Z', meta: { source: 'web' }, assets: [{ id: randomUUID(), filename: 'beach.jpg', mime_type: 'image/jpeg', size_bytes: 10 }] };
+  const file = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'file', text: '材料', createdAt: '2026-12-20T01:05:00Z', meta: { source: 'web' }, assets: [{ id: randomUUID(), filename: 'report.pdf', mime_type: 'application/pdf', size_bytes: 10 }] };
   const archive = new LocalStore(data);
-  archive.data.records = [derived, edited, corrected, attached];
+  archive.data.records = [derived, edited, corrected, attached, photo, file];
   archive.save();
   writeFileSync(join(data, 'account-state.json'), JSON.stringify({ mode: 'local_archive', requiresSignIn: false }));
 
@@ -105,6 +107,13 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual(await ids('保留空格'), []);
   assert.deepEqual((await page({ q: '北京' })).records.map(record => record.id), [corrected.id]);
   assert.deepEqual((await page({ q: '这里有一' })).records.map(record => record.id), []);
+  assert.deepEqual((await ids('语音')).sort(), [derived.id, edited.id, corrected.id, attached.id].sort());
+  assert.deepEqual(await ids('照片'), [photo.id]);
+  assert.deepEqual((await ids('附件')).sort(), [file.id, photo.id].sort());
+  assert.deepEqual(await ids('语音 咖啡'), []);
+  assert.deepEqual((await page({ q: '语音' })).records.map(record => record.id), []);
+  const direct = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '语音' }), { headers })).json();
+  assert.deepEqual(direct.records.map(record => record.id).sort(), [derived.id, edited.id, corrected.id, attached.id].sort());
   const state = await (await fetch(ready.url + '/api/state', { headers })).json();
   assert.equal(state.records.find(record => record.id === derived.id).text, raw);
   assert.equal(state.records.find(record => record.id === derived.id).meta.transcript.text, raw);
