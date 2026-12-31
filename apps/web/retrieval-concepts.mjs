@@ -54,8 +54,26 @@ export function aliasPattern(alias, flags) {
 
 export function conceptQuery(query) {
   const normalized = foldCardText(query);
-  const discovered = concepts.map(aliases => ({ aliases, input: aliases.filter(alias => aliasPattern(alias, 'u').test(normalized)) }))
-    .filter(group => group.input.length);
+  const matches = [];
+  for (const aliases of concepts) for (const alias of aliases) {
+    for (const match of normalized.matchAll(aliasPattern(alias, 'gu'))) {
+      if (match[0]) matches.push({ aliases, alias, start: match.index, end: match.index + match[0].length });
+    }
+  }
+  // A shorter alias inside a longer matched phrase (spending in spending plan)
+  // must not add a second, unrelated concept requirement.
+  const kept = [];
+  for (const candidate of matches.sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.start - right.start)) {
+    if (kept.some(item => item.aliases !== candidate.aliases && item.start <= candidate.start && item.end >= candidate.end)) continue;
+    if (kept.some(item => item.aliases === candidate.aliases && item.start === candidate.start && item.end === candidate.end)) continue;
+    kept.push(candidate);
+  }
+  const groups = new Map();
+  for (const item of kept) {
+    if (!groups.has(item.aliases)) groups.set(item.aliases, new Set());
+    groups.get(item.aliases).add(item.alias);
+  }
+  const discovered = [...groups].map(([aliases, input]) => ({ aliases, input: [...input] }));
   if (!discovered.length) return null;
   let remainder = normalized;
   for (const { input } of discovered) for (const alias of input) remainder = remainder.replace(aliasPattern(alias, 'gu'), ' ');

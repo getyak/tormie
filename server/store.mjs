@@ -1,6 +1,7 @@
 import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
-import { installNoteIndex, noteFeedAliasPlan, noteFeedTextFilter } from './note-index.mjs';
+import { installNoteIndex, noteFeedAliasPlan, noteFeedConceptFilter, noteFeedTextFilter } from './note-index.mjs';
+import { conceptQuery } from '../apps/web/retrieval-concepts.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { extractAttachmentText } from './attachment-text.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -657,6 +658,7 @@ export class Store {
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
+    const concept = match === 'keywords' && q.trim() ? conceptQuery(q) : null;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
@@ -669,10 +671,11 @@ export class Store {
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
       const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
-      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : []), ...(feedAlias ? ['alias', feedAlias.alternate] : [])]));
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : []), ...(feedAlias ? ['alias', feedAlias.alternate] : []), ...(concept ? ['concept'] : [])]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
     let cursorSQL = '';
+    let cursorPosition = null;
     const cursorArgs = [];
     const phasedCursor = (stage, row) => Buffer.from(json([row?.captured_at || '', row?.id || '', stage, searchKey])).toString('base64url');
     if (cursor) {
@@ -682,14 +685,20 @@ export class Store {
       if (progressive) {
         const [captured, id, stage, key] = position;
         if (position.length !== 4 || key !== searchKey || (captured === '') !== (id === '') ||
-            (stage !== 'exact' && stage !== 'spelling') || (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling))
+            !['exact', 'spelling', 'concept'].includes(stage) ||
+            (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling) ||
+            (stage === 'concept' && (!concept || !captured)))
           fail(400, 'invalid_cursor', 'Invalid cursor for this search.');
         if (stage === 'spelling') return this.spellingRecordPage(user, filter, {
-          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue,
+          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue, concept,
+        });
+        if (stage === 'concept') return this.conceptRecordPage(user, filter, {
+          concept, position: [captured, id], comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive: true, sort,
         });
       } else if (![2, 3].includes(position.length) || (position[2] ?? 'newest') !== sort) {
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
       }
+      cursorPosition = [position[0], position[1]];
       cursorSQL = `(captured_at,id) ${comparison} (?,?)`;
       cursorArgs.push(position[0], position[1]);
     }
@@ -715,6 +724,12 @@ export class Store {
       rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
     }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
+    if (concept && total === 0 && (!progressive || (!cursor && !hasSpelling))) {
+      const conceptFilter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
+      return this.conceptRecordPage(user, conceptFilter, {
+        concept, position: progressive ? null : cursorPosition, comparison, direction, limit, notesRevision, phasedCursor, canContinue, progressive, sort,
+      });
+    }
     const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
     const nextCursor = progressive
       ? nextStage && phasedCursor(nextStage, has ? last : null)
@@ -723,8 +738,9 @@ export class Store {
       ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
-  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true }) {
+  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true, concept = null }) {
     const { q, where, args, responseScope } = filter;
+    const initialPosition = position;
     const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
     const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
@@ -747,6 +763,13 @@ export class Store {
       await yieldToRequests();
     }
     if (!canContinue()) return null;
+    if (!initialPosition && !found.length && concept) {
+      const exactSQL = `(${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''}`;
+      const hasExact = Boolean(this.db.prepare(`SELECT 1 FROM records WHERE ${sameScope} AND (${exactSQL}) LIMIT 1`).get(...args, ...exact.parameters, ...(place?.parameters || [])));
+      if (!hasExact) return this.conceptRecordPage(user, filter, {
+        concept, position: null, comparison, direction, limit, notesRevision, phasedCursor, progressive: true,
+      });
+    }
     const ids = found.slice(0,limit).map(row=>row.id);
     const rows = ids.length ? this.db.prepare(`SELECT * FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids) : [];
     const byId = new Map(rows.map(row=>[row.id,row]));
@@ -755,6 +778,27 @@ export class Store {
       next_cursor:hasMore ? phasedCursor('spelling',found[limit-1]) : null, server_time:now(), ...responseScope,
       search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
       ...(notesRevision ? { notes_revision:notesRevision } : {}) };
+  }
+  conceptRecordPage(user, filter, { concept, position, comparison, direction, limit, notesRevision, phasedCursor, progressive = false, sort = 'newest' }) {
+    if (!concept) return null;
+    const { where, args, responseScope } = filter;
+    const condition = noteFeedConceptFilter(concept);
+    const matchWhere = [...where, condition.where];
+    const values = [...args, ...condition.parameters];
+    const cursorSQL = position ? ` AND (captured_at,id) ${comparison} (?,?)` : '';
+    const rows = this.db.prepare(`SELECT * FROM records WHERE ${matchWhere.join(' AND ')}${cursorSQL} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`)
+      .all(...values, ...(position || []), limit + 1);
+    const records = rows.slice(0, limit).map(row => this.record(row));
+    const has = rows.length > limit;
+    const total = progressive ? null : this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${matchWhere.join(' AND ')}`).get(...values).n;
+    const last = records.at(-1);
+    const nextCursor = has
+      ? progressive ? phasedCursor('concept', last)
+        : Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url')
+      : null;
+    return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(progressive ? { search_stage: 'concept', next_search_stage: has ? 'concept' : null } : {}),
+      ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
   recordRevised(user, record, {voiceCompletion=false}={}) {
     this.cardContexts?.advanceCard(user,record);

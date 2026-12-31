@@ -1,6 +1,7 @@
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { derivedRecordBody, spokenParagraphs } from '../apps/web/record-text-layer.mjs';
 import { aliasQueryPlan, hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
+import { conceptTextMatches } from '../apps/web/retrieval-concepts.mjs';
 
 const quoted = term => '"' + term.replaceAll('"', '""') + '"';
 const hanPair = /^\p{Script=Han}{2}$/u;
@@ -50,6 +51,9 @@ export function installNoteIndex(store) {
   });
   db.function('tormie_search_spelling', { deterministic: true }, (value, term) => Number(hasSpellingMatch(String(value ?? ''), term)));
   db.function('tormie_search_han', { deterministic: true }, hanPairs);
+  db.function('tormie_search_concept', { deterministic: true }, (value, encoded) => {
+    try { return Number(conceptTextMatches(String(value ?? ''), [], JSON.parse(encoded))); } catch { return 0; }
+  });
   db.function('tormie_search_speech_index', { deterministic: true }, (value, blocked) => {
     const source = String(value ?? '');
     const raw = foldCardText(source).replaceAll('\0', ' ');
@@ -194,4 +198,9 @@ export function noteFeedTextFilter(store, user, query, options = {}) {
     parameters: [...primary.parameters, ...alternate.parameters],
     spelling: primary.spelling || alternate.spelling,
   };
+}
+
+export function noteFeedConceptFilter(concept) {
+  const haystack = `(${searchBody('records')} || char(10) || ${searchTranscript('records')} || char(10) || ${searchAssets('records')} || char(10) || COALESCE((SELECT group_concat(value,char(10)) FROM json_each(records.tags)),''))`;
+  return { where: `tormie_search_concept(${haystack}, ?)`, parameters: [JSON.stringify(concept)] };
 }

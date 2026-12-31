@@ -82,6 +82,16 @@ try {
   const feedAlias={query:'小秋',keys:feedFound,expected:feedAliasExpected,
     hit:feedAliasExpected.filter(key=>feedFound.includes(key)).length,total:feedAliasExpected.length,
     extra:feedFound.filter(key=>!feedAliasExpected.includes(key)).length};
+  const feedConcepts=Object.fromEntries([
+    ['budgeting',['rent']],
+    ['see a doctor',['medical']],
+    ['sleep quality',['sleep']],
+    ['budgeting coffee',[]]
+  ].map(([query,expected])=>{
+    const found=store.listRecords(owner,{q:query,match:'keywords',limit:20}).records.map(record=>notes.get(record.id)).filter(Boolean);
+    return [query,{query,keys:found,expected,hit:expected.filter(key=>found.includes(key)).length,total:expected.length,
+      extra:found.filter(key=>!expected.includes(key)).length}];
+  }));
   const filmTitles=new Map([['千与千寻','Spirited Away']]);
   const cases=[
     ['原词','松柏桥',['run','neighbor']],
@@ -509,7 +519,7 @@ try {
     if(row.expected.length){relationshipPositive++;if(row.expected.every(key=>found.has(key)))relationshipComplete++;}
   }
   const relationships={hit:relationshipHit,total:relationshipTotal,returned:relationshipReturned,extra:relationshipExtra,positive:relationshipPositive,complete:relationshipComplete};
-  console.log(JSON.stringify({synthetic:true,scorecard,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,collectionsSearch,collectionResults,feedAlias,feedMedia,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
+  console.log(JSON.stringify({synthetic:true,scorecard,metrics,results,concepts,conceptResults,people,peopleResults,libraryRecall,collectionsSearch,collectionResults,feedAlias,feedMedia,feedConcepts,pages,pageResults,placeSearch,placeResults,mediaSearch,mediaResults,attachment,attachmentResults,timeRange,memory,memoryResults,conversations,conversationResults,savedCollections,savedCollectionResults,savedCollectionRead,relationships,relationshipResults,relatedPeople:relatedPeopleMetrics,savedLinks:'passed'},null,2));
 } finally {
   store.close();
   rmSync(directory,{recursive:true,force:true});

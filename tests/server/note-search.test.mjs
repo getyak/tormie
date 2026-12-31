@@ -174,3 +174,62 @@ test('text attachment content is indexed as a derived layer and refreshed on rep
  assert.deepEqual(keyword('青岛'), []);
  assert.deepEqual(keyword('苏州'), [file.id]);
 });
+
+test('list keyword search falls back once to shared concepts without widening direct or literal results', t => {
+ const { store, user } = fixture(t);
+ const budget = store.createRecord(user, { text: '整理房租、预算和押金清单。' }, 'concept-budget');
+ const career = store.createRecord(user, { text: '我准备跳槽，换一份工作。' }, 'concept-career');
+ const literal = store.createRecord(user, { text: '我上周换工作，更新了简历。' }, 'concept-literal');
+ store.createRecord(user, { text: '预约宠物疫苗。' }, 'concept-pet');
+ const audio = store.createRecord(user, {
+  text: '随手记', kind: 'audio',
+  meta: { text_layer: 'original_text', transcript: { text: '季度复盘计划', derived: true, provider: 'doubao' } },
+ }, 'concept-audio');
+ const memo = store.createAsset(user, { filename: 'memo.txt', mimeType: 'text/plain', bytes: Buffer.from('周末预算和账单整理。') });
+ const file = store.createRecord(user, { text: '附件', kind: 'file', assets: [memo] }, 'concept-file');
+ const other = store.createUser('concept-peer@example.invalid', 'synthetic-password').id;
+ store.createRecord(other, { text: '其他账号的预算' }, 'concept-peer');
+ const keyword = (q, options = {}) => store.listRecords(user, { q, match: 'keywords', ...options }).records.map(record => record.id).sort();
+ assert.deepEqual(keyword('budgeting'), [budget.id, file.id].sort());
+ assert.deepEqual(keyword('spending plan'), [budget.id, file.id].sort());
+ assert.deepEqual(keyword('expense tracking'), [budget.id, file.id].sort());
+ assert.deepEqual(keyword('budgeting coffee'), []);
+ assert.deepEqual(keyword('职业转换'), [career.id, literal.id].sort());
+ assert.deepEqual(keyword('换工作'), [literal.id]);
+ assert.deepEqual(keyword('lessons learned'), [audio.id]);
+ const firstPage = store.listRecords(user, { q: 'budgeting', match: 'keywords', limit: 1 });
+ const secondPage = store.listRecords(user, { q: 'budgeting', match: 'keywords', limit: 1, cursor: firstPage.next_cursor });
+ assert.equal(firstPage.total, 2);
+ assert.equal(secondPage.total, 2);
+ assert.deepEqual([...firstPage.records, ...secondPage.records].map(record => record.id).sort(), [budget.id, file.id].sort());
+ assert.deepEqual(store.listRecords(user, { q: 'budgeting', match: 'literal' }).records, []);
+});
+
+test('progressive Notes search enters concept only after exact and spelling miss and pages its matches', async t => {
+ const { store, user } = fixture(t);
+ const one = store.createRecord(user, { text: '搬家清单', captured_at: '2026-11-03T00:00:00Z' }, 'concept-page-one');
+ const two = store.createRecord(user, { text: '迁居计划', captured_at: '2026-11-02T00:00:00Z' }, 'concept-page-two');
+ const literal = store.createRecord(user, { text: '我写了 budgeting 原词', captured_at: '2026-11-04T00:00:00Z' }, 'concept-page-literal');
+ const read = options => store.listRecords(user, { match: 'keywords', search_order: 'exact_first', limit: 1, ...options });
+ const exact = await read({ q: 'budgeting' });
+ assert.equal(exact.search_stage, 'exact');
+ assert.deepEqual(exact.records.map(record => record.id), [literal.id]);
+ assert.equal(exact.next_search_stage, 'spelling');
+ const directSpelling = await read({ q: 'budgeting', cursor: exact.next_cursor });
+ assert.equal(directSpelling.search_stage, 'spelling');
+ assert.deepEqual(directSpelling.records, []);
+ const handoff = await read({ q: 'relocation' });
+ assert.equal(handoff.search_stage, 'exact');
+ assert.deepEqual(handoff.records, []);
+ assert.equal(handoff.next_search_stage, 'spelling');
+ const first = await read({ q: 'relocation', cursor: handoff.next_cursor });
+ assert.equal(first.search_stage, 'concept');
+ assert.equal(first.total, null);
+ assert.deepEqual(first.records.map(record => record.id), [one.id]);
+ assert.equal(first.next_search_stage, 'concept');
+ const second = await read({ q: 'relocation', cursor: first.next_cursor });
+ assert.equal(second.search_stage, 'concept');
+ assert.deepEqual(second.records.map(record => record.id), [two.id]);
+ assert.equal(second.next_cursor, null);
+ assert.equal(second.next_search_stage, null);
+});

@@ -412,6 +412,7 @@ function macNoteSearch() {
       },
       async remotePage(filter,cursor,signal) {
         const params = new URLSearchParams({q:filter.query,tag:filter.tag,limit:'60',sort:filter.sort||'newest'});
+        if(filter.query)params.set('match','keywords');
         if(filter.from)params.set('captured_from',filter.from);
         if(filter.before)params.set('captured_before',filter.before);
         if (cursor) params.set('cursor',cursor);

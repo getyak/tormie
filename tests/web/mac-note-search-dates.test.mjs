@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {searchRecords} from '../../apps/web/mac-note-search-model.mjs';
+import {searchRecords,searchHit,highlightedParts} from '../../apps/web/mac-note-search-model.mjs';
 const from='2026-10-30T00:00:00.000Z',before='2026-10-31T00:00:00.000Z';
 const notes=[
  {id:'old',text:'Synthetic match',createdAt:'2026-10-29T23:59:59Z'},
@@ -28,4 +28,25 @@ test('Mac search combines a media kind with remaining clues and keeps literal ma
  assert.deepEqual(searchRecords(records,{query:'照片 收据'}).map(record=>record.id),['image']);
  assert.deepEqual(searchRecords(records,{query:'语音 收据'}).map(record=>record.id),['audio']);
  assert.deepEqual(searchRecords(records,{query:'语音 咖啡',kind:'audio'}).map(record=>record.id),['audio']);
+});
+
+test('Mac search falls back to shared concepts only when direct and mixed matches miss',()=>{
+ const records=[
+  {id:'budget',text:'整理房租、预算和押金清单。'},
+  {id:'career',text:'我准备跳槽，换一份工作。'},
+  {id:'literal',text:'我上周换工作，更新了简历。'},
+  {id:'pet',text:'预约宠物疫苗。'},
+  {id:'audio',text:'随手记',kind:'audio',meta:{text_layer:'original_text',transcript:{text:'季度复盘计划',derived:true,provider:'doubao'}}},
+ ];
+ assert.deepEqual(searchRecords(records,{query:'budgeting'}).map(record=>record.id),['budget']);
+ assert.deepEqual(searchRecords(records,{query:'spending plan'}).map(record=>record.id),['budget']);
+ assert.deepEqual(searchRecords(records,{query:'expense tracking'}).map(record=>record.id),['budget']);
+ assert.deepEqual(searchRecords(records,{query:'budgeting coffee'}),[]);
+ assert.deepEqual(searchRecords(records,{query:'职业转换'}).map(record=>record.id).sort(),['career','literal'].sort());
+ assert.deepEqual(searchRecords(records,{query:'换工作'}).map(record=>record.id),['literal']);
+ assert.deepEqual(searchRecords(records,{query:'lessons learned'}).map(record=>record.id),['audio']);
+ const hit=searchHit({id:'long',text:'年度清单\n整理房租、预算和押金清单。'},'budgeting');
+ assert.equal(hit.title,'年度清单');
+ assert.match(hit.excerpt,/预算/);
+ assert.deepEqual(highlightedParts('整理房租、预算和押金清单。','budgeting'),{before:'整理房租、',match:'预算',after:'和押金清单。'});
 });

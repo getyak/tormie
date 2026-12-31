@@ -37,8 +37,9 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   };
   const photo = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'image', text: '周末散步', createdAt: '2026-12-20T01:04:00Z', meta: { source: 'web' }, assets: [{ id: randomUUID(), filename: 'beach.jpg', mime_type: 'image/jpeg', size_bytes: 10 }] };
   const file = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'file', text: '材料', createdAt: '2026-12-20T01:05:00Z', meta: { source: 'web' }, assets: [{ id: randomUUID(), filename: 'report.pdf', mime_type: 'application/pdf', size_bytes: 10 }] };
+  const budget = { id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'text', text: '整理房租、预算和押金清单。', createdAt: '2026-12-20T01:06:00Z', meta: { source: 'web' } };
   const archive = new LocalStore(data);
-  archive.data.records = [derived, edited, corrected, attached, photo, file];
+  archive.data.records = [derived, edited, corrected, attached, photo, file, budget];
   archive.save();
   writeFileSync(join(data, 'account-state.json'), JSON.stringify({ mode: 'local_archive', requiresSignIn: false }));
 
@@ -111,7 +112,12 @@ test('Mac cached keyword search follows displayed automatic speech and keeps raw
   assert.deepEqual(await ids('照片'), [photo.id]);
   assert.deepEqual((await ids('附件')).sort(), [file.id, photo.id].sort());
   assert.deepEqual(await ids('语音 咖啡'), []);
+  assert.deepEqual(await ids('budgeting'), [budget.id]);
+  assert.deepEqual(await ids('spending plan'), [budget.id]);
+  assert.deepEqual(await ids('budgeting coffee'), []);
   assert.deepEqual((await page({ q: '语音' })).records.map(record => record.id), []);
+  const overlay = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: 'budgeting' }), { headers })).json();
+  assert.deepEqual(overlay.records.map(record => record.id), [budget.id]);
   const direct = await (await fetch(ready.url + '/api/records/search?' + new URLSearchParams({ q: '语音' }), { headers })).json();
   assert.deepEqual(direct.records.map(record => record.id).sort(), [derived.id, edited.id, corrected.id, attached.id].sort());
   const state = await (await fetch(ready.url + '/api/state', { headers })).json();
