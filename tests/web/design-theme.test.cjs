@@ -269,3 +269,88 @@ test('Places editor follows dark appearance and keeps Remove fully readable', as
   assert.ok(bounds.width > 50, 'Remove keeps its text width');
   assert.ok(bounds.x + bounds.width <= frame.x + frame.width - 24, 'Remove stays inside the dialog padding');
 });
+
+test('Help popover and annotation writer follow dark appearance without light islands', async t => {
+  const { page } = await desktop(t, { count: 2 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+
+  await page.locator('button[data-web-support]:visible').first().click();
+  await page.locator('#accountDialog[open] .web-support-content').waitFor();
+  const help = await page.evaluate(() => {
+    const dialog = document.querySelector('#accountDialog[open]');
+    const style = node => getComputedStyle(node);
+    return {
+      bg: style(dialog).backgroundColor,
+      ink: style(dialog).color,
+      heading: style(dialog.querySelector('.dialog-heading h2')).color,
+      summary: style(dialog.querySelector('.web-support-content summary')).color,
+      link: style(dialog.querySelector('.web-support-links a')).color,
+    };
+  });
+  assert.equal(help.bg, 'rgb(32, 40, 33)', 'dark help dialog uses dark paper');
+  assert.equal(help.ink, 'rgb(238, 242, 234)');
+  assert.equal(help.heading, 'rgb(238, 242, 234)');
+  assert.ok(contrast(help.summary, help.bg) > 10, 'dark help summary contrast');
+  assert.ok(contrast(help.link, help.bg) > 6, 'dark help link contrast');
+  await page.locator('#closeDialog').click();
+  await page.waitForFunction(() => !document.querySelector('#accountDialog').open);
+
+  const card = page.locator('.note-card').first();
+  await card.hover();
+  await card.locator('[data-desktop-menu]').click();
+  await page.locator('[role=menuitem]').filter({ hasText: 'Add annotation' }).click();
+  await page.locator('.desktop-workspace-dialog[data-workspace-kind=annotation][open] .capture-workspace').waitFor();
+  await page.locator('.capture-workspace .capture-editor .capture-live .vditor-reset').first().waitFor({ state: 'attached' });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.capture-workspace')).backgroundColor === 'rgb(32, 40, 33)');
+  const writer = await page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const paper = style('.capture-workspace');
+    const button = style('.capture-workspace-tools button');
+    const editor = style('.capture-workspace .capture-editor');
+    const textarea = style('.capture-workspace .capture-editor textarea');
+    const live = style('.capture-workspace .capture-editor .capture-live .vditor-reset');
+    const save = style('.capture-workspace .capture-workspace-save');
+    const status = style('.capture-workspace-status');
+    const dialog = document.querySelector('.desktop-workspace-dialog[data-workspace-kind=annotation][open]');
+    const luminance = value => {
+      const channels = value.match(/[\d.]+/g).slice(0, 3).map(Number);
+      return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    };
+    const islands = [];
+    for (const node of [dialog, ...dialog.querySelectorAll('*')]) {
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 30 || rect.height < 18) continue;
+      const match = cs.backgroundColor.match(/rgba?\(([^)]+)\)/);
+      if (!match) continue;
+      const parts = match[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+      const alpha = parts.length > 3 ? parts[3] : 1;
+      if (alpha >= .5 && luminance(cs.backgroundColor) > 195) islands.push(node.className || node.tagName);
+    }
+    return {
+      paper: { bg: paper.backgroundColor, ink: paper.color },
+      button: { bg: button.backgroundColor, ink: button.color },
+      editor: { bg: editor.backgroundColor, ink: editor.color },
+      textarea: { bg: textarea.backgroundColor, ink: textarea.color, placeholder: getComputedStyle(document.querySelector('.capture-workspace .capture-editor textarea'), '::placeholder').color },
+      live: { bg: live.backgroundColor, ink: live.color },
+      save: { bg: save.backgroundColor, ink: save.color },
+      status: status.color,
+      islands,
+    };
+  });
+  assert.equal(writer.paper.bg, 'rgb(32, 40, 33)', 'dark annotation paper');
+  assert.equal(writer.paper.ink, 'rgb(238, 242, 234)', 'dark annotation ink');
+  assert.ok(contrast(writer.paper.ink, writer.paper.bg) > 10, 'dark annotation paper contrast');
+  assert.equal(writer.button.bg, 'rgb(38, 48, 41)', 'dark annotation buttons');
+  assert.equal(writer.button.ink, 'rgb(156, 201, 168)', 'dark annotation button ink');
+  assert.ok(contrast(writer.button.ink, writer.button.bg) > 6, 'dark annotation button contrast');
+  assert.equal(writer.editor.bg, 'rgb(27, 34, 28)', 'dark annotation editor surface');
+  assert.equal(writer.editor.ink, 'rgb(238, 242, 234)');
+  assert.equal(writer.textarea.bg, 'rgb(27, 34, 28)');
+  assert.equal(writer.textarea.placeholder, 'rgb(170, 182, 170)', 'dark annotation placeholder');
+  assert.ok(contrast(writer.live.ink, writer.editor.bg) > 10, 'dark annotation editor text contrast');
+  assert.ok(contrast(writer.save.ink, writer.save.bg) > 7, 'dark annotation save contrast');
+  assert.equal(writer.status, 'rgb(170, 182, 170)', 'dark annotation status muted');
+  assert.deepEqual(writer.islands, [], 'no light islands inside the dark annotation dialog');
+});

@@ -222,6 +222,23 @@ button.web-support-corner {
 .web-support-content summary { padding: 12px 0; color: #29392d; cursor: pointer; }
 .web-support-links { border-top: 1px solid #e4eae3; padding-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .web-support-links a { display: inline-flex; align-items: center; gap: 4px; min-height: 38px; color: #345b45; text-underline-offset: 3px; }
+@media (prefers-color-scheme: dark) {
+  #accountDialog:has(.web-support-content) {
+    background: #202821;
+    color: #eef2ea;
+    border-color: #343f37;
+    box-shadow: 0 24px 80px #00000070;
+  }
+  #accountDialog:has(.web-support-content)::backdrop { background: #00000070; }
+  #accountDialog:has(.web-support-content) .dialog-heading h2 { color: #eef2ea; }
+  #accountDialog:has(.web-support-content) #closeDialog { color: #aab6aa; }
+  #accountDialog:has(.web-support-content) #closeDialog:hover { background: #263029; color: #eef2ea; }
+  .web-support-content p { color: #aab6aa; }
+  .web-support-content details { border-top-color: #343f37; }
+  .web-support-content summary { color: #eef2ea; }
+  .web-support-links { border-top-color: #343f37; }
+  #accountDialog .web-support-links a { color: #9cc9a8; border-bottom-color: #343f37; }
+}
 @media (max-width: 699px) {
   .auth-screen .web-support-corner span { display: none; }
 }
