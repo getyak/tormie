@@ -289,6 +289,24 @@ test('auto and hybrid search match saved place associations without widening lit
   assert.ok(refreshed.items.some(item => item.ref.record_id === later.id && item.match_kind === 'place'));
 });
 
+test('selected card search keeps later place associations out of a frozen revision', t => {
+  const f = fixture(t);
+  const original = f.add('合成记录，清晨散步。');
+  const scope = { kind: 'selected', refs: [ref(original)] };
+  f.store.updateRecord(f.user.id, original.id, { text: '合成记录，傍晚散步。', expected_version: 1 }, 'revised');
+  f.store.db.prepare('INSERT INTO record_places VALUES(?,?,?,?,?,?)').run(
+    f.user.id, original.id, 'captured', 'osm:node/1',
+    JSON.stringify({ id: 'osm:node/1', label: '银沙滩' }), JSON.stringify(['银沙滩'])
+  );
+  for (const mode of ['auto', 'hybrid']) {
+    const search = (query, options) => f.run('tormie_notes_search', { query, mode }, options).items.map(item => item.ref.version);
+    assert.deepEqual(search('银沙滩', { scope }), []);
+    assert.deepEqual(search('银沙滩 散步', { scope }), []);
+    assert.deepEqual(search('清晨', { scope }), [1]);
+    assert.deepEqual(search('银沙滩 散步'), [2]);
+  }
+});
+
 test('auto and hybrid search match capture place metadata and place-plus-content clues', t => {
   const f = fixture(t);
   const typed = f.add('随手记录见闻。', { meta: { capture_context: { place_text: '老码头' } } });

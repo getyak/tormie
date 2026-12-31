@@ -473,7 +473,9 @@ export class CardTools {
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
     const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'), json_extract(v.snapshot,'$.text'))`;
-    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,${notePlaceTextSQL('r')} AS place_text,json_extract(v.snapshot,'$.text') AS text,
+    // Place associations are live, so they cannot describe a pinned revision.
+    const placeText = scope.kind === 'library' && !linked ? notePlaceTextSQL('r') : 'NULL';
+    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,${placeText} AS place_text,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
       (SELECT group_concat(t.text, char(10)) FROM json_each(v.snapshot,'$.assets') a JOIN asset_texts t ON t.user_id=v.user_id
@@ -608,7 +610,7 @@ export class CardTools {
     const aliasPlan = aliasQueryPlan(queryText, directory);
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
-    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(queryText) : '';
+    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && !extra.linked ? foldPlace(queryText) : '';
     const mediaKind = mediaAllowed ? mediaQueryKind(queryText) : null;
     const placeIDs = new Set();
     let mixedPlace = null;
