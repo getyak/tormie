@@ -828,3 +828,20 @@ test('pending save disclosure and actions keep 44px touch targets', async t => {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'pending queue has no horizontal overflow at ' + width);
   }
 });
+test('Chinese Library section tabs keep 44px touch targets on narrow phones', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true, locale: 'zh-CN', capabilities: { shared_library: true, library_pages: true, note_words: true, personal_context_v1: true } });
+    if (!(await page.locator('#sidebar-more-toggle').isVisible().catch(() => false))) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(300); }
+    await page.locator('#sidebar-nav-library').click();
+    await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+    const tabs = page.locator('.library-sections button');
+    await tabs.first().waitFor();
+    assert.ok((await tabs.allInnerTexts()).some(text => /空间|合集|记忆/.test(text)), 'Chinese Library labels are rendered at ' + width);
+    const small = await tabs.evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.textContent || '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'Chinese Library tabs are 44px at ' + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'Library has no horizontal overflow at ' + width);
+  }
+});
