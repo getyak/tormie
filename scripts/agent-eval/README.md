@@ -306,9 +306,9 @@ Evidence: `tests/tooling/retrieval-time.test.mjs` 4/4 marks explicit date/month 
 
 ### MCP local timezone defaults
 
-Both MCP distributions now attach the local IANA timezone when a retrieval tool call omits one: Notes search/related use `filters.timezone` (preserving existing filters), `tormie_notes_on_date` uses top-level `timezone`, and conversation search plus Library search/recall use top-level `timezone`. Explicit caller timezones are left untouched, so relative date clues such as `昨天` or `最近7天` resolve in the user's machine timezone instead of UTC by default.
+Both MCP distributions and the dedicated knowledge-only public CLI/MCP client now attach the local IANA timezone when a retrieval tool call omits one: Notes search/related use `filters.timezone` (preserving existing filters), `tormie_notes_on_date` uses top-level `timezone`, and conversation search plus Library search/recall use top-level `timezone`. Explicit caller timezones are left untouched, so relative date clues such as `昨天` or `最近7天` resolve in the user's machine timezone instead of UTC by default.
 
-Evidence: `tests/server/public-mcp-scopes.test.mjs` covers the helper across Notes, conversation, Library recall and date tools plus scoped MCP request body injection with no-timezone vs explicit-timezone cases; `public-mcp-scopes` plus `card-tool-adapters` passed 42/42, and `tests/integration/public-cli.test.mjs` passed 3/3. Full `npm test`, browser and device acceptance were not run.
+Evidence: `tests/server/public-mcp-scopes.test.mjs` covers the helper across Notes, conversation, Library recall and date tools plus scoped MCP request body injection with no-timezone vs explicit-timezone cases; `public-mcp-scopes` plus `card-tool-adapters` passed 42/42, `tests/integration/public-cli.test.mjs` passed 3/3, and `tests/tooling/public-knowledge-client.test.mjs` covers knowledge-only search body injection. Full `npm test`, browser and device acceptance were not run.
 
 ### Place metadata in the list full-text index
 
