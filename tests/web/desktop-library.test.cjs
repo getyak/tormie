@@ -732,3 +732,51 @@ test('Memory preserves unsaved add and edit forms across view switches', async t
   assert.equal(await form.locator('[name="scope"]').inputValue(), 'edit scope');
 });
 
+test('Memory preserves unsaved learning and sharing choices across view switches', async t => {
+  const memory = { settings: { notes: false, messages: false, chat: false, timezone: 'UTC' }, provider: 'deepseek', configured: true, ai_allowed: true, paused: false, conflicts: [], retired: [], jobs: { queued: 0, processing: 0 }, stopped: [], last: null, grants: [], history: { queued: 0, processing: 0 }, items: [{ id: 'memory-1', revision: 1, section: 'ongoing', basis: 'owner', value: 'Existing memory', scope: 'existing scope', updated: '2026-10-30T12:00:00Z' }] };
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async ({ context }) => {
+    await context.route('**/api/v1/library/pages/list*', route => route.fulfill({ json: { items: [], next_offset: null } }));
+    await context.route('**/api/v1/library/pages/access', route => route.fulfill({ json: { mode: 'edit', agents: [] } }));
+    await context.route('**/api/v1/personal-memory**', route => route.fulfill({ json: memory }));
+  }, { capabilities: { library_pages: true, personal_context_v1: true } });
+  await openLibrary(page);
+  await page.locator('.desktop-library .space-grid').waitFor();
+  await page.locator('.desktop-library .library-sections button').filter({ hasText: /^Memory$/ }).click();
+  await page.locator('.desktop-library input[data-mem-query]').waitFor();
+  await page.locator('.desktop-library [data-mem="controls"]').click();
+  let settingsForm = page.locator('.desktop-library form[data-pm="settings"]');
+  await settingsForm.waitFor();
+  await settingsForm.locator('input[name="notes"]').check();
+  await settingsForm.locator('input[name="chat"]').check();
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  settingsForm = page.locator('.desktop-library form[data-pm="settings"]');
+  await settingsForm.waitFor();
+  assert.equal(await settingsForm.locator('input[name="notes"]').isChecked(), true);
+  assert.equal(await settingsForm.locator('input[name="messages"]').isChecked(), false);
+  assert.equal(await settingsForm.locator('input[name="chat"]').isChecked(), true);
+  await settingsForm.locator('[data-mem="cancel"]').click();
+  await page.locator('.desktop-library [data-mem="access"]').click();
+  let accessForm = page.locator('.desktop-library form[data-pm="grant"]');
+  await accessForm.waitFor();
+  const firstItem = accessForm.locator('input[name="item"]').first();
+  await firstItem.check();
+  const firstFollow = accessForm.locator('input[name="follow"]').first();
+  await firstFollow.waitFor({ state: 'visible' });
+  await firstFollow.check();
+  await accessForm.locator('input[name="name"]').fill('Synthetic recipient');
+  await accessForm.locator('input[name="days"]').fill('20');
+  await page.locator('#sidebar-nav-records').click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+  accessForm = page.locator('.desktop-library form[data-pm="grant"]');
+  await accessForm.waitFor();
+  assert.equal(await accessForm.locator('input[name="item"]').first().isChecked(), true);
+  assert.equal(await accessForm.locator('input[name="follow"]').first().isVisible(), true);
+  assert.equal(await accessForm.locator('input[name="follow"]').first().isChecked(), true);
+  assert.equal(await accessForm.locator('input[name="name"]').inputValue(), 'Synthetic recipient');
+  assert.equal(await accessForm.locator('input[name="days"]').inputValue(), '20');
+  assert.equal(await accessForm.locator('button.pm-primary').isDisabled(), false);
+});
+
