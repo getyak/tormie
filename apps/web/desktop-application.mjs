@@ -542,7 +542,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const calendarRoot=root.querySelector('[data-desktop-calendar]');
  const calendar=createDesktopCalendar({root:calendarRoot,host,data:calendarData,current,signal:events.signal,sidebar:month,
   onOriginal:(record,opener)=>open('records',{record:record.id,resolveOpener:()=>opener.isConnected?opener:calendarRoot.querySelector('h1')}),
-  onAsk:askNotes=>open('conversation',{askNotes}),dismiss:layout.dismiss});
+  onAsk:askNotes=>open('conversation',{askNotes}),onNotes:day=>navigate('notes',{monthDay:day}).catch(report),dismiss:layout.dismiss});
  const placesRoot=root.querySelector('[data-desktop-places]');
  const places=createDesktopPlaces({root:placesRoot,dialogRoot:root,request:host.request,getIdentity:host.getIdentity,openExternal:host.openExternal,
   onOriginal:(note,opener)=>void open('records',{record:note.id,resolveOpener:()=>opener.isConnected?opener:placesRoot.querySelector('.places-back')||placesRoot.querySelector('h1')}),
