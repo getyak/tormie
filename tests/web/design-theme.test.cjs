@@ -84,3 +84,43 @@ test('Narrow Notes collapses search to a round target and opens a readable field
   assert.ok(open.width > resting.width + 150);
   assert.equal(await search.getAttribute('placeholder'), 'Search');
 });
+
+test('Related notes follows dark appearance for the map and its reading sheet', async t => {
+  const { page } = await desktop(t, { count: 3 });
+  const card = page.locator('.note-card').first();
+  await card.hover();
+  await card.locator('[aria-label="Explore connections"]').click();
+  await page.locator('dialog.note-map[open]').waitFor();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const surface = await page.evaluate(() => {
+    const map = document.querySelector('dialog.note-map');
+    const paper = map.querySelector('.nm-paper');
+    const mapStyle = getComputedStyle(map);
+    const paperStyle = paper && getComputedStyle(paper);
+    return {
+      bg: mapStyle.backgroundColor,
+      ink: mapStyle.color,
+      paperBg: paperStyle?.backgroundColor,
+      paperInk: paperStyle?.color || mapStyle.color,
+    };
+  });
+  assert.equal(surface.bg, 'rgb(21, 26, 22)');
+  assert.equal(surface.ink, 'rgb(238, 242, 234)');
+  if (surface.paperBg) {
+    assert.equal(surface.paperBg, 'rgb(32, 40, 33)');
+    assert.ok(contrast(surface.paperInk, surface.paperBg) > 10, 'dark Note map card contrast');
+  }
+  await page.locator('dialog.note-map .nm-paper').first().click({ force: true });
+  await page.locator('dialog.nm-sheet[open]').waitFor();
+  const sheet = await page.evaluate(() => {
+    const node = document.querySelector('dialog.nm-sheet[open]');
+    const style = getComputedStyle(node);
+    const body = node.querySelector('article');
+    return { bg: style.backgroundColor, ink: (body && getComputedStyle(body).color) || style.color };
+  });
+  assert.equal(sheet.bg, 'rgb(32, 40, 33)');
+  assert.ok(contrast(sheet.ink, sheet.bg) > 10, 'dark Note map sheet contrast');
+  await page.emulateMedia({ colorScheme: 'light' });
+  const light = await page.evaluate(() => getComputedStyle(document.querySelector('dialog.note-map')).backgroundColor);
+  assert.equal(light, 'rgb(246, 248, 244)');
+});
