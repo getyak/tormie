@@ -428,3 +428,57 @@ dialog[data-quick-reminder] .desktop-workspace-content { max-height:calc(100dvh 
   .agent-inspector-close { background: var(--mac-paper, #202821); color: var(--mac-accent-ink, #c0e1c9); }
   .account-conversation-actions .discussion-toolbar details[open] > button { background: var(--mac-paper, #202821); border-color: var(--mac-line, #343f37); color: var(--mac-ink, #eef2ea); }
 }
+
+/* First-run guide uses a compact paper card instead of the wide form frame.
+   The note-import preview keeps the full dialog size and its own layout. */
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) {
+  width: min(760px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  border: 1px solid var(--mac-line, #e2e6de);
+  border-radius: 22px;
+  background: var(--mac-paper, #fffefa);
+  color: var(--mac-ink, #232b25);
+  box-shadow: var(--mac-float, 0 18px 48px rgb(0 0 0 / 38%), 0 2px 10px rgb(0 0 0 / 22%));
+}
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-heading {
+  min-height: 56px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--mac-line, #e2e6de);
+  background: transparent;
+}
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-heading strong {
+  display: block;
+  font-family: var(--tormie-font-display, ui-serif, "New York", Georgia, serif);
+  font-size: 20px;
+  font-weight: 560;
+  letter-spacing: -.015em;
+  color: var(--mac-ink, #232b25);
+}
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-heading [data-workspace-close] {
+  margin-left: auto;
+  color: var(--mac-secondary, #59655b);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-heading [data-workspace-close]:hover {
+  background: var(--mac-hover, #2733280b);
+  color: var(--mac-ink, #232b25);
+}
+.desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-content {
+  height: auto;
+  padding: 0;
+  overflow: auto;
+}
+@media (max-width: 680px) {
+  .desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+    border-radius: 18px;
+  }
+  .desktop-workspace-dialog[data-workspace-kind="onboarding"]:not(:has(.account-guide.note-import)) > .desktop-workspace-heading {
+    min-height: 50px;
+    padding: 6px 14px;
+  }
+}

@@ -328,6 +328,18 @@
   .share-studio .share-canvas-frame.is-scrollable::after { background: rgb(190 210 195 / 38%); }
   .edition-links input { background: #1a211b; color: #eef2ea; border-color: var(--line); }
   .edition-links pre { color: #282d29; }
+  .share-studio .edition-part textarea {
+    background: #1a211b;
+    color: #eef2ea;
+    border-color: var(--line);
+  }
+  .share-studio .edition-part textarea::placeholder { color: var(--muted); opacity: .82; }
+  .edition-voice input { background: #1a211b; border-color: var(--line); color: #eef2ea; }
+  .edition-voice [data-do=movie] { background: #26382e; color: #c0e1c9; }
+  .edition-reader { background: #202821; color: #eef2ea; border: 1px solid var(--line); }
+  .edition-reader .edition-row { background: #202821; }
+  .edition-reader::backdrop { background: #00000085; }
+  .edition-warning { color: var(--tormie-warning, #e0ba84); }
 }
 /* Touch keeps the sharing controls easy to hit on a phone. */
 @media (pointer: coarse) {

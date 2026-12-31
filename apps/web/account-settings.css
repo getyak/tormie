@@ -355,6 +355,83 @@
 .account-settings.account-guide .proactive-mode > label {font-size:1.1rem}
 .account-settings.account-guide button {margin:0 8px 8px 0}
 .account-settings.account-guide [data-guide=skip] {border-color:transparent;color:var(--as-muted)}
+.account-settings.account-guide:not(.note-import) {
+  max-width: 560px; width: 100%; margin: 0 auto; align-self: auto;
+  padding: clamp(24px, 5vh, 40px) clamp(22px, 5vw, 44px) 32px;
+  overflow: visible; background: transparent; color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import)::before {
+  content: ""; display: block; width: 88px; height: 88px; margin: 0 0 18px -6px;
+  background: url('/design/assets/tormie/wave.png') center / contain no-repeat;
+}
+.account-settings.account-guide:not(.note-import) h2 {
+  margin: 0 0 10px;
+  font-family: var(--tormie-font-display, ui-serif, "New York", Georgia, serif);
+  font-size: clamp(31px, 4.4vw, 38px); font-weight: 540; line-height: 1.1; letter-spacing: -.025em;
+  color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) > p:not([role=status]) {
+  max-width: 44ch; margin: 0 0 24px; color: var(--as-muted); font-size: 16px; line-height: 1.62;
+}
+.account-settings.account-guide:not(.note-import) > p:not([role=status]):empty { display: none; }
+.account-settings.account-guide:not(.note-import) > button {
+  min-height: 46px; margin: 0 10px 10px 0; padding: 10px 18px;
+  border: 1px solid var(--as-line); border-radius: 12px;
+  background: var(--as-field); color: var(--as-ink);
+  font-size: 14.5px; font-weight: 550; line-height: 1.4;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+.account-settings.account-guide:not(.note-import) > button.as-primary {
+  border-color: var(--as-accent);
+  background: var(--as-accent);
+  color: var(--as-on-accent, #fffefa);
+}
+.account-settings.account-guide:not(.note-import) > button.as-primary:hover {
+  border-color: var(--as-accent); background: var(--as-accent); filter: brightness(1.06);
+}
+.account-settings.account-guide:not(.note-import) .guide-live {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  width: 100%; margin: 0 0 4px; color: var(--as-muted); font-size: 13px; line-height: 1.5;
+}
+.account-settings.account-guide:not(.note-import) .guide-live button {
+  min-height: 40px; margin: 0; padding: 8px 13px; border-radius: 10px;
+  border: 1px solid var(--as-line); background: transparent; color: var(--as-muted);
+  font-size: 13px; font-weight: 500;
+}
+.account-settings.account-guide:not(.note-import) .guide-live button:hover {
+  background: var(--as-field); color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode {
+  width: 100%; margin: 10px 0 18px; padding: 14px 16px 13px;
+  border: 1px solid var(--as-line); border-radius: 16px; background: var(--as-field);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode > label {
+  min-height: 34px; margin: 0; font-size: 16px; font-weight: 560; color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) .proactive-mode .as-note {
+  margin: 5px 0 0; color: var(--as-muted); font-size: 13.5px; line-height: 1.55;
+}
+.account-settings.account-guide:not(.note-import) [data-guide=skip] {
+  min-height: 40px; margin: 0; padding: 8px 10px; border-color: transparent;
+  background: transparent; color: var(--as-muted); font-size: 13.5px; font-weight: 500;
+}
+.account-settings.account-guide:not(.note-import) [data-guide=skip]:hover {
+  background: var(--as-field); color: var(--as-ink);
+}
+.account-settings.account-guide:not(.note-import) > p[role=status]:empty { display: none; }
+.account-settings.account-guide:not(.note-import) > p[role=status] {
+  margin: 10px 0 0; color: var(--as-muted); font-size: 13px; line-height: 1.55;
+}
+@media (max-width: 560px) {
+  .account-settings.account-guide:not(.note-import) { padding: 22px 20px 26px; }
+  .account-settings.account-guide:not(.note-import)::before { width: 76px; height: 76px; margin-bottom: 14px; }
+  .account-settings.account-guide:not(.note-import) h2 { font-size: 30px; }
+  .account-settings.account-guide:not(.note-import) > p:not([role=status]) { margin-bottom: 20px; font-size: 15px; }
+  .account-settings.account-guide:not(.note-import) > button { width: 100%; margin: 0 0 10px; }
+  .account-settings.account-guide:not(.note-import) .guide-live { margin: 2px 0 14px; align-items: flex-start; }
+  .account-settings.account-guide:not(.note-import) .guide-live button { width: auto; }
+  .account-settings.account-guide:not(.note-import) .proactive-mode { margin: 2px 0 14px; padding: 13px 14px; }
+}
 .feed-column>.account-guide {max-width:none;border-radius:16px;padding:24px clamp(18px,3vw,32px);margin:4px auto 18px}
 .feed-column:has(>.account-guide) .no-records {display:none}
 #sidebar-nav-records[data-proactive-notice]::after {

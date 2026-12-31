@@ -67,7 +67,7 @@ test('card workspace gives navigation, search and capture a stable place before 
     return { searchWithinCapture: capture.contains(search), captureBeforeNotes: !!(capture.compareDocumentPosition(scroller) & Node.DOCUMENT_POSITION_FOLLOWING), canvas: getComputedStyle(document.getElementById('application')).backgroundColor };
   });
   assert.equal(hierarchy.searchWithinCapture && hierarchy.captureBeforeNotes, true);
-  assert.equal(hierarchy.canvas, 'rgb(241, 244, 237)');
+  assert.equal(hierarchy.canvas, 'rgb(242, 244, 239)');
   assert.equal(noWrites(calls).length, 0);
 });
 

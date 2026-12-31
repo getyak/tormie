@@ -78,6 +78,9 @@ test('Narrow Notes collapses search to a round target and opens a readable field
   const resting = await target.boundingBox();
   assert.equal(Math.round(resting.width), 44);
   assert.equal(Math.round(resting.height), 44);
+  const hit = await search.boundingBox();
+  assert.equal(Math.round(hit.width), 44, 'search input covers the full target');
+  assert.equal(Math.round(hit.height), 44, 'search input covers the full target height');
   await search.focus();
   await page.waitForFunction(() => document.querySelector('.desktop-notes-search').getBoundingClientRect().width > 200);
   const open = await target.boundingBox();
