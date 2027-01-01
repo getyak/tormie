@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {access,mkdir,mkdtemp,readFile,realpath,rm,symlink,writeFile} from 'node:fs/promises';
+import {access,copyFile,mkdir,mkdtemp,readFile,realpath,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {packageMacCli} from '../package-cli.mjs';
@@ -31,6 +32,12 @@ test('bundled Tormie is a direct Rust executable and removes the previous launch
  await assert.rejects(access(join(old,'tormie')),error=>error.code==='ENOENT');
  await access(join(old,'skills','tormie-cli','SKILL.md'));
  await access(join(contents,'packages/knowledge/library-stats.mjs'));
+ // build.sh dereferences this source symlink when it copies the Mac helper.
+ const contract=join(contents,'Resources/prototype/conversation-contract.mjs');
+ await copyFile(new URL('../conversation-contract.mjs',import.meta.url),contract);
+ const {historyQueryPlan,historySearchScope}=await import(pathToFileURL(contract).href);
+ assert.equal(historyQueryPlan('學習').literal,'学习');
+ assert.ok(historySearchScope({query:'yesterday',timezone:'UTC'}).timeClue);
  const entry=join(contents,'Resources/prototype/cli/mcp.mjs');
  await access(entry);
  assert.deepEqual(await readFile(join(contents,'Resources/prototype/cli/LICENSE')),

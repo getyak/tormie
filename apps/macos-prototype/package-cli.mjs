@@ -34,6 +34,13 @@ export async function packageMacCli(bundle,{binary}={}){
  for(const file of ['retrieval-guidance.mjs','library-stats.mjs']){
   await copyFile(join(root,'packages/knowledge',file),join(contents,'packages/knowledge',file));
  }
+ // The copied conversation contract keeps its ../../apps/web imports.
+ // Keep those Node dependencies separate from the WebView resource tree.
+ const web=join(contents,'apps/web');
+ await mkdir(web,{recursive:true});
+ for(const file of ['retrieval-simplified.mjs','retrieval-time.mjs']){
+  await copyFile(join(root,'apps/web',file),join(web,file));
+ }
  await mkdir(join(contents,'MacOS'),{recursive:true});
  const entry=join(contents,'MacOS/tormie'),temp=entry+'.'+randomUUID();
  const existing=await lstat(entry).catch(error=>{if(error.code!=='ENOENT')throw error;});
