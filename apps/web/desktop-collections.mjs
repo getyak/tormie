@@ -24,6 +24,31 @@ const fieldLabelKeys={
 };
 const fieldLabel=(type,field)=>{const key=field?fieldLabelKeys[type?.id]?.[field.key]:null;return key?tr(key):(field?.label||field?.key||'');};
 
+// An owner's correction supersedes the organizer's earlier interpretation.
+// Keep quoted evidence separate, even when it happens to match the summary.
+export function personDetails(item) {
+  const summary = item.summary?.trim();
+  const observation = display(item.fields?.observation).trim();
+  const event = display(item.fields?.event).trim();
+  const first = item.corrected_at ? summary : observation || summary;
+  const lines = [first];
+  if (!item.corrected_at && event && !first?.includes(event)) lines.push(event);
+  if (summary && summary !== item.source?.quote?.trim() && !lines.includes(summary) &&
+      !lines.some(line => line && summary.includes(line))) lines.push(summary);
+  return lines.filter(Boolean);
+}
+
+export function personSource(item, attributes, shown = personDetails(item)) {
+  const source = item.source;
+  if (!source?.record_id || !Number.isSafeInteger(source.version) || source.version < 1) return '';
+  const label = tr('library.openOriginalVersion',{version:source.version});
+  const quote = source.quote?.trim();
+  const excerpt = quote && !shown.includes(quote) ? '<span class="person-quote">'+esc(quote)+'</span>' : '';
+  return `<button type="button" class="person-source" ${attributes}>
+    <span class="person-origin">${icon('records',16)}${esc(label)}${icon('right',14)}</span>${excerpt}
+  </button>`;
+}
+
 // Copy formatting from inert markup. No source node, resource or script is mounted.
 const tags=new Set('article header section div p br hr small time h2 h3 h4 span strong b i em u code pre mark blockquote ul ol li dl dt dd'.split(' '));
 const styles=/^(color|background-color|font-weight|font-style|text-align|font-size|line-height|letter-spacing|border-radius|padding|margin|border-left)$/;
@@ -87,8 +112,25 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const letter=Array.from(item.title)[0]?.toUpperCase()||'';
     return `<span class="cl-symbol" data-kind="${esc(item.category)}" aria-hidden="true">${item.category==='person'?esc(letter):glyph(item.category)}</span>`;
   }
+  function personCard(item,i,type){
+    const observation=item.latest_observation||item;
+    const profile=item.contact?[item.contact.relationship,item.contact.company,item.contact.alias].filter(Boolean).join(' · '):'';
+    const lines=observation.contact?(item.contact.notes||'').slice(0,180):personDetails(observation).join('\n');
+    const evidence=observation.evidence_kind==='self_report'?tr('library.selfReport'):categoryName(type);
+    const count=tr(item.count===1?'collections.entryOne':'collections.entryMany',{count:item.count});
+    return `<article class="person-observation">
+      <button type="button" class="cl-card" data-collection="item" data-i="${i}">
+        ${art(item)}<span class="cl-content"><strong>${esc(item.title)}</strong>
+          <small>${esc(profile||evidence)} · ${date(observation.occurred_at)}</small></span>
+        <span class="cl-count">${esc(count)} ${icon('right',14)}</span>
+        ${lines?`<span class="person-lines">${esc(lines)}</span>`:''}
+      </button>
+      ${personSource(observation,`data-collection="source" data-i="${i}"`)}
+    </article>`;
+  }
   function card(item,i,layout){
     const type=types.find(t=>t.id===item.category),code=item.template||type?.template;
+    if(item.category==='person'&&!code)return personCard(item,i,type);
     if(category==='film'&&!code){
       if(layout==='gallery')return filmCard(item,i,assetURL,date);
       if(layout==='list')return filmRow(item,i,assetURL,date);
@@ -103,18 +145,20 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   function timeline(item,i){
     if(item.contact)return '<div data-profile="'+i+'"></div>';
     const custom=item.template||selected()?.template;
-    const film=category==='film'&&!custom;
+    const film=category==='film'&&!custom,person=category==='person'&&!custom;
     const fields=Object.entries(item.fields).filter(([k,v])=>
       (!item.legacy_id||selected()?.fields?.some(field=>field.key===k)) &&
       !(film&&(k==='status'||k==='artwork'&&covers.includes(v)||k==='stars'&&stars(v)))&&
       k!=='observation'&&v!==item.summary&&v!==item.fields.event);
-    const summary=item.fields.event||item.summary;
-    return `<article class="cl-event"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:tr('ios.researchYou'),rule:tr('collections.actorRule'),organizer:tr('collections.actorOrganizer'),agent:tr('ios.capabilityAgentFallback'),api:tr('collections.actorApi')})[item.actor]}</div>
+    const summary=person?personDetails(item).join('\n'):item.fields.event||item.summary;
+    const source=person?personSource(item,`data-collection="source" data-i="${i}"`):'';
+    return `<article class="cl-event${person?' person-observation':''}"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:tr('ios.researchYou'),rule:tr('collections.actorRule'),organizer:tr('collections.actorOrganizer'),agent:tr('ios.capabilityAgentFallback'),api:tr('collections.actorApi')})[item.actor]}</div>
       ${film?`<div class="film-note">${esc(item.fields.status||'')}${stars(item.fields.stars)}</div>`:''}
       ${item.image_id?art(item):''}
       ${custom?`<div class="cl-code">${renderEntryTemplate(custom,item)||esc(item.summary)}</div>`:
         `${film&&item.fields.status===summary?'':`<p>${esc(display(summary))}</p>`}${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(fieldLabel(selected(),selected()?.fields?.find(f=>f.key===k))||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
-      <div class="cl-actions">${item.source?button(esc(tr('collections.openNote'))+' '+icon('right',13),'source',`data-i="${i}"`):''}
+      ${source}
+      <div class="cl-actions">${!person&&item.source?button(esc(tr('collections.openNote'))+' '+icon('right',13),'source',`data-i="${i}"`):''}
         ${item.legacy_id?button(esc(tr('collections.reviewInLibrary')),'legacy',`data-i="${i}"`):button(esc(tr('library.edit')),'edit-entry',`data-i="${i}"`)}
       </div></article>`;
   }
@@ -128,9 +172,6 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     lastShelf=shelf?data:null;
     const layout=shelf&&filmView&&active?.layout!=='timeline'?filmView:(active?.layout||'list');
     const tabs=[{id:'',name:tr('ios.appsCatAll')},...types.map(t=>({...t,name:categoryName(t)}))];
-    const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
-    const traits=observations.length?`<section class="cl-traits"><h2>${esc(tr('library.wordsFromNotes'))}</h2>
-      ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
     const mentionItems=title&&category==='person'&&Array.isArray(mentions?.items)?mentions.items:[];
     const mentionSection=mentionItems.length?`<section class="cl-mentions"><h2>${esc(tr('collections.moreMentions',{name:title}))}</h2>
       <p>${esc(tr('collections.moreMentionsHint'))}</p>
@@ -154,7 +195,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(categoryName(active))} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
       <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>
-      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}${traits}${relatedSection}${mentionSection}`:'';
+      ${category==='person'&&settings.contact_cards&&!offset&&items.length&&!items[0].contact?button(esc(tr('contact.create')),'contact','data-i="0"'):''}`:'';
     const tools=`<div class="cl-tools">
       <nav class="cl-tabs library-filters" aria-label="${esc(tr('collections.categories'))}">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
@@ -173,7 +214,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const content=films&&title?
       filmDetail(title,data,assetURL,entries,button(icon('left',16)+esc(container.dataset.previous==='film'?tr('library.filmPlural'):tr('library.collections')),'back','class="library-back"')):
       (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
-      `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
+      `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>${relatedSection}${mentionSection}`;
     draw(content+`<div class="cl-actions cl-pager">${offset?button(esc(tr('share.previous')),'prev'):''}${data.next_offset!=null?button(esc(tr('share.next')),'next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
     const profileSummary=profile=>[profile?.relationship,profile?.company,profile?.alias,profile?.phone,profile?.email,...(profile?.tags||[])].filter(Boolean).join(' · ');
     for(const el of container.querySelectorAll('[data-profile]')){
@@ -211,7 +252,12 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     editing=false;dirty=false;
     if(!quiet){
       if(saved)paint(saved);
-      else if(!types.length||get('.cl-form'))draw('',header());
+      else if(mentions||title&&category==='person'){
+        // Never leave another person's actionable mentions under the new title.
+        mentions=null;
+        draw(title?button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"'):'',title?'':header());
+        status(tr('library.loading'));
+      }else if(!types.length||get('.cl-form'))draw('',header());
       root.scrollTop=restore;
     }
     try{
@@ -500,8 +546,11 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         try{
           await call('/library/contacts/save',{method:'POST',body:{target:{id:item.id,revision:item.revision,title:item.title},profile:entry.profile},idempotencyKey:crypto.randomUUID(),signal});
           if(!valid())return;
-          invalidate();await load();
-        }catch(error){control.disabled=false;showError(error);}
+          invalidate();
+          if(title===item.title&&category==='person'&&!editing)await load();
+        }catch(error){
+          if(valid()&&control.isConnected){control.disabled=false;showError(error);}
+        }
         return;
       }
       case 'remove-contact':
@@ -540,13 +589,16 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       case 'legacy':return onLegacy(items[i]);
       case 'item':{
         const item=items[i];
-        if(item.category!=='film'&&item.legacy_id&&item.count===1&&!types.find(t=>t.id===item.category)?.template)return onLegacy(item);
+        // A legacy qualifier and name are individually allowed up to 160
+        // characters. Use the original Library route if read can't take both.
+        if(item.category==='person'&&item.legacy_id&&item.title.length>160)return onLegacy(item);
+        if(item.category==='book'&&item.legacy_id&&item.count===1&&!types.find(t=>t.id===item.category)?.template)return onLegacy(item);
         previousOffset=offset;previousScroll=root.scrollTop;
         container.dataset.previous=category;
         title=item.title;category=item.category;offset=0;formType=null;
         return load();
       }
-      case 'source':return onOriginal(items[i].source);
+      case 'source':return onOriginal((items[i].latest_observation||items[i]).source);
       case 'person-link':{
         title=control.dataset.title;category='person';offset=0;formType=null;
         return load();
@@ -562,15 +614,18 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         return;
       }
       case 'add-mention':{
-        const item=mentions?.items?.[Number(i)];
-        if(!item)return;
+        const item=mentions?.items?.[Number(i)],selectedTitle=title;
+        if(!item||!selectedTitle||category!=='person')return;
         control.disabled=true;
         try{
           await call('/library/contacts/notes/add',{method:'POST',body:{title,record_id:item.ref.record_id,
             version:item.ref.version,quote:item.preview},idempotencyKey:crypto.randomUUID(),signal});
           if(!valid())return;
-          invalidate();await load();
-        }catch(error){control.disabled=false;showError(error);}
+          invalidate();
+          if(title===selectedTitle&&category==='person'&&!editing)await load();
+        }catch(error){
+          if(valid()&&control.isConnected){control.disabled=false;showError(error);}
+        }
         return;
       }
       case 'back':title='';category=container.dataset.previous||'';offset=previousOffset;return load({restore:previousScroll});

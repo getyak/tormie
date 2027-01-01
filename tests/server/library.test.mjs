@@ -90,6 +90,13 @@ test('captures atomically and relates one experience and an attributed self-repo
   const watch = organization.entries.find(entry => entry.type === 'film.watch');
   const observation = organization.entries.find(entry => entry.type === 'person.observation');
   assert.equal(observation.evidence_kind,'self_report');
+  const people = (owner, actor, title) => library.collections.browse(owner, {category:'person',title}, library.collections.types(owner), actor).items;
+  const [card] = people(user,'owner');
+  assert.deepEqual(card.source,observation.source);
+  assert.equal(card.evidence_kind,'self_report');
+  assert.deepEqual(people(user,'owner',card.title)[0].source,observation.source);
+  assert.equal(people(user,'agent')[0].source.quote,undefined);
+  assert.deepEqual(people(peer,'owner'),[]);
   assert.equal(watch.fields.occurred_on,'2026-11-19');
   assert.equal(watch.entities.find(entity => entity.role === 'participant').id,observation.entities[0].id);
   for (const entry of organization.entries) {
@@ -570,4 +577,44 @@ test('non-retryable organization refusals stop without resubmitting the note', a
   assert.equal(job.status,'failed');
   assert.equal(await library.processNext(),false);
   assert.equal(calls,1);
+});
+
+test('a People card opens its own spelling when both simplified and traditional names exist', t => {
+  const {library,user} = fixture(t);
+  const add = title => library.collections.write(user,'put',{
+    category:'person',title,summary:title+'的记录',fields_json:'{}'
+  },'owner');
+  const read = title => library.collections.browse(user,{category:'person',title},library.collections.types(user),'owner')
+    .items.map(item=>item.title);
+  add('陳明');
+  assert.deepEqual(read('陈明'),['陳明']);
+  add('陈明');
+  for (const name of ['陳明','陈明']) assert.deepEqual(read(name),[name]);
+});
+
+test('the same person and cited version stay a single reviewable entry, including after a profile save', async t => {
+  const {library,user} = fixture(t);
+  const [entry] = (await organize(library,user,juliet)).entries;
+  const {record_id,version,quote} = entry.source;
+  const title = 'Juliet · colleague';
+  const browse = (actor='owner') => library.collections.browse(user,{category:'person'},library.collections.types(user),actor).items[0];
+  library.words = {execute:()=>({items:[{ref:entry.source,preview:quote}]})};
+  assert.equal(library.contacts.notes(user,{title:'Juliet · neighbor'}).items.length,1);
+  assert.deepEqual(library.contacts.notes(user,{title}).items,[]);
+  const replay = library.contacts.addMention(user,{title,record_id,version,quote},randomUUID());
+  assert.equal(replay.already,true);
+  assert.equal(replay.id,entry.id);
+  assert.equal(browse().id,entry.id);
+  assert.equal(browse().count,1);
+  const target = {id:entry.id,revision:entry.revision,title};
+  const profile = {name:title,relationship:'Choir',alias:'',company:'',email:'',phone:'',tags:[],notes:''};
+  library.contacts.decide(user,'save',{target,profile},randomUUID());
+  const card = browse();
+  assert.equal(card.contact.relationship,'Choir');
+  assert.equal(card.source,undefined);
+  assert.deepEqual(card.latest_observation.source,entry.source);
+  assert.equal(browse('agent').latest_observation,undefined);
+  assert.equal(browse('api').latest_observation,undefined);
+  library.store.deleteRecord(user,record_id,{expected_version:version},randomUUID());
+  assert.equal(browse().latest_observation,undefined);
 });

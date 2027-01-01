@@ -397,3 +397,16 @@ test('conversation card decisions use only their named POST endpoints',async()=>
   await assert.rejects(handleAccountAPI({...f,path:'/'+prefix+'/unknown',method:'POST',body,headers}));
  }
 });
+
+test('People can look up mentions and explicitly add a cited version from the Mac',async()=>{
+ const f=fixture(),path='/library/contacts/notes',body={title:'Synthetic Lin'};
+ await handleAccountAPI({...f,path,method:'POST',body});
+ assert.equal(f.calls[0].path,'library/contacts/notes');
+ const add={...f,path:path+'/add',method:'POST',body:{...body,record_id:id,version:1,quote:'Synthetic Lin'}};
+ await assert.rejects(handleAccountAPI(add));
+ await handleAccountAPI({...add,headers:{'idempotency-key':'add-mention'}});
+ assert.equal(f.calls[1].options.receipt,'add-mention');
+ await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path:path+'/other',method:'POST',body}));
+ assert.equal(f.calls.length,2);
+});

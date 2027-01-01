@@ -287,7 +287,9 @@ export function createDesktopWorkspace(options) {
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
     const asking=next==='conversation'&&!!detail.askNotes, related=next==='related';
-    const noteInfo=source==='macos'&&next==='records'&&!!detail.source&&!detail.reminder&&!detail.edit&&!!options.getCardMount?.();
+    // The Mac Notes inspector is hidden in Library. A cited version needs
+    // the standalone reader, including its version selector and quote mark.
+    const noteInfo=source==='macos'&&next==='records'&&!!detail.source&&!detail.highlightQuote&&!detail.reminder&&!detail.edit&&!!options.getCardMount?.();
     const followUp=source==='macos'&&next==='annotation'&&detail.followUp===true&&!!options.getCardMount?.();
     dialog.toggleAttribute('data-note-info',noteInfo);
     dialog.toggleAttribute('data-note-followup',followUp);

@@ -34,6 +34,13 @@ test('Mac restores first screens without sharing queries or crossing verified ac
   pending(data);
   assert.equal(libraryHome(open(),caps).collections,undefined);
   await assert.rejects(request('collections/films/export',{},{}),{status:404});
+  for (const route of ['contacts/notes/add','changes/'+id+'/confirm']) {
+    await request('collections/browse',{offset:0},data);
+    const earlier=beginHomeRead(store,'library/collections/browse','POST',{});
+    beginHomeRead(store,'library/'+route,'POST',{})({status:'applied'});
+    earlier(data);
+    assert.equal(libraryHome(open(),caps).collections,undefined);
+  }
   const stale=beginHomeRead(store,'library/pages/list','POST',{});
   beginHomeRead(store,'library/pages/update','POST',{})({id:'updated'});
   stale(data);
