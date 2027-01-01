@@ -113,7 +113,11 @@ test('People pages connect saved people mentioned in the same notes',async t=>{
 
   await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
   await p.locator('[data-library-action=browse]').click();
-  await p.locator('.cl-card').filter({hasText:'林知秋'}).click();
+  const profile=p.locator('.person-observation').filter({hasText:'林知秋'});
+  await profile.locator('button.person-source').click();
+  await p.locator('.ar-library-source').filter({hasText:'松柏桥晨跑'}).waitFor();
+  await p.keyboard.press('Escape');
+  await profile.locator('.cl-card').click();
   const related=p.locator('.cl-related');
   await related.waitFor();
   const text=await related.innerText();
@@ -127,7 +131,17 @@ test('People pages connect saved people mentioned in the same notes',async t=>{
   assert.ok(await related.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await p.setViewportSize({width:1200,height:860});
 
-  await related.locator('[data-collection=person-link]').click();
+  const addMention=p.locator('[data-collection=add-mention]');
+  await addMention.first().waitFor();
+  const delayed=Promise.withResolvers();
+  await p.route('**/api/v1/library/collections/read',async route=>{
+    await delayed.promise;
+    await route.continue();
+  },{times:1});
+  try{
+    await related.locator('[data-collection=person-link]').click();
+    assert.equal(await addMention.count(),0,'previous person actions disappear before the next response');
+  }finally{delayed.resolve();}
   await p.locator('.cl-profile h1').filter({hasText:'周明'}).waitFor();
   await p.locator('.cl-related').filter({hasText:'林知秋'}).waitFor();
   assert.match(await p.locator('.cl-related').innerText(),/Shared notes: 2/);

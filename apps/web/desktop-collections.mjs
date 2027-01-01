@@ -113,16 +113,19 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     return `<span class="cl-symbol" data-kind="${esc(item.category)}" aria-hidden="true">${item.category==='person'?esc(letter):glyph(item.category)}</span>`;
   }
   function personCard(item,i,type){
-    const lines=item.contact?[item.contact.relationship,item.contact.company,item.contact.alias,item.contact.notes].filter(Boolean).join(' · '):personDetails(item).join('\n');
+    const observation=item.latest_observation||item;
+    const profile=item.contact?[item.contact.relationship,item.contact.company,item.contact.alias].filter(Boolean).join(' · '):'';
+    const lines=observation.contact?(item.contact.notes||'').slice(0,180):personDetails(observation).join('\n');
+    const evidence=observation.evidence_kind==='self_report'?tr('library.selfReport'):categoryName(type);
     const count=tr(item.count===1?'collections.entryOne':'collections.entryMany',{count:item.count});
     return `<article class="person-observation">
       <button type="button" class="cl-card" data-collection="item" data-i="${i}">
         ${art(item)}<span class="cl-content"><strong>${esc(item.title)}</strong>
-          <small>${esc(categoryName(type))} · ${date(item.occurred_at)}</small></span>
+          <small>${esc(profile||evidence)} · ${date(observation.occurred_at)}</small></span>
         <span class="cl-count">${esc(count)} ${icon('right',14)}</span>
         ${lines?`<span class="person-lines">${esc(lines)}</span>`:''}
       </button>
-      ${personSource(item,`data-collection="source" data-i="${i}"`)}
+      ${personSource(observation,`data-collection="source" data-i="${i}"`)}
     </article>`;
   }
   function card(item,i,layout){
@@ -249,7 +252,12 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     editing=false;dirty=false;
     if(!quiet){
       if(saved)paint(saved);
-      else if(!types.length||get('.cl-form'))draw('',header());
+      else if(mentions||title&&category==='person'){
+        // Never leave another person's actionable mentions under the new title.
+        mentions=null;
+        draw(title?button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"'):'',title?'':header());
+        status(tr('library.loading'));
+      }else if(!types.length||get('.cl-form'))draw('',header());
       root.scrollTop=restore;
     }
     try{
@@ -538,8 +546,11 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         try{
           await call('/library/contacts/save',{method:'POST',body:{target:{id:item.id,revision:item.revision,title:item.title},profile:entry.profile},idempotencyKey:crypto.randomUUID(),signal});
           if(!valid())return;
-          invalidate();await load();
-        }catch(error){control.disabled=false;showError(error);}
+          invalidate();
+          if(title===item.title&&category==='person'&&!editing)await load();
+        }catch(error){
+          if(valid()&&control.isConnected){control.disabled=false;showError(error);}
+        }
         return;
       }
       case 'remove-contact':
@@ -584,7 +595,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         title=item.title;category=item.category;offset=0;formType=null;
         return load();
       }
-      case 'source':return onOriginal(items[i].source);
+      case 'source':return onOriginal((items[i].latest_observation||items[i]).source);
       case 'person-link':{
         title=control.dataset.title;category='person';offset=0;formType=null;
         return load();
@@ -600,15 +611,18 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         return;
       }
       case 'add-mention':{
-        const item=mentions?.items?.[Number(i)];
-        if(!item)return;
+        const item=mentions?.items?.[Number(i)],selectedTitle=title;
+        if(!item||!selectedTitle||category!=='person')return;
         control.disabled=true;
         try{
           await call('/library/contacts/notes/add',{method:'POST',body:{title,record_id:item.ref.record_id,
             version:item.ref.version,quote:item.preview},idempotencyKey:crypto.randomUUID(),signal});
           if(!valid())return;
-          invalidate();await load();
-        }catch(error){control.disabled=false;showError(error);}
+          invalidate();
+          if(title===selectedTitle&&category==='person'&&!editing)await load();
+        }catch(error){
+          if(valid()&&control.isConnected){control.disabled=false;showError(error);}
+        }
         return;
       }
       case 'back':title='';category=container.dataset.previous||'';offset=previousOffset;return load({restore:previousScroll});

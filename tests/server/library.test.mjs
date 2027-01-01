@@ -578,3 +578,30 @@ test('non-retryable organization refusals stop without resubmitting the note', a
   assert.equal(await library.processNext(),false);
   assert.equal(calls,1);
 });
+
+test('the same person and cited version stay a single reviewable entry, including after a profile save', async t => {
+  const {library,user} = fixture(t);
+  const [entry] = (await organize(library,user,juliet)).entries;
+  const {record_id,version,quote} = entry.source;
+  const title = 'Juliet · colleague';
+  const browse = (actor='owner') => library.collections.browse(user,{category:'person'},library.collections.types(user),actor).items[0];
+  library.words = {execute:()=>({items:[{ref:entry.source,preview:quote}]})};
+  assert.equal(library.contacts.notes(user,{title:'Juliet · neighbor'}).items.length,1);
+  assert.deepEqual(library.contacts.notes(user,{title}).items,[]);
+  const replay = library.contacts.addMention(user,{title,record_id,version,quote},randomUUID());
+  assert.equal(replay.already,true);
+  assert.equal(replay.id,entry.id);
+  assert.equal(browse().id,entry.id);
+  assert.equal(browse().count,1);
+  const target = {id:entry.id,revision:entry.revision,title};
+  const profile = {name:title,relationship:'Choir',alias:'',company:'',email:'',phone:'',tags:[],notes:''};
+  library.contacts.decide(user,'save',{target,profile},randomUUID());
+  const card = browse();
+  assert.equal(card.contact.relationship,'Choir');
+  assert.equal(card.source,undefined);
+  assert.deepEqual(card.latest_observation.source,entry.source);
+  assert.equal(browse('agent').latest_observation,undefined);
+  assert.equal(browse('api').latest_observation,undefined);
+  library.store.deleteRecord(user,record_id,{expected_version:version},randomUUID());
+  assert.equal(browse().latest_observation,undefined);
+});
