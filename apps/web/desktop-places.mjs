@@ -40,7 +40,7 @@ function browsePlaces(places) {
 
 export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, onOriginal, onSaved, onNotes, openExternal }) {
   const owner = identityKey(workspaceIdentity(getIdentity()));
-  let active = false, disposed = false, map, editor, load, selected = null;
+  let active = false, disposed = false, map, editor, load, selected = null, remembered = null, pendingScroll = 0;
   const darkQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
   let snapshot = emptySnapshot, matches = null, style = darkQuery?.matches ? 'night' : 'paper', styleChosen = false, noteLimit = 60, filterPending = false;
   const owned = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
@@ -80,6 +80,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   const mapRegion = find('.places-map');
   const mapLayout = find('.places-layout');
   const panel = find('.places-panel-content');
+  const panelScroller = find('.places-panel');
   const status = find('.places-load');
   const retry = find('[data-places-retry]');
   const styleButtons = [...root.querySelectorAll('[data-map-style]')];
@@ -145,6 +146,12 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   function setStatus(message = '', canRetry = false) {
     status.textContent = message;
     retry.hidden = !canRetry;
+  }
+  function settleScroll() {
+    if (!pendingScroll) return;
+    const y = pendingScroll;
+    pendingScroll = 0;
+    panelScroller.scrollTop = y;
   }
 
   function locationRow(place) {
@@ -260,9 +267,11 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
       setStatus();
       draw();
       updateMap({ reframe: !selected });
+      settleScroll();
     },
     onFailure() {
       setStatus(say('places.searchFailed'), true);
+      settleScroll();
     },
   });
 
@@ -291,6 +300,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     }
     draw();
     updateMap();
+    if (!input.value.trim()) settleScroll();
   }
 
   function editNote(note, opener) {
@@ -344,6 +354,15 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   function open() {
     if (active || !owned()) return;
     active = true;
+    const restore = remembered;
+    remembered = null;
+    if (restore) {
+      input.value = restore.query || '';
+      matches = restore.query ? [] : null;
+      filterPending = Boolean(restore.query);
+      selected = restore.unlocated ? unlocated : restore.selected || null;
+      pendingScroll = restore.scroll || 0;
+    }
     heading.focus({ preventScroll: true });
     if (snapshot.places.length || snapshot.unlocated.length) {
       draw();
@@ -353,6 +372,15 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   }
 
   function close() {
+    if (active) {
+      remembered = {
+        query: input.value,
+        selected: selected === unlocated ? null : selected,
+        unlocated: selected === unlocated,
+        scroll: panelScroller.scrollTop
+      };
+    }
+    pendingScroll = 0;
     active = false;
     load?.abort();
     search.cancel();

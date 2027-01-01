@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -13,6 +13,12 @@ test('packaged Web reopens from public assets and verifies a fresh session befor
   t.after(()=>rm(temp,{recursive:true,force:true}));
   const packed=await packageRuntime({sourceRoot:process.cwd(),destination});
   assert.deepEqual(await verifyRuntime({directory:destination}),{verified:true,...packed});
+  const optimized=join(destination,'apps/web/optimized');
+  const assetsList=JSON.parse(await readFile(join(optimized,'assets.json'),'utf8'));
+  const settings=assetsList.find(file=>/^account-settings-[a-f0-9]+\.css$/.test(file));
+  const wave=assetsList.find(file=>/^wave-[a-f0-9]+\.webp$/.test(file));
+  assert.ok(settings && wave);
+  assert.ok((await readFile(join(optimized,settings),'utf8')).includes('/'+wave));
   const {createPreviewServer}=await import(pathToFileURL(join(destination,'scripts/serve.mjs')));
   const user={id:crypto.randomUUID(),email:'synthetic@example.invalid'};
   const note={id:crypto.randomUUID(),user_id:user.id,kind:'text',text:'Synthetic public shell check',version:1,captured_at:new Date().toISOString()};

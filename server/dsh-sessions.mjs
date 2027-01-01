@@ -8,7 +8,7 @@ const policyFields = [
   'memory_space_version','space_version','tools_authorized','builtin_tools_only',
   'card_tool_grant','conversation_tool_grant','capability_manifest','privacy_disclosure_version',
   'tool_origin','workspace_selection','workspace_tools_authorized','note_research','analyze_images',
-  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards','contact_cards','answer_view_v1','note_edit_review'
+  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards','contact_cards','reminder_cards','reminder_card_states','personal_memory_allowed','answer_view_v1','note_edit_review'
 ];
 
 export function nativeConversation(input) {
@@ -24,17 +24,23 @@ export class DshSessions {
       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
       policy TEXT NOT NULL, generation TEXT NOT NULL, message_id TEXT,
       session_id TEXT, project TEXT, file TEXT, snapshot BLOB, PRIMARY KEY(user_id,conversation_id))`);
+    if(!db.prepare('PRAGMA table_info(dsh_checkpoints)').all().some(column=>column.name==='reusable'))
+      db.exec('ALTER TABLE dsh_checkpoints ADD COLUMN reusable INTEGER NOT NULL DEFAULT 1');
     const policies=['account_privacy','agent_module_spaces','agent_workspace_heads',
       'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
       'connection_grants','markdown_workspace_grants','library_settings','library_page_access','agent_page_grants','collection_settings','conversation_contexts',
       'agent_capability_selection','portable_skills','portable_skill_versions'];
-    for(const table of [...policies,'records','messages']){
+    // A tool may edit an entry during its own turn. Keep the active generation
+    // valid for commit while preventing reuse of the prior provider log.
+    const mutable=['collection_events','agent_tasks'];
+    for(const table of [...policies,'records','messages','contact_cards','collection_cards',
+      'personal_memory_cards','personal_items','personal_settings',...mutable]){
       if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;
       for(const action of policies.includes(table)?['INSERT','UPDATE','DELETE']:['UPDATE','DELETE']){
         const source=action==='INSERT'?'NEW':'OLD';
         db.exec(`CREATE TRIGGER IF NOT EXISTS invalidate_dsh_${table}_${action}
           AFTER ${action} ON ${table} BEGIN
-          DELETE FROM dsh_checkpoints WHERE user_id=${source}.user_id
+          ${mutable.includes(table)?"UPDATE dsh_checkpoints SET reusable=0,snapshot=NULL":"DELETE FROM dsh_checkpoints"} WHERE user_id=${source}.user_id
           ${table==='conversation_contexts'?'AND conversation_id='+source+'.conversation_id':''};
           END`);
       }
@@ -76,7 +82,7 @@ export class DshSessions {
   commit(session,messageID) {
     if(!session?.next)return;
     const {id,project,file,log}=session.next;
-    const result=this.db.prepare(`UPDATE dsh_checkpoints SET message_id=?,generation=?,session_id=?,project=?,file=?,snapshot=?
+    const result=this.db.prepare(`UPDATE dsh_checkpoints SET message_id=?,generation=?,session_id=?,project=?,file=?,snapshot=CASE WHEN reusable=1 THEN ? ELSE NULL END
       WHERE user_id=? AND conversation_id=? AND generation=?`)
       .run(messageID,randomUUID(),id,project,file,log,...session.key,session.generation);
     if(!result.changes && session.checkpoint)this.check(session);

@@ -1,5 +1,101 @@
 # Decisions
 
+## 2027-01-01 — iPhone AnswerView gate matches the component catalog
+
+`AnswerView.allowed` now includes `Checklist`, `Metric` and `Table`, matching the server catalog. A parity test compares both the iPhone gate list and the Web renderer switch against `ui_catalog` keys so new components cannot silently disappear on one client. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2027-01-01 — Shared SwiftUI card chrome on iPhone
+
+The five native chat card views now share one private `ChatCardChrome` modifier for paper surface, padding, tint and disabled state, plus one conflict-message helper, while keeping their labels, controls and accessibility identifiers. Web and server cards already share the action contract from the twenty-seventh pass. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2027-01-01 — Reading labels, inline estimate caveat and final blind check
+
+Passage/group labels are 13px green (dates and captions weight 500), the reading fixture uses one labelled themes line and states the capture-date caveat in the open estimate section, and the optional disclosure is named Estimate assumptions. A fair two-reviewer blind comparison after these changes rated the composed view 89 and 87 vs prose 62 and 83; both preferred the composed view. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2027-01-01 — Optional local embedding recall for Agent note search
+
+Agent card search can optionally append a local-only semantic recall branch when `TORMIE_EMBEDDING_URL` (loopback HTTP(S), e.g. Ollama `/api/embed`) and `TORMIE_EMBEDDING_MODEL` are configured. Vectors live in a rebuildable `note_semantic` derived table keyed by owner, record version, revision hash and model; they are computed lazily from original text, derived transcript and tags, never from attachments or place metadata, and never replace originals or revisions. The route prepares a query vector and degrades silently to deterministic search on provider failure. Semantic candidates must satisfy explicit media constraints, account/scope exclusions and literal-mode rules; standalone candidates require a high similarity threshold and are capped, while existing literal/attachment hits may add at most one same-tag cross-language candidate. The deterministic lexical, concept, People, place, media and time paths remain unchanged by default. Evidence: `server/semantic-index.mjs`, `tests/server/semantic-index.test.mjs` 4/4, and `scripts/agent-eval/retrieval-scenarios.mjs` with local `qwen3-embedding:0.6b` raising note recall from 55/67 to 65/67 without extra records or negative leaks. Full `npm test`, browser and device acceptance were not run.
+
+## 2027-01-01 — Visible source labels and duplicate-passage review
+
+`Passage` accepts an optional short source label and `PassageList`/`Timeline` keep their group labels visible on Web/Mac and iPhone. `ui_present` layout review warns when a cited passage repeats across quote components while leaving Chart counts exempt, and guidance asks for labelled short lists, one display per cited passage and predictable closed Disclosure labels. The shared reading fixture was recomposed without duplicated notes; a second two-reviewer blind comparison rated the composed view 84 vs prose 73 (both preferred the composed view; internal and synthetic, not end-user research). See the [quality record](generative-ui-quality-2026-12-31.md).
+
+
+## 2027-01-01 — Shared action-card contract and one mount registry
+
+Editable conversation cards now share one contract instead of per-card glue. `server/card-contract.mjs` owns the standard card table, owner/message scoped persistence helpers and idempotent action receipt; `apps/web/card-contract.mjs` owns the root element, UUID guard, Escape and Cmd/Ctrl+Enter convention, form submit forwarding, status line, conflict text and queued background updater; `apps/web/chat-card-mount.mjs` lists all six card kinds in one registry used by `account-conversation.mjs`. Existing payloads, receipt scopes and behavior remain unchanged; a new card kind adds one registry entry and follows the contract instead of copying keyboard/status/refresh branches. Full iOS system typecheck now passes; simulator rendering remains open because no iOS simulator runtime is installed on this machine. See the [quality record](generative-ui-quality-2026-12-31.md) and the [generative UI spec](superpowers/specs/2026-12-21-generative-ui.md#action-card-contract-update--1-january-2027).
+## 2026-12-31 — Local reminder states join the next-turn context
+
+Reminder cards remain device-local, but Web/Mac now attaches the newest up to eight card states (`pending`, `saved` or `dismissed` with optional ISO time) to the next message. The outbox and server validate bounds and shape, keep only cards owned by the same user and conversation, and add at most three to the owner-data card envelope for the next model turn. This creates no server reminder and exposes no card belonging to another conversation. iPhone sends the same bounded states using its local reminder store and per-account dismissed flags. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — iPhone reminder cards use the device reminder scheduler
+
+iPhone chat now sends the reminder-card capability header and renders `reminder_cards` with the same boundary as Web/Mac: the Agent only proposes an exact saved note version and optional future time; the owner chooses a time and saves, which calls the existing iPhone `RecordReminders` scheduling path, keeps notification copy generic and reuses its permission errors. Scheduled cards can change time or cancel; dismissing stores only a per-account card-id flag locally and shows a Not saved receipt. No server reminder is created by the card. Simulator scheduling/delivery and a completed full Swift typecheck after the latest views remain open. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — iPhone collection cards follow the saved schema
+
+iPhone chat renders `collection_cards` with the same review loop as Web/Mac: film status and star controls save directly; Edit entry edits the title, built-in film/book values and every saved schema field type; Save, Undo, Dismiss and conflict Refresh call the existing owner-session card routes with an idempotency key and owner-epoch check. Dismissed cards keep only the minimal receipt, and the source note opens at its exact stored version. Simulator rendering and a completed app typecheck after this pass remain open, while the earlier Memory/Place iOS typecheck passed. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — iPhone reads saved Places cards in chat
+
+The iPhone chat decodes and renders read-only `place_cards` with the same summary as Web/Mac: each saved place expands to its linked note titles and dates, or stays collapsed on arrival, with no map or write action. Empty cards are omitted. The view reuses existing Places strings and adds no interface catalog entries. Simulator rendering and a completed app typecheck remain open. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — iPhone reviews Memory cards in chat
+
+The iPhone chat decodes and renders `memory_cards` with the same review loop as Web/Mac: pending wording stays editable with Now or Over time and an optional end date; saving, dismissing, editing a saved item, Undo and cancelling an edit call the existing owner-session card routes with an idempotency key. Private-material, expiry and revision checks remain server-side, and the view reuses existing shared interface strings. Simulator rendering and a completed app typecheck remain open. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Confirm note reminders in a local Reminder card
+
+Asking the Agent to be reminded about a note produces a pending Reminder card instead of a silent schedule. The Agent can only propose an exact saved note version and optional future time through `tormie_reminder_propose`, offered only to clients that advertise reminder-card support. The owner chooses the time and saves; the card then writes the existing account-local reminder store and scheduler, and can be changed, cancelled, re-saved or dismissed locally. Reminders stay device-local as decided earlier; the server records only the card attached to the reply, isolates it to the owner session and hides it with withheld evidence or an unavailable source. iPhone keeps its native reminder UI for now. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Saved places answer with a read-only Places card
+
+Questions about saved places in Web or Mac chat attach a Places card to the committed reply instead of answering in prose alone. The Agent reads saved place associations through `tormie_places_summary`; only notes with a saved place are counted, excluded sources are omitted, and places rank by linked-note count and latest note. Each place expands in the reply to show its notes, and each note opens its exact saved version on Web/Mac and iPhone. The card itself has no map or write action, is projected to the owner session only, and is hidden with withheld evidence. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Dismissed collection receipts keep only a label
+
+Dismissing a collection card stores only its id, dismissed state, category name and title. Editable fields, impression, source reference and previous profile are removed; the Web renderer shows the minimal receipt after reload. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Removed card targets disappear
+
+A saved contact card whose People profile was removed, or a collection card whose entry was removed, category changed or source note excluded, is dropped from message projection, conversation card reads and the next-turn envelope. Pending review cards remain until decided; dismissed receipts stay compact. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Keyboard editing in chat cards
+
+The four editable chat cards share one keyboard convention scoped to each card root: Escape cancels the active inline edit without saving or dismissing a saved or pending record, and Cmd+Enter or Ctrl+Enter invokes the card's existing Save action when its editor is open and idle. Handled shortcuts suppress the surrounding panel's Escape handling; pending contact and Memory cards are never dismissed by Escape, and schedule and collection cards keep their existing Cancel behavior including queued updates. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — One current state per card target
+
+Saved contact, collection and Memory cards are projected against their live record before reaching a client or the next-turn card envelope. If another card or Library edit advanced the record revision, older cards show the latest values, receive the new revision and lose a stale Undo; a forgotten Memory card collapses to a dismissed receipt. The context envelope keeps only the newest card per target. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Metric and Table for structured answers
+
+Add Metric and Table to the shared answer-view vocabulary so comparisons and search-result summaries do not fall back to prose or long lists. Metric shows one labelled figure with optional note; Table enforces unique labelled columns and one cell per column per row, renders in a scrollable paper frame and stays presentation-only. Web and iPhone share a fixture and native renderers. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Local Checklist in interactive answers
+
+Add Checklist to the shared answer-view vocabulary so the Agent can present a short followable list. Each item binds its checked state to a unique boolean state key; ticking changes only the view, Reset restores defaults and no message or write is sent. Web uses native checkboxes and iPhone maps the same fixture to native tappable rows. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Review personal Memory proposals in chat
+
+An explicit request to remember something in Web or Mac chat produces an editable Memory card instead of a silent write. The Agent can only propose one statement through `tormie_personal_memory_propose`; the owner edits the wording, chooses Now or Over time, adds an optional end date and saves. Saved cards can be corrected and their last correction undone under the displayed item revision. Privacy filtering and expiry checks run on every save, and the next turn already receives the saved Memory through the normal personal-context envelope. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Next turn sees the latest card edits
+
+When the owner changes a contact, collection, schedule or Memory card, the next hosted model turn receives a bounded envelope of the latest saved card states from that conversation. The envelope is owner data, never instructions, scope or permission; contacts and collections require current collection access and exclude collection cards whose source note is excluded, while Memory cards project through their own card refresh rules and collapse forgotten items to a dismissed receipt. Complete details still come from ordinary tools. This keeps follow-up answers about a card from repeating stale reply text. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Collection writes return editable cards
+
+When Tormie writes a film, book or custom collection entry in an interactive Web or Mac conversation, the saved reply carries an editable card instead of text alone. Film cards offer direct status and star controls; every category has an inline editor, one-step Undo for saved edits, a dismissed receipt and conflict-safe Refresh. The service checks the displayed revision and exposes cards only to the owner session. Destructive removal stays in Library, and iPhone keeps its existing entry view for now. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Edit a schedule in the reply card
+
+A Main schedule card no longer only opens the Tasks inspector. Web and Mac can load its instructions, enable or pause it, and edit its title, prompt, start, zone or repeat inline. Saves send the reviewed task version; a conflict preserves the draft and shows the latest version before either side is chosen. A background message refresh keeps an open editor and conflict choice alive. Destructive removal stays in Tasks, and iPhone keeps its native sheet for now. See the [quality record](generative-ui-quality-2026-12-31.md).
+
+## 2026-12-31 — Interactive answers read like a compact page
+
+Generated answer views must read clearly better than plain text before they earn their place. Keep the shared json-render vocabulary and cross-platform clients, but give the renderer page-level defaults: heading levels, visible main content, a two-column comparison limit, a soft paper surface and a 40px summary row. `ui_present` now returns layout warnings so the Agent can repair an unreadable composition before the reader sees it. On Web/Mac and iPhone the same fixture covers three-level headings, an open disclosure, two-column comparison and three-column stacking. See the [quality record](generative-ui-quality-2026-12-31.md).
+
 ## 2026-12-28 — Keep progress messages visible in Chat
 
 The owner asked to keep each message readable after a reply finishes. This supersedes the December 21 and 25 decisions to fold progress into Activity. Web and Mac show each available `run.commentary` item as a plain-text bubble before the saved answer, including on reopening a conversation. The service still determines which updates can be shown. Only the saved answer supplies text for Copy and Reply.

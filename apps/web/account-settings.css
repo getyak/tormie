@@ -627,6 +627,7 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings textarea,
   .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings input:not([type=checkbox]):not([type=radio]) { min-height:44px; }
   .desktop-workspace-dialog[data-workspace-kind=settings] .account-settings .as-nav button { min-height:44px; }
+  .account-settings .as-dialog-close { width:44px; height:44px; min-width:44px; min-height:44px; }
   .ad-confirm button { min-height:44px; }
 }
 @media (pointer: coarse) {
@@ -638,4 +639,13 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   dialog.tm-agenda :is(button, summary, input:not([type=checkbox]):not([type=radio]), select, textarea) { min-height: 44px; }
   dialog.tm-agenda [data-close] { min-width: 44px; min-height: 44px; padding: 0; }
   dialog.tm-agenda label { min-height: 44px; }
+}
+
+/* Coarse pointers keep the first-run guide and its import step at 44px. */
+@media (pointer: coarse) {
+  .account-settings.account-guide :is(button, summary, select, textarea, input:not([type=checkbox]):not([type=radio])) { min-height: 44px; }
+  .account-settings.account-guide button { min-width: 44px; }
+  .account-settings.account-guide:not(.note-import) .guide-live button,
+  .account-settings.account-guide:not(.note-import) [data-guide=skip] { min-height: 44px; }
+  .account-settings.account-guide.note-import .ni-head button { min-width: 44px; min-height: 44px; }
 }

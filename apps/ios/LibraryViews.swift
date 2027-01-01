@@ -2,6 +2,38 @@ import SwiftUI
 
 typealias LibraryAccess = WorkspaceSessionAccess
 
+private func chatCardFailure(_ error: Error, _ language: InterfaceLanguage) -> String {
+  if let service = error as? ServiceRequestError, service.status == 409 {
+    return language.text(.desktopSavedVersionChanged)
+  }
+  return error.localizedDescription
+}
+
+private struct ChatCardChrome: ViewModifier {
+  let busy: Bool
+  let identifier: String?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let identifier {
+      chrome(content).accessibilityIdentifier(identifier)
+    } else {
+      chrome(content)
+    }
+  }
+  private func chrome(_ content: Content) -> some View {
+    content
+      .disabled(busy)
+      .tint(liveGreen)
+      .padding(14)
+      .background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+private extension View {
+  func chatCardChrome(busy: Bool = false, identifier: String? = nil) -> some View {
+    modifier(ChatCardChrome(busy: busy, identifier: identifier))
+  }
+}
+
 private enum LibraryObjectFilter: String, CaseIterable, Identifiable {
   case all, film, person, book
 
@@ -1566,17 +1598,27 @@ struct ChatPersonCard: View {
             HStack { actions(profile) }
             VStack { actions(profile) }
           }
-        } else if !profile.notes.isEmpty {
-          Text(language.text(.contactMemory)).font(.caption).foregroundStyle(.secondary)
-          Text(profile.notes).textSelection(.enabled)
+        } else {
+          if !profile.notes.isEmpty {
+            Text(language.text(.contactMemory)).font(.caption).foregroundStyle(.secondary)
+            Text(profile.notes).textSelection(.enabled)
+          }
+          if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+          ViewThatFits(in: .horizontal) {
+            HStack { savedActions(current) }
+            VStack(alignment: .leading) { savedActions(current) }
+          }
         }
       }
-      .disabled(busy).tint(liveGreen)
       .onChange(of: memory) { key = UUID() }
-      .padding(14).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+      .chatCardChrome(busy: busy)
       .sheet(isPresented: $editing) {
         if let epoch = store.connectionOwnerEpoch {
-          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: draft) { receipt = $0 }
+          let source = (receipt ?? card).state == "pending" ? draft : (receipt ?? card)
+          PersonEditor(access: LibraryAccess(store: store, epoch: epoch), card: source) { result in
+            receipt = result
+            if let notes = result.profile?.notes { memory = notes }
+          }
         }
       }
     } else if current.state == "dismissed" {
@@ -1590,6 +1632,30 @@ struct ChatPersonCard: View {
       .buttonStyle(.borderedProminent).accessibilityIdentifier("contact-save")
       .disabled(profile.name.isEmpty || memory.utf16.count > 8000)
   }
+  @ViewBuilder private func savedActions(_ current: PersonCard) -> some View {
+    if current.previous != nil {
+      Button(language.text(.trashUndo)) { Task { await undo() } }
+        .buttonStyle(.bordered).accessibilityIdentifier("contact-undo")
+    }
+    Button(language.text(.contactEdit)) { editing = true }
+      .buttonStyle(.bordered).accessibilityIdentifier("contact-review")
+  }
+  private func undo() async {
+    guard !busy, let epoch = store.connectionOwnerEpoch else { return }
+    let access = LibraryAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    busy = true
+    failure = nil
+    defer { busy = false }
+    do {
+      let result = try await client.undoPerson(receipt ?? card, key: UUID())
+      try access.checkCurrent()
+      receipt = result
+      if let notes = result.profile?.notes { memory = notes }
+    } catch {
+      failure = chatCardFailure(error, language)
+    }
+  }
   private func save() async {
     guard !busy, let epoch = store.connectionOwnerEpoch, let profile = draft.profile else { return }
     let access = LibraryAccess(store: store, epoch: epoch)
@@ -1601,13 +1667,970 @@ struct ChatPersonCard: View {
       let result = try await client.reviewPerson(card, profile: profile, key: key)
       try access.checkCurrent()
       receipt = result
-    } catch { failure = error.localizedDescription }
+    } catch { failure = chatCardFailure(error, language) }
+  }
+}
+
+struct ChatMemoryCard: View {
+  let store: WorkspaceStore
+  let card: MemoryCard
+  @Environment(\.interfaceLanguage) private var language
+  @State private var receipt: MemoryCard?
+  @State private var editing: Bool
+  @State private var value: String
+  @State private var section: String
+  @State private var until: Date
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var key = UUID()
+  private static let iso: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+  }()
+  init(store: WorkspaceStore, card: MemoryCard) {
+    self.store = store
+    self.card = card
+    _receipt = State(initialValue: card)
+    _editing = State(initialValue: card.state == "pending")
+    let profile = card.profile
+    _value = State(initialValue: profile?.value ?? "")
+    _section = State(initialValue: profile?.section == "now" ? "now" : "ongoing")
+    let parsed = profile?.until.flatMap { RecordTimestamp.date($0) }
+    _until = State(initialValue: parsed.map { max($0, Date().addingTimeInterval(60)) } ?? Date().addingTimeInterval(3600))
+  }
+  private var current: MemoryCard { receipt ?? card }
+  private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private func syncDraft(_ profile: MemoryCardProfile?) {
+    value = profile?.value ?? ""
+    section = profile?.section == "now" ? "now" : "ongoing"
+    let parsed = profile?.until.flatMap { RecordTimestamp.date($0) }
+    until = parsed.map { max($0, Date().addingTimeInterval(60)) } ?? Date().addingTimeInterval(3600)
+  }
+  private func meta(_ profile: MemoryCardProfile) -> String {
+    var parts = [language.text(profile.section == "now" ? .personalNow : .personalOngoing)]
+    if let raw = profile.until, let date = RecordTimestamp.date(raw) {
+      parts.append(language.text(.personalUntil) + " · " + date.formatted(date: .abbreviated, time: .shortened))
+    }
+    return parts.joined(separator: " · ")
+  }
+  var body: some View {
+    let current = self.current
+    if current.state == "dismissed" {
+      Text(language.text(.contactDismissed)).font(.caption).foregroundStyle(.secondary)
+        .accessibilityIdentifier("memory-card-dismissed")
+    } else if let profile = current.profile {
+      VStack(alignment: .leading, spacing: 9) {
+        HStack {
+          Text(language.text(.personalTitle)).font(.subheadline.weight(.semibold))
+          Spacer(minLength: 0)
+          if current.state == "saved" && !editing {
+            Text(language.text(.contactSaved)).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        if editing {
+          Text(language.text(.personalHint)).font(.caption).foregroundStyle(.secondary)
+          TextField(language.text(.personalHint), text: $value, axis: .vertical)
+            .lineLimit(2...6).font(.body).padding(10)
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25)))
+            .accessibilityLabel(language.text(.personalValue))
+            .accessibilityIdentifier("memory-card-value")
+          Picker(language.text(.personalTitle), selection: $section) {
+            Text(language.text(.personalOngoing)).tag("ongoing")
+            Text(language.text(.personalNow)).tag("now")
+          }.pickerStyle(.segmented).accessibilityIdentifier("memory-card-section")
+          if section == "now" {
+            DatePicker(language.text(.personalUntil), selection: $until, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+              .font(.subheadline).accessibilityIdentifier("memory-card-until")
+          }
+          if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+          ViewThatFits(in: .horizontal) {
+            HStack { editActions(current) }
+            VStack(alignment: .leading) { editActions(current) }
+          }
+        } else {
+          Text(profile.value).font(.body).textSelection(.enabled)
+          Text(meta(profile)).font(.caption).foregroundStyle(.secondary)
+          if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
+          ViewThatFits(in: .horizontal) {
+            HStack { savedActions(current) }
+            VStack(alignment: .leading) { savedActions(current) }
+          }
+        }
+      }
+      .onChange(of: value) { key = UUID() }
+      .onChange(of: section) { key = UUID() }
+      .onChange(of: until) { key = UUID() }
+      .onChange(of: card) { _, next in
+        guard !busy, !editing else { return }
+        receipt = next
+        syncDraft(next.profile)
+      }
+      .chatCardChrome(busy: busy, identifier: "memory-card")
+    }
+  }
+  @ViewBuilder private func editActions(_ current: MemoryCard) -> some View {
+    if current.state == "pending" {
+      Button(language.text(.contactDismiss)) { Task { await decide("dismiss", profile: nil) } }
+        .buttonStyle(.bordered).accessibilityIdentifier("memory-card-dismiss")
+    } else {
+      Button(language.text(.personalCancel)) { cancelEdit() }
+        .buttonStyle(.bordered).accessibilityIdentifier("memory-card-cancel")
+    }
+    Button(language.text(.personalSave)) { Task { await save() } }
+      .buttonStyle(.borderedProminent).accessibilityIdentifier("memory-card-save")
+      .disabled(trimmed.isEmpty || trimmed.utf16.count > 500 || (section == "now" && until <= Date()))
+  }
+  @ViewBuilder private func savedActions(_ current: MemoryCard) -> some View {
+    if current.previous != nil {
+      Button(language.text(.trashUndo)) { Task { await decide("undo", profile: nil) } }
+        .buttonStyle(.bordered).accessibilityIdentifier("memory-card-undo")
+    }
+    Button(language.text(.personalEdit)) { startEdit(current) }
+      .buttonStyle(.bordered).accessibilityIdentifier("memory-card-edit")
+  }
+  private func startEdit(_ target: MemoryCard) {
+    failure = nil
+    receipt = target
+    syncDraft(target.profile)
+    editing = true
+    key = UUID()
+  }
+  private func cancelEdit() {
+    failure = nil
+    if (card.target?.revision ?? 0) > (current.target?.revision ?? 0) { receipt = card }
+    syncDraft(current.profile)
+    editing = false
+    key = UUID()
+  }
+  private func save() async {
+    guard !busy, let profile = draftProfile() else { return }
+    await decide("save", profile: profile)
+  }
+  private func draftProfile() -> MemoryCardProfile? {
+    guard !trimmed.isEmpty, trimmed.utf16.count <= 500 else {
+      failure = language.text(.personalError)
+      return nil
+    }
+    if section == "now" {
+      guard until > Date() else { failure = language.text(.personalError); return nil }
+      return MemoryCardProfile(value: trimmed, section: section, scope: current.profile?.scope, until: Self.iso.string(from: until))
+    }
+    return MemoryCardProfile(value: trimmed, section: section, scope: current.profile?.scope, until: nil)
+  }
+  private func decide(_ action: String, profile: MemoryCardProfile?) async {
+    guard !busy, let epoch = store.connectionOwnerEpoch else { return }
+    let access = LibraryAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    busy = true
+    failure = nil
+    defer { busy = false }
+    do {
+      let result = try await client.reviewMemoryCard(current, action: action, profile: profile, key: key)
+      try access.checkCurrent()
+      receipt = result
+      editing = false
+      syncDraft(result.profile)
+      key = UUID()
+    } catch {
+      failure = chatCardFailure(error, language)
+    }
+  }
+}
+
+struct ChatReminderCard: View {
+  let store: WorkspaceStore
+  let card: ReminderCard
+  let onSource: (SourceReference) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @State private var reminders = RecordReminders.shared
+  @State private var editing = false
+  @State private var date: Date
+  @State private var busy = false
+  @State private var failure: String?
+  @State private var note = ""
+  @State private var dismissed: Bool
+  @State private var loaded = false
+  init(store: WorkspaceStore, card: ReminderCard, onSource: @escaping (SourceReference) -> Void) {
+    self.store = store
+    self.card = card
+    self.onSource = onSource
+    let fallback = Date().addingTimeInterval(3600)
+    let suggested = card.at.flatMap { RecordTimestamp.date($0) }
+    _date = State(initialValue: suggested.map { $0 > Date() ? $0 : fallback } ?? fallback)
+    let key: String? = store.identity.flatMap { identity in
+      guard let account = try? SystemCaptureAccount(origin: identity.origin, userID: identity.userID) else { return nil }
+      return "tormie.reminder-card.dismissed." + account.key + "." + card.id
+    }
+    _dismissed = State(initialValue: key.map { UserDefaults.standard.bool(forKey: $0) } ?? false)
+  }
+  private var account: SystemCaptureAccount? {
+    guard let identity = store.identity else { return nil }
+    return try? SystemCaptureAccount(origin: identity.origin, userID: identity.userID)
+  }
+  private var reminderID: UUID? { UUID(uuidString: card.id) }
+  private var reminderSource: SourceReference {
+    var ref = SourceReference(recordID: card.source.recordId, version: card.source.version, quote: card.source.quote ?? "")
+    ref.coordinate = card.source.coordinate
+    return ref
+  }
+  private var preview: String {
+    if let text = card.preview, !text.isEmpty { return text }
+    return card.source.quote ?? ""
+  }
+  private var scheduled: RecordReminder? {
+    guard let account, let reminderID else { return nil }
+    return reminders.reminders.first { $0.isScheduled(for: reminderID, account: account, recordID: card.source.recordId, version: card.source.version) }
+  }
+  private var dismissKey: String? {
+    guard let account else { return nil }
+    return "tormie.reminder-card.dismissed." + account.key + "." + card.id
+  }
+  private var header: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "bell").font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 34, height: 34).background(liveGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(language.text(.iosReminderVersion).replacingOccurrences(of: "{version}", with: String(card.source.version)))
+          .font(.caption).foregroundStyle(.secondary)
+        Text(language.text(.iosReminderTitle)).font(.subheadline.weight(.semibold))
+      }
+      Spacer(minLength: 0)
+    }
+  }
+  private var previewView: some View {
+    Text(preview.isEmpty ? language.text(.placesUntitledNote) : preview)
+      .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+      .padding(10).background(liveGreen.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.15)))
+      .accessibilityIdentifier("reminder-card-preview")
+  }
+  private func save() async {
+    guard !busy else { return }
+    guard let account, let reminderID else {
+      failure = language.text(.iosReminderErrorStale)
+      return
+    }
+    busy = true
+    failure = nil
+    note = ""
+    defer { busy = false }
+    do {
+      try await reminders.schedule(id: reminderID, account: account, recordID: card.source.recordId,
+        version: card.source.version, fireAt: date, sound: false)
+      editing = false
+      note = language.text(.iosReminderNoticeSet)
+    } catch {
+      failure = language.reminderMessageText(error.localizedDescription)
+    }
+  }
+  private func cancelReminder(_ item: RecordReminder) async {
+    guard !busy else { return }
+    busy = true
+    failure = nil
+    note = ""
+    defer { busy = false }
+    do {
+      try reminders.complete(item)
+      if date <= Date().addingTimeInterval(5) { date = Date().addingTimeInterval(3600) }
+      editing = true
+      note = language.text(.recordReminderCancelled)
+    } catch {
+      failure = language.reminderMessageText(error.localizedDescription)
+    }
+  }
+  private func dismissCard() {
+    if let key = dismissKey { UserDefaults.standard.set(true, forKey: key) }
+    dismissed = true
+    editing = false
+    failure = nil
+    note = ""
+  }
+  private func changeTime(_ item: RecordReminder) {
+    date = max(item.fireAt, Date().addingTimeInterval(60))
+    editing = true
+    failure = nil
+    note = ""
+  }
+  @ViewBuilder private var messages: some View {
+    if let failure {
+      Text(failure).font(.footnote).foregroundStyle(.red)
+        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("reminder-card-error")
+    }
+    if !note.isEmpty {
+      Text(note).font(.footnote).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("reminder-card-note")
+    }
+  }
+  @ViewBuilder private var content: some View {
+    let item = scheduled
+    if dismissed && item == nil {
+      Text(language.text(.contactDismissed)).font(.caption).foregroundStyle(.secondary)
+        .accessibilityIdentifier("reminder-card-dismissed")
+    } else if let item, !editing {
+      VStack(alignment: .leading, spacing: 9) {
+        header
+        previewView
+        HStack(spacing: 6) {
+          Circle().fill(liveGreen).frame(width: 8, height: 8).accessibilityHidden(true)
+          Text(language.text(.iosReminderScheduled)).font(.subheadline)
+          Text("· " + item.fireAt.formatted(date: .abbreviated, time: .shortened))
+            .font(.subheadline.weight(.semibold))
+        }.accessibilityElement(children: .combine).accessibilityIdentifier("reminder-card-scheduled")
+        messages
+        HStack(spacing: 8) {
+          Button(language.text(.iosReminderCancel)) { Task { await cancelReminder(item) } }
+            .buttonStyle(.bordered).accessibilityIdentifier("reminder-card-cancel")
+          Spacer(minLength: 0)
+          Button(language.text(.iosReminderChangeTime)) { changeTime(item) }
+            .buttonStyle(.bordered).accessibilityIdentifier("reminder-card-change")
+        }
+        Button(language.text(.iosReminderViewRecord)) { onSource(reminderSource) }
+          .buttonStyle(.borderless).accessibilityIdentifier("reminder-card-source")
+      }
+      .chatCardChrome(busy: busy, identifier: "reminder-card")
+    } else {
+      VStack(alignment: .leading, spacing: 9) {
+        header
+        previewView
+        DatePicker(language.text(.recordReminderTime), selection: $date, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+          .font(.subheadline).accessibilityIdentifier("reminder-card-date")
+        Text(language.text(.iosReminderEditorNote)).font(.caption).foregroundStyle(.secondary)
+        messages
+        HStack(spacing: 8) {
+          if item != nil {
+            Button(language.text(.iosCancel)) { editing = false; failure = nil; note = "" }
+              .buttonStyle(.bordered).accessibilityIdentifier("reminder-card-edit-cancel")
+          } else {
+            Button(language.text(.contactDismiss)) { dismissCard() }
+              .buttonStyle(.borderless).accessibilityIdentifier("reminder-card-dismiss")
+          }
+          Spacer(minLength: 0)
+          Button(language.text(.recordSaveReminder)) { Task { await save() } }
+            .buttonStyle(.borderedProminent).disabled(busy)
+            .accessibilityIdentifier("reminder-card-save")
+        }
+        if item == nil {
+          Button(language.text(.iosReminderViewRecord)) { onSource(reminderSource) }
+            .buttonStyle(.borderless).accessibilityIdentifier("reminder-card-source")
+        }
+      }
+      .chatCardChrome(busy: busy, identifier: "reminder-card")
+    }
+  }
+  var body: some View {
+    content.task {
+      guard !loaded else { return }
+      loaded = true
+      if let account { await reminders.bind(account) }
+      if let key = dismissKey, UserDefaults.standard.bool(forKey: key), scheduled == nil { dismissed = true }
+    }
+  }
+}
+
+private struct CollectionExtraDisplay: Identifiable {
+  let field: CollectionCardSchemaField
+  let value: MCPJSON
+  var id: String { field.key }
+}
+
+struct ChatCollectionCard: View {
+  let store: WorkspaceStore
+  let card: CollectionCard
+  let onSource: (SourceReference) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @State private var receipt: CollectionCard?
+  @State private var editing = false
+  @State private var titleDraft = ""
+  @State private var summaryDraft = ""
+  @State private var fieldText: [String: String] = [:]
+  @State private var fieldBool: [String: Bool] = [:]
+  @State private var busy = false
+  @State private var note = ""
+  @State private var noteError = false
+  @State private var conflict = false
+  private var current: CollectionCard { receipt ?? card }
+  private var categoryID: String { current.category?.id ?? "" }
+  private var isFilm: Bool { categoryID == "film" }
+  private var isBook: Bool { categoryID == "book" }
+  private var active: Bool { current.state != "dismissed" }
+  private var titleLabel: String { language.text(isFilm ? .collectionsFilmTitle : .collectionsEntryLabel) }
+  private func field(_ key: String) -> CollectionCardSchemaField? {
+    (current.schema ?? []).first { $0.key == key }
+  }
+  private func fieldLabel(_ item: CollectionCardSchemaField) -> String {
+    if isFilm {
+      switch item.key {
+      case "status": return language.text(.filmViewingStatus)
+      case "impression": return language.text(.collectionsImpression)
+      case "stars": return language.text(.collectionsYourRating)
+      case "artwork": return language.text(.filmCoverIllustration)
+      default: break
+      }
+    } else if isBook && item.key == "impression" {
+      return language.text(.collectionsImpression)
+    }
+    return item.label.isEmpty ? item.key : item.label
+  }
+  private func statusLabel(_ status: String) -> String {
+    switch status {
+    case "Want to watch": return language.text(.filmStatusWant)
+    case "Watching": return language.text(.filmStatusWatching)
+    case "Watched": return language.text(.filmStatusWatched)
+    default: return status.isEmpty ? "—" : status
+    }
+  }
+  private func jsonText(_ value: MCPJSON) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) else { return "" }
+    return text
+  }
+  private func prettyJSON(_ value: MCPJSON) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    if let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) { return text }
+    return jsonText(value)
+  }
+  private func scalarText(_ value: MCPJSON?) -> String {
+    switch value {
+    case .string(let text)?: return text
+    case .number(let number)?:
+      return number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
+    case .bool(let flag)?: return language.text(flag ? .collectionsYes : .collectionsNo)
+    case .null, .none: return ""
+    case .some(let other): return jsonText(other)
+    }
+  }
+  private func starCount(_ value: MCPJSON?) -> Int {
+    if let value, case .number(let number) = value { return Int(number) }
+    return 0
+  }
+  private func mcpJSON(_ value: Any) -> MCPJSON? {
+    if value is NSNull { return .null }
+    if let number = value as? NSNumber {
+      if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
+      return .number(number.doubleValue)
+    }
+    if let text = value as? String { return .string(text) }
+    if let array = value as? [Any] { return .array(array.compactMap { mcpJSON($0) }) }
+    if let object = value as? [String: Any] { return .object(object.compactMapValues { mcpJSON($0) }) }
+    return nil
+  }
+  private func parseJSON(_ raw: String) -> MCPJSON? {
+    guard let data = raw.data(using: .utf8) else { return nil }
+    if let value = try? JSONDecoder().decode(MCPJSON.self, from: data) { return value }
+    guard let any = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+    return mcpJSON(any)
+  }
+  private func loadDraft(_ profile: CollectionCardProfile) {
+    titleDraft = profile.title
+    summaryDraft = profile.summary
+    var texts: [String: String] = [:]
+    var bools: [String: Bool] = [:]
+    for item in current.schema ?? [] {
+      let value = profile.fields[item.key]
+      if item.type == "boolean" {
+        bools[item.key] = value == .bool(true)
+      } else if item.type == "json" {
+        if let value, value != .null { texts[item.key] = prettyJSON(value) } else { texts[item.key] = "" }
+      } else if item.type == "number" {
+        texts[item.key] = scalarText(value)
+      } else {
+        texts[item.key] = scalarText(value)
+      }
+    }
+    fieldText = texts
+    fieldBool = bools
+  }
+  private func iconName(_ id: String?) -> String {
+    switch id {
+    case "film": return "film"
+    case "book": return "book"
+    default: return "books.vertical"
+    }
+  }
+  private func extraFields(_ current: CollectionCard) -> [CollectionExtraDisplay] {
+    let hidden: Set<String> = isFilm ? ["status", "impression", "stars", "artwork"] : isBook ? ["status", "impression"] : []
+    let fields = current.profile?.fields ?? [:]
+    return (current.schema ?? []).compactMap { item in
+      guard !hidden.contains(item.key), let value = fields[item.key], value != .null else { return nil }
+      if case .string(let text) = value, text.isEmpty { return nil }
+      return CollectionExtraDisplay(field: item, value: value)
+    }
+  }
+  private func formatValue(_ item: CollectionCardSchemaField, _ value: MCPJSON) -> String {
+    item.type == "json" ? jsonText(value) : scalarText(value)
+  }
+  private func textBinding(_ key: String) -> Binding<String> {
+    Binding(get: { fieldText[key] ?? "" }, set: { fieldText[key] = $0 })
+  }
+  private func formFailure(_ message: String) -> CollectionCardProfile? {
+    note = message
+    noteError = true
+    return nil
+  }
+  private func readForm() -> CollectionCardProfile? {
+    let title = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    if title.isEmpty {
+      return formFailure(language.text(.collectionsEnterValue).replacingOccurrences(of: "{label}", with: titleLabel))
+    }
+    var fields: [String: MCPJSON] = [:]
+    for item in current.schema ?? [] {
+      let label = fieldLabel(item)
+      if item.type == "boolean" {
+        fields[item.key] = .bool(fieldBool[item.key] ?? false)
+        continue
+      }
+      let raw = (fieldText[item.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if raw.isEmpty {
+        if item.isRequired == true {
+          return formFailure(language.text(.collectionsEnterValue).replacingOccurrences(of: "{label}", with: label))
+        }
+        continue
+      }
+      if item.type == "number" {
+        guard let value = Double(raw), value.isFinite else {
+          return formFailure(language.text(.collectionsCheckValue).replacingOccurrences(of: "{label}", with: label))
+        }
+        if isFilm && item.key == "stars" && (value < 1 || value > 5 || value != value.rounded()) {
+          return formFailure(language.text(.collectionsCheckValue).replacingOccurrences(of: "{label}", with: label))
+        }
+        fields[item.key] = .number(value)
+      } else if item.type == "json" {
+        guard let value = parseJSON(raw) else {
+          return formFailure(language.text(.collectionsCheckValue).replacingOccurrences(of: "{label}", with: label))
+        }
+        fields[item.key] = value
+      } else {
+        fields[item.key] = .string(raw)
+      }
+    }
+    return CollectionCardProfile(title: title, summary: summaryDraft.isEmpty ? title : summaryDraft, fields: fields)
+  }
+  private func startEdit() {
+    guard active, let profile = current.profile else { return }
+    conflict = false
+    note = ""
+    noteError = false
+    receipt = current
+    loadDraft(profile)
+    editing = true
+  }
+  private func cancelEdit() {
+    if (card.target?.revision ?? 0) > (current.target?.revision ?? 0) { receipt = card }
+    conflict = false
+    note = ""
+    noteError = false
+    editing = false
+  }
+  private func decide(_ action: String, profile: CollectionCardProfile? = nil) async {
+    guard !busy, let epoch = store.connectionOwnerEpoch else { return }
+    let access = LibraryAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    busy = true
+    note = ""
+    noteError = false
+    defer { busy = false }
+    do {
+      let result = try await client.reviewCollectionCard(current, action: action, profile: profile, key: UUID())
+      try access.checkCurrent()
+      receipt = result
+      conflict = false
+      if action == "save" {
+        editing = false
+        if let saved = result.profile { loadDraft(saved) }
+        note = language.text(.prefsSaved)
+        noteError = false
+      } else if action == "undo" {
+        editing = false
+        if let saved = result.profile { loadDraft(saved) }
+        note = language.text(.prefsSaved)
+        noteError = false
+      } else if action == "refresh" {
+        conflict = false
+        note = ""
+        noteError = false
+        if editing, let saved = result.profile { loadDraft(saved) }
+      } else if action == "dismiss" {
+        editing = false
+        note = ""
+        noteError = false
+      }
+    } catch {
+      conflict = (error as? ServiceRequestError)?.status == 409
+      note = chatCardFailure(error, language)
+      noteError = true
+    }
+  }
+  private func saveDraft() async {
+    guard let profile = readForm() else { return }
+    await decide("save", profile: profile)
+  }
+  private func quickSave(_ key: String, _ value: String) async {
+    guard active, !busy, let profile = current.profile else { return }
+    var fields = profile.fields
+    if key == "status" { fields["status"] = .string(value) }
+    if key == "stars" {
+      let number = Double(value) ?? 0
+      if let existing = fields["stars"], case .number(let old) = existing, old == number { fields.removeValue(forKey: "stars") }
+      else { fields["stars"] = .number(number) }
+    }
+    await decide("save", profile: CollectionCardProfile(title: profile.title, summary: profile.summary, fields: fields))
+  }
+  private func openSource(_ current: CollectionCard) {
+    guard let source = current.source else { return }
+    var ref = SourceReference(recordID: source.recordId, version: source.version, quote: source.quote ?? "")
+    ref.coordinate = source.coordinate
+    onSource(ref)
+  }
+  private func header(_ current: CollectionCard, profile: CollectionCardProfile) -> some View {
+    HStack(spacing: 10) {
+      Image(systemName: iconName(current.category?.id)).font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 34, height: 34).background(liveGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 4) {
+          Text(current.category?.name ?? "").font(.caption).foregroundStyle(.secondary)
+          if let occurred = current.occurredAt, let date = RecordTimestamp.date(occurred) {
+            Text("· " + date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Text(profile.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+      }
+      Spacer(minLength: 0)
+    }
+  }
+  @ViewBuilder private func statusButtons(_ fields: [String: MCPJSON]) -> some View {
+    let selected = scalarText(fields["status"])
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 4) { statusChoices(selected) }
+      VStack(alignment: .leading, spacing: 4) { statusChoices(selected) }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(language.text(.filmViewingStatus))
+    .accessibilityIdentifier("collection-card-status")
+  }
+  @ViewBuilder private func statusChoices(_ selected: String) -> some View {
+    ForEach(["Want to watch", "Watching", "Watched"], id: \.self) { value in
+      let isSelected = selected == value
+      Button { Task { await quickSave("status", value) } } label: {
+        Text(statusLabel(value)).font(.caption.weight(isSelected ? .semibold : .regular))
+          .padding(.horizontal, 8).frame(minHeight: 36)
+          .foregroundStyle(isSelected ? Color.white : Color.primary)
+          .background(isSelected ? liveGreen : Color.gray.opacity(0.12), in: Capsule())
+      }
+      .buttonStyle(.plain).disabled(busy)
+      .accessibilityIdentifier("collection-status-" + value)
+    }
+  }
+  @ViewBuilder private func starsRow(_ fields: [String: MCPJSON]) -> some View {
+    let stars = starCount(fields["stars"])
+    HStack(spacing: 2) {
+      ForEach(1...5, id: \.self) { value in
+        Button { Task { await quickSave("stars", String(value)) } } label: {
+          Text("★").font(.title3)
+            .foregroundStyle(stars >= value ? liveGreen : liveGreen.opacity(0.25))
+            .frame(minWidth: 34, minHeight: 44)
+        }
+        .buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel(language.text(.filmOutOfFive).replacingOccurrences(of: "{value}", with: String(value)))
+      }
+      if stars == 0 { Text(language.text(.collectionsUnrated)).font(.caption).foregroundStyle(.secondary) }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(language.text(.collectionsYourRating))
+    .accessibilityIdentifier("collection-card-stars")
+  }
+  @ViewBuilder private func summary(_ current: CollectionCard, profile: CollectionCardProfile) -> some View {
+    let fields = profile.fields
+    if isFilm {
+      if field("status") != nil { statusButtons(fields) }
+      if field("stars") != nil { starsRow(fields) }
+    } else {
+      let status = scalarText(fields["status"]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !status.isEmpty { Text(statusLabel(status)).font(.subheadline.weight(.medium)).foregroundStyle(liveGreen) }
+    }
+    let impression = scalarText(fields["impression"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    if !impression.isEmpty {
+      Text(impression).font(.body).fixedSize(horizontal: false, vertical: true)
+    } else if !profile.summary.isEmpty && profile.summary != profile.title {
+      Text(profile.summary).font(.body).fixedSize(horizontal: false, vertical: true)
+    }
+    let extras = extraFields(current)
+    if !extras.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        ForEach(extras) { entry in
+          VStack(alignment: .leading, spacing: 1) {
+            Text(fieldLabel(entry.field)).font(.caption).foregroundStyle(.secondary)
+            Text(formatValue(entry.field, entry.value)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+          }
+        }
+      }
+    }
+    if conflict {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(language.text(.desktopSavedVersionChanged)).font(.footnote).foregroundStyle(.secondary)
+        Button(language.text(.prefsRefresh)) { Task { await decide("refresh") } }
+          .buttonStyle(.bordered).accessibilityIdentifier("collection-card-refresh")
+      }.padding(10).background(Color.gray.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+    footer(current)
+  }
+  @ViewBuilder private func footer(_ current: CollectionCard) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        if current.source != nil {
+          Button(language.text(.collectionsOpenNote)) { openSource(current) }
+            .buttonStyle(.borderless).accessibilityIdentifier("collection-card-source")
+        }
+        Button(language.text(.contactDismiss)) { Task { await decide("dismiss") } }
+          .buttonStyle(.borderless).accessibilityIdentifier("collection-card-dismiss")
+        Spacer(minLength: 0)
+      }
+      HStack(spacing: 8) {
+        Spacer(minLength: 0)
+        if current.previous != nil {
+          Button(language.text(.trashUndo)) { Task { await decide("undo") } }
+            .buttonStyle(.bordered).accessibilityIdentifier("collection-card-undo")
+        }
+        Button(language.text(.collectionsEditEntry)) { startEdit() }
+          .buttonStyle(.bordered).accessibilityIdentifier("collection-card-edit")
+      }
+    }
+  }
+  private func statusOptions(_ currentValue: String) -> [String] {
+    var list = isFilm ? ["", "Want to watch", "Watching", "Watched"] : ["", "Want to read", "Reading", "Read"]
+    if !currentValue.isEmpty && !list.contains(currentValue) { list.append(currentValue) }
+    return list
+  }
+  @ViewBuilder private func editorLabel(_ text: String) -> some View {
+    Text(text).font(.caption).foregroundStyle(.secondary)
+  }
+  @ViewBuilder private func statusEditor() -> some View {
+    let value = fieldText["status"] ?? ""
+    Picker(language.text(.filmViewingStatus), selection: Binding(get: { fieldText["status"] ?? "" }, set: { fieldText["status"] = $0 })) {
+      ForEach(statusOptions(value), id: \.self) { option in
+        Text(option.isEmpty ? "—" : statusLabel(option)).tag(option)
+      }
+    }.pickerStyle(.menu).accessibilityIdentifier("collection-card-field-status")
+  }
+  @ViewBuilder private func starsEditor() -> some View {
+    Picker(language.text(.collectionsYourRating), selection: Binding(get: { fieldText["stars"] ?? "" }, set: { fieldText["stars"] = $0 })) {
+      Text(language.text(.collectionsUnrated)).tag("")
+      ForEach(1...5, id: \.self) { value in Text(String(value) + " ★").tag(String(value)) }
+    }.pickerStyle(.menu).accessibilityIdentifier("collection-card-field-stars")
+  }
+  @ViewBuilder private func artworkEditor() -> some View {
+    let options = ["Eclipse", "Rain", "Summit", "Noir", "Forest", "Summer", "Portrait", "Neon"]
+    Picker(language.text(.filmCoverIllustration), selection: Binding(get: { fieldText["artwork"] ?? "" }, set: { fieldText["artwork"] = $0 })) {
+      Text(language.text(.filmAuto)).tag("")
+      ForEach(options, id: \.self) { value in Text(value).tag(value) }
+    }.pickerStyle(.menu).accessibilityIdentifier("collection-card-field-artwork")
+  }
+  @ViewBuilder private func editorField(_ item: CollectionCardSchemaField) -> some View {
+    let label = fieldLabel(item) + (item.isRequired == true ? " *" : "")
+    if item.type == "boolean" {
+      Toggle(label, isOn: Binding(get: { fieldBool[item.key] ?? false }, set: { fieldBool[item.key] = $0 }))
+        .font(.subheadline).accessibilityIdentifier("collection-card-field-" + item.key)
+    } else if item.type == "json" {
+      editorLabel(label)
+      TextField(label, text: textBinding(item.key), axis: .vertical)
+        .lineLimit(2...6).textFieldStyle(.roundedBorder).font(.system(.footnote, design: .monospaced))
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .accessibilityIdentifier("collection-card-field-" + item.key)
+    } else {
+      editorLabel(label)
+      TextField(label, text: textBinding(item.key))
+        .textFieldStyle(.roundedBorder)
+        .keyboardType(item.type == "number" ? .decimalPad : (item.type == "date" ? .numbersAndPunctuation : .default))
+        .autocorrectionDisabled(item.type != "text")
+        .accessibilityIdentifier("collection-card-field-" + item.key)
+    }
+  }
+  @ViewBuilder private func editor(_ current: CollectionCard, profile: CollectionCardProfile) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      editorLabel(titleLabel)
+      TextField(titleLabel, text: $titleDraft).textFieldStyle(.roundedBorder)
+        .accessibilityIdentifier("collection-card-title")
+      if isFilm || isBook {
+        if let item = field("status") {
+          editorLabel(fieldLabel(item) + (item.isRequired == true ? " *" : ""))
+          statusEditor()
+        }
+        if isFilm, let item = field("stars") {
+          editorLabel(fieldLabel(item) + (item.isRequired == true ? " *" : ""))
+          starsEditor()
+        }
+        if let item = field("impression") {
+          editorLabel(fieldLabel(item) + (item.isRequired == true ? " *" : ""))
+          TextField(language.text(.collectionsImpressionPlaceholder), text: textBinding("impression"), axis: .vertical)
+            .lineLimit(2...5).textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("collection-card-field-impression")
+        }
+        if isFilm, let item = field("artwork") {
+          editorLabel(fieldLabel(item) + (item.isRequired == true ? " *" : ""))
+          artworkEditor()
+        }
+      }
+      let special: Set<String> = isFilm ? ["status", "impression", "stars", "artwork"] : isBook ? ["status", "impression"] : []
+      ForEach((current.schema ?? []).filter { !special.contains($0.key) }) { item in
+        editorField(item)
+      }
+      if conflict {
+        Text(language.text(.desktopSavedVersionChanged)).font(.footnote).foregroundStyle(.secondary)
+        Button(language.text(.prefsRefresh)) { Task { await decide("refresh") } }
+          .buttonStyle(.bordered).accessibilityIdentifier("collection-card-refresh")
+      }
+      HStack(spacing: 8) {
+        Button(language.text(.iosCancel)) { cancelEdit() }
+          .buttonStyle(.bordered).accessibilityIdentifier("collection-card-cancel")
+        Spacer(minLength: 0)
+        Button(language.text(.iosSave)) { Task { await saveDraft() } }
+          .buttonStyle(.borderedProminent).disabled(busy)
+          .accessibilityIdentifier("collection-card-save")
+      }
+    }
+  }
+  var body: some View {
+    let current = self.current
+    if current.state == "dismissed" {
+      HStack(spacing: 8) {
+        Image(systemName: iconName(current.category?.id)).font(.caption).foregroundStyle(.secondary)
+        Text(current.category?.name ?? "").font(.caption).foregroundStyle(.secondary)
+        if let title = current.profile?.title ?? current.title, !title.isEmpty {
+          Text(title).font(.subheadline.weight(.medium))
+        }
+      }.accessibilityIdentifier("collection-card-dismissed")
+    } else if let profile = current.profile, current.category != nil {
+      VStack(alignment: .leading, spacing: 9) {
+        header(current, profile: profile)
+        if editing {
+          editor(current, profile: profile)
+        } else {
+          summary(current, profile: profile)
+        }
+        if !note.isEmpty {
+          if noteError {
+            Text(note).font(.footnote).foregroundStyle(.red)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("collection-card-note")
+          } else {
+            Text(note).font(.footnote).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("collection-card-note")
+          }
+        }
+      }
+      .onChange(of: card) { _, next in
+        guard !busy, !editing, !conflict else { return }
+        if next != current {
+          receipt = next
+          if let saved = next.profile { loadDraft(saved) }
+          note = ""
+          noteError = false
+        }
+      }
+      .chatCardChrome(busy: busy, identifier: "collection-card")
+    }
+  }
+}
+
+struct ChatPlaceCard: View {
+  let card: PlaceCard
+  let onSource: (SourceReference) -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @State private var expanded = Set<String>()
+  private var places: [PlaceCardPlace] { card.places ?? [] }
+  private func countLabel(_ count: Int, one: InterfaceMessage, many: InterfaceMessage) -> String {
+    language.text(count == 1 ? one : many).replacingOccurrences(of: "{count}", with: count.formatted())
+  }
+  private func subtitle() -> String {
+    if let query = card.query?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty { return query }
+    return countLabel(places.count, one: .placesPlaceOne, many: .placesPlaceMany)
+  }
+  private func noteCount(_ place: PlaceCardPlace) -> String {
+    countLabel(place.count ?? place.notes?.count ?? 0, one: .placesNoteOne, many: .placesNoteMany)
+  }
+  private func toggle(_ id: String) {
+    if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
+  }
+  @ViewBuilder private func noteContent(_ note: PlaceCardNote) -> some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(note.title?.isEmpty == false ? note.title! : language.text(.placesUntitledNote)).font(.subheadline)
+      if let captured = note.capturedAt, let date = RecordTimestamp.date(captured) {
+        Text(date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+  @ViewBuilder private func noteRow(_ note: PlaceCardNote) -> some View {
+    if let version = note.version, version > 0 {
+      Button {
+        var ref = SourceReference(recordID: note.id, version: version, quote: note.quote ?? "")
+        ref.coordinate = note.coordinate
+        onSource(ref)
+      } label: {
+        noteContent(note).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).frame(minHeight: 36)
+      .accessibilityIdentifier("place-card-note-" + note.id)
+    } else {
+      noteContent(note)
+    }
+  }
+  var body: some View {
+    if !places.isEmpty {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 10) {
+          Image(systemName: "mappin.and.ellipse").font(.body.weight(.medium)).foregroundStyle(liveGreen)
+            .frame(width: 34, height: 34).background(liveGreen.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 1) {
+            Text(subtitle()).font(.caption).foregroundStyle(.secondary)
+            Text(language.text(.navPlaces)).font(.subheadline.weight(.semibold))
+          }
+          Spacer(minLength: 0)
+        }
+        ForEach(Array(places.enumerated()), id: \.element.id) { index, place in
+          let open = expanded.contains(place.id)
+          VStack(alignment: .leading, spacing: 0) {
+            Button { toggle(place.id) } label: {
+              HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "mappin").font(.subheadline).foregroundStyle(liveGreen).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(place.label).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                  let detail = [place.category, place.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                  if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 8)
+                Text(noteCount(place)).font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                  .rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+              }
+              .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(language.text(open ? .iosPlacesExpanded : .iosPlacesCollapsed))
+            .accessibilityIdentifier("place-card-row-" + place.id)
+            if open {
+              VStack(alignment: .leading, spacing: 6) {
+                ForEach(place.notes ?? []) { note in noteRow(note) }
+              }.padding(.leading, 26).padding(.bottom, 10)
+            }
+            if index < places.count - 1 { Divider().opacity(0.6) }
+          }
+        }
+      }
+      .chatCardChrome(identifier: "place-card")
+    }
   }
 }
 
 private struct PersonEditor: View {
   let access: LibraryAccess
-  let card: PersonCard
+  @State private var card: PersonCard
   let applied: (PersonCard) -> Void
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
@@ -1617,7 +2640,9 @@ private struct PersonEditor: View {
   @State private var failure: String?
   @State private var key = UUID()
   init(access: LibraryAccess, card: PersonCard, applied: @escaping (PersonCard) -> Void) {
-    self.access = access; self.card = card; self.applied = applied
+    self.access = access
+    _card = State(initialValue: card)
+    self.applied = applied
     _profile = State(initialValue: card.profile ?? PersonProfile())
     _tags = State(initialValue: card.profile?.tags.joined(separator: ", ") ?? "")
   }
@@ -1647,7 +2672,7 @@ private struct PersonEditor: View {
           field(.contactTags, $tags, card.previous?.tags.joined(separator: ", "))
         }
         if let failure { Text(failure).foregroundStyle(.red) }
-        if !card.id.isEmpty {
+        if !card.id.isEmpty && card.state == "pending" {
           Button(language.text(.contactDismiss), role: .destructive) { Task { await submit(false) } }
         }
       }.disabled(busy)

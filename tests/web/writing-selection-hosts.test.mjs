@@ -62,7 +62,11 @@ for (const engine of [chromium, webkit]) {
       await field.fill(source);
       await field.focus();
       await tab.keyboard.press('ControlOrMeta+a');
-      await tab.waitForTimeout(300);
+      await tab.waitForFunction(id => {
+        const field = document.getElementById(id);
+        return field.selectionEnd > field.selectionStart &&
+          field.closest('.capture-editor')?.dataset.writingSelection === 'painted';
+      }, id);
       const state = await tab.evaluate(id => {
         const textarea = document.getElementById(id);
         const host = textarea.closest('.capture-editor');

@@ -431,6 +431,15 @@ enum InterfaceMessage: CaseIterable {
   case authCancelLogin
   case authCancelCreate
   case authNotConfirmed
+  case authServiceUnavailable
+  case authAccountChanged
+  case authSessionEnded
+  case authAccountDeleted
+  case authAccountDeletedCleanup
+  case authUnsavedWordsTitle
+  case authUnsavedWordsBody
+  case authUnsavedRecordDraft
+  case authUnsavedMessageDraft
   case authNotCreated
   case authVerify
   case authVerified
@@ -5182,6 +5191,16 @@ enum InterfaceMessage: CaseIterable {
   case workspaceGuideNotReopened
   case workspaceDocumentTitle
   case workspaceCheckingSignIn
+  case workspaceCancelOpening
+  case workspaceBootConnectingSignIn
+  case workspaceBootTimeout
+  case workspaceBootStopped
+  case workspaceBootOfflineVerify
+  case workspaceBootUnreachable
+  case workspaceBootOfflineQueued
+  case workspaceOfflineReaderTitle
+  case workspaceOfflineReaderClose
+  case workspaceOfflineAttachmentUnavailable
   case workspaceFindRecoveredOriginal
   case workspaceAudioStaysInTab
   case workspaceTrySendingAgain
@@ -5429,6 +5448,9 @@ enum InterfaceMessage: CaseIterable {
   case collectionsUnrated
   case collectionsFilmTitle
   case collectionsImpression
+  case collectionsFieldTogether
+  case collectionsFieldRating
+  case collectionsFieldBookImpression
   case collectionsImpressionPlaceholder
   case collectionsCoverAutoHint
   case collectionsEditEntry
@@ -6585,7 +6607,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesDraftUpdate: return ["Draft updated wording for this note based on what we just found.","根据刚找到的信息，帮我起草这条笔记的更新文字。","根據剛找到的資訊，幫我起草這則筆記的更新文字。","さっき見つけた情報をもとに、このノートの更新文を下書きしてください。"]
     case .notesMain: return ["Main chat","主对话","主對話","メインチャット"]
     case .notesFollowUp: return ["Ask a follow-up…","继续追问…","繼續追問…","追加で質問…"]
-    case .notesAskAgent: return ["Ask Agent","Ask Agent","Ask Agent","Ask Agent"]
+    case .notesAskAgent: return ["Ask Agent","问智能体","詢問代理程式","エージェントに聞く"]
     case .notesAgentHint: return ["Explore related notes within your filters","在当前筛选范围内查找相关笔记","在目前篩選範圍內尋找相關筆記","絞り込み条件の範囲で関連ノートを探す"]
     case .notesMatchesOnly: return ["Ask about these results only","只分析当前匹配的笔记","只分析目前符合的筆記","この検索結果だけを分析"]
     case .notesInquiry: return ["Notes research","笔记调研","筆記調研","ノート調査"]
@@ -6654,6 +6676,15 @@ enum InterfaceMessage: CaseIterable {
     case .authCancelLogin: return ["Cancel sign-in","取消登录","取消登入","ログインをキャンセル"]
     case .authCancelCreate: return ["Cancel account creation","取消创建账号","取消建立帳號","アカウント作成をキャンセル"]
     case .authNotConfirmed: return ["Sign-in was not confirmed.","尚未确认登录成功。","尚未確認登入成功。","ログインを確認できませんでした。"]
+    case .authServiceUnavailable: return ["Sign-in is not available on this service yet.","此服务暂时无法登录。","此服務暫時無法登入。","このサービスではまだサインインできません。"]
+    case .authAccountChanged: return ["The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.","已登录账号发生变化，请重新登录后继续。排队中的原文仍属于原账号。","已登入帳號發生變化，請重新登入後繼續。排隊中的原文仍屬於原帳號。","サインイン中のアカウントが変わりました。続行するには再度サインインしてください。送信待ちの元データは元のアカウントに残ります。"]
+    case .authSessionEnded: return ["Your session ended. Sign in to continue.","登录已结束，请重新登录后继续。","登入已結束，請重新登入後繼續。","セッションが終了しました。続けるにはサインインしてください。"]
+    case .authAccountDeleted: return ["Account deleted. All Tormie sessions and API tokens are revoked.","账号已删除。所有 Tormie 会话和 API 令牌均已撤销。","帳號已刪除。所有 Tormie 工作階段和 API 權杖均已撤銷。","アカウントを削除しました。すべての Tormie セッションと API トークンは無効になりました。"]
+    case .authAccountDeletedCleanup: return [" Original-file cleanup will retry automatically."," 原始文件清理将自动重试。"," 原始檔案清理將自動重試。"," 元ファイルのクリーンアップは自動的に再試行されます。"]
+    case .authUnsavedWordsTitle: return ["Unsaved words","未保存的文字","未儲存的文字","未保存のテキスト"]
+    case .authUnsavedWordsBody: return ["Your session ended before these words were saved. Copy them before signing in.","登录在保存这些文字前已结束。请先复制它们，再重新登录。","登入在儲存這些文字前已結束。請先複製它們，再重新登入。","これらのテキストが保存される前にセッションが終了しました。サインインする前にコピーしてください。"]
+    case .authUnsavedRecordDraft: return ["Record draft","记录草稿","記錄草稿","記録の下書き"]
+    case .authUnsavedMessageDraft: return ["Message draft","消息草稿","訊息草稿","メッセージの下書き"]
     case .authNotCreated: return ["Account creation was not confirmed.","尚未确认账号是否已创建。","尚未確認帳號是否已建立。","アカウントの作成を確認できませんでした。"]
     case .authVerify: return ["Check your email to finish creating your account.","请查收邮件以完成账号注册。","請查看電子郵件以完成註冊。","メールを確認して登録を完了してください。"]
     case .authVerified: return ["After confirming, come back here to sign in.","确认后，回到这里登录。","確認後，回到這裡登入。","確認後、この画面に戻ってログインしてください。"]
@@ -11405,6 +11436,16 @@ enum InterfaceMessage: CaseIterable {
     case .workspaceGuideNotReopened: return ["The guide did not reopen. Try again to use the latest account progress.","指南未能重新打开。请重试以使用最新的账号进度。","指南未能重新開啟。請重試以使用最新的帳號進度。","ガイドを開き直せませんでした。再試行して最新のアカウント進捗を使ってください。"]
     case .workspaceDocumentTitle: return ["Tormie · Records","Tormie · 记录","Tormie · 紀錄","Tormie · 記録"]
     case .workspaceCheckingSignIn: return ["Checking your sign-in…","正在检查登录状态…","正在檢查登入狀態…","サインインを確認中…"]
+    case .workspaceCancelOpening: return ["Cancel opening Tormie","取消打开 Tormie","取消開啟 Tormie","Tormie を開くのをキャンセル"]
+    case .workspaceBootConnectingSignIn: return ["Connecting to sign-in…","正在连接登录服务…","正在連線登入服務…","サインインに接続しています…"]
+    case .workspaceBootTimeout: return ["Tormie did not respond in time. Opening your session was not confirmed. Try again.","Tormie 未及时响应，未能确认已打开会话。请重试。","Tormie 未及時回應，未能確認已開啟工作階段。請重試。","Tormie から時間内に応答がありません。セッションを開けたことを確認できませんでした。再試行してください。"]
+    case .workspaceBootStopped: return ["Opening Tormie was stopped. Try again when you’re ready.","已停止打开 Tormie。准备好后请重试。","已停止開啟 Tormie。準備好後請重試。","Tormie を開くのを停止しました。準備ができたら再試行してください。"]
+    case .workspaceBootOfflineVerify: return ["You are offline. Reconnect to verify your session.","当前离线。请重新联网以验证登录状态。","目前離線。請重新連線以驗證登入狀態。","オフラインです。セッションを確認するには再接続してください。"]
+    case .workspaceBootUnreachable: return ["Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.","无法连接 Tormie。登录状态已保留，准备好后请重试。","無法連線 Tormie。登入狀態已保留，準備好後請重試。","Tormie に接続できませんでした。サインイン状態は保持されています。準備ができたら再試行してください。"]
+    case .workspaceBootOfflineQueued: return ["You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.","当前离线。登录状态和排队中的原文仍保留在此设备上，请重新联网后继续。","目前離線。登入狀態和排隊中的原文仍保留在此裝置上，請重新連線後繼續。","オフラインです。サインイン状態と送信待ちの元データはこのデバイスに残っています。再接続して続けてください。"]
+    case .workspaceOfflineReaderTitle: return ["Offline · Recent notes · Read only","离线 · 最近的笔记 · 只读","離線 · 最近的筆記 · 唯讀","オフライン · 最近のノート · 読み取り専用"]
+    case .workspaceOfflineReaderClose: return ["Close","关闭","關閉","閉じる"]
+    case .workspaceOfflineAttachmentUnavailable: return ["Attachment unavailable offline","离线时附件不可用","離線時附件無法使用","オフラインでは添付ファイルを利用できません"]
     case .workspaceFindRecoveredOriginal: return ["Find this original later in Account → Recover unsaved uploads, or save it as a note now.","之后可在「账号 → 恢复未保存的上传」中找到此原文，或现在就将其保存为笔记。","之後可在「帳號 → 復原未儲存的上傳」中找到此原文，或立即將其儲存為筆記。","この元データは後で「アカウント → 未保存のアップロードを復元」から見つけられます。または今すぐノートとして保存してください。"]
     case .workspaceAudioStaysInTab: return ["Original audio stays in this tab.","原始音频保留在此标签页。","原始音訊保留在此分頁。","元の音声はこのタブに残っています。"]
     case .workspaceTrySendingAgain: return ["Try sending again","重试发送","重試傳送","再送信"]
@@ -11588,7 +11629,7 @@ enum InterfaceMessage: CaseIterable {
     case .contactRestoreConfirm: return ["Restore this earlier version? A new version will be saved and the current wording stays in history.","恢复到这个旧版本？会保存为一个新版本，当前内容仍保留在历史里。","恢復到這個舊版本？會儲存為新版本，目前內容仍保留在歷史裡。","この以前の版に戻しますか？新しい版として保存され、現在の内容も履歴に残ります。"]
     case .contactEarlier: return ["Earlier version","更早的版本","更早的版本","以前の版"]
     case .contactSavedChat: return ["Saved from chat","在对话中保存","在對話中儲存","チャットから保存"]
-    case .contactSavedPeople: return ["Saved in People","在 People 中保存","在 People 中儲存","People で保存"]
+    case .contactSavedPeople: return ["Saved in People","在人物中保存","在人物中儲存","人物に保存"]
     case .contactMemoryFull: return ["Shorten this memory to 8,000 characters to save.","请将记忆缩短到 8,000 字符以内再保存。","請將記憶縮短至 8,000 字元以內再儲存。","8,000 文字以内にしてください。"]
     case .contactNotes: return ["Notes","备注","備註","メモ"]
     case .contactMore: return ["More details","更多资料","更多資料","詳細"]
@@ -11652,6 +11693,9 @@ enum InterfaceMessage: CaseIterable {
     case .collectionsUnrated: return ["Unrated","未评分","未評分","未評価"]
     case .collectionsFilmTitle: return ["Film title","电影标题","電影標題","映画タイトル"]
     case .collectionsImpression: return ["Impression","观后感","觀後感","感想"]
+    case .collectionsFieldTogether: return ["Together","一起","一起","一緒に"]
+    case .collectionsFieldRating: return ["Your rating (1–5)","你的评分（1–5）","你的評分（1–5）","あなたの評価（1–5）"]
+    case .collectionsFieldBookImpression: return ["Impression","读后感","讀後感","感想"]
     case .collectionsImpressionPlaceholder: return ["What stayed with you?","什么让你印象深刻？","什麼讓你印象深刻？","心に残ったことは？"]
     case .collectionsCoverAutoHint: return ["Auto keeps the current cover or uses an image from a linked note when available.","自动 会保留当前封面，或在可用时使用关联笔记中的图片。","自動 會保留目前封面，或在可用時使用關聯筆記中的圖片。","自動では現在の表紙を保持するか、利用可能な場合はリンクされたノートの画像を使用します。"]
     case .collectionsEditEntry: return ["Edit entry","编辑条目","編輯項目","項目を編集"]

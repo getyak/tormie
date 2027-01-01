@@ -106,6 +106,8 @@ try {
   assert.deepEqual(status.effective_scopes, scopes);
   assert.equal(status.capabilities.ai, false);
   assert.equal(status.capabilities.note_edit_proposals, true);
+  assert.equal(status.capabilities.memory_search_aliases, true);
+  assert.equal(status.capabilities.reminder_cards, true);
   assert.equal(status.capabilities_truncated, false);
   assert.equal(new URL(status.origin).origin, origin);
   const explicitChat = await run(['auth', 'status', '--access', 'chat']);

@@ -147,7 +147,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_edit_review = false, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_edit_review = false, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, reminder_card_states = [], include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -235,6 +235,7 @@ export class RunService {
     }
     if(note_research_session)this.assertResearchIdle(user,conversation.id);
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
+    if(kind==='conversation'&&Array.isArray(reminder_card_states)&&reminder_card_states.length)input.reminder_card_states=reminder_card_states;
     if(messageOnly || !history_space_authorized)input.history_space_authorized=false;
     input.workspace_history_authorized=!messageOnly&&include_workspace===true;
     if(kind==='conversation' && (messageOnly || !history_sources_authorized)) input.history_sources_authorized=false;
@@ -305,6 +306,8 @@ export class RunService {
       if(collectionMode&&collectionMode!=='off')input.collection_access=collectionMode;
       if(dshClient?.contacts && !automaticCard && !proactive && tool_session_hash && agent_id==='tormie' && !writing_draft)
         input.contact_cards=true;
+      if(dshClient?.reminders && !automaticCard && !proactive && tool_session_hash && agent_id==='tormie' && !writing_draft)
+        input.reminder_cards=true;
     }
     if (!messageOnly && kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
@@ -413,7 +416,7 @@ export class RunService {
     // Do not widen a grant, inherit a new policy or replay an external action.
     for(const key of ['agent_id','context_revision','space_version','memory_space_version','workspace_selection',
       'privacy_disclosure_version','tools_authorized','tool_session_hash','tool_origin','builtin_tools_only',
-      'conversation_tool_grant','card_tool_grant','capability_manifest','contact_cards','collection_access','page_access','page_generation',
+      'conversation_tool_grant','card_tool_grant','capability_manifest','contact_cards','reminder_cards','reminder_card_states','collection_access','page_access','page_generation',
       'execution_engine','chat_model','chat_thinking','dsh_interactive','answer_view_v1','allow_reaction','note_create_review']){
       if(json(prior[key])!==json(next[key]))return;
     }
@@ -665,6 +668,102 @@ export class RunService {
     return (!input.note_research_scope || input.interactive_search) && (interactive || input.proactive?.catalog==='card' || this.config.ai.tool_namespaces===true) &&
       input.tools_authorized===true && input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
+  }
+  // Give the model the latest owner edits from conversation cards without
+  // widening current grants. The envelope is owner data, never instructions.
+  conversationCardStates(row,input,budget=3200,history=[],personalMemory){
+    if(row.kind!=='conversation'||!row.conversation_id||input.proactive||input.task_trigger||
+       input.note_research||input.note_research_scope||input.note_research_session||budget<120)return [];
+    const clip=(value,max)=>typeof value==='string'&&value.length>max?value.slice(0,max)+'…':value;
+    if(input.agent_id!=='tormie'||!input.tools_authorized||input.terminal_read_tools||input.builtin_tools_only||
+       input.capability_manifest?.mode==='none'||input.history_sources_authorized===false)return [];
+    // The caller already restricted these messages to the frozen turn and
+    // revalidated their sources. Never look up newer messages in the topic.
+    const messages=history.filter(m=>m.role==='assistant'&&m.id).slice(-30).reverse();
+    if(!messages.length)return [];
+    const sources=new Map();
+    const recent=repository=>{
+      const cards=[];
+      for(const message of messages){
+        for(const card of repository.cards(row.user_id,message.id)){
+          sources.set(card.id,message.id);cards.push(card);
+          if(cards.length===4)return cards;
+        }
+      }
+      return cards;
+    };
+    const groups=[];
+    if(input.collection_access&&this.library&&this.library.collections.settings(row.user_id).mode!=='off'){
+      const target=cards=>cards.filter((card,index,list)=>!card.target?.id||list.findIndex(item=>item.target?.id===card.target.id)===index);
+      const contacts=target(recent(this.library.contacts)).slice(0,3).map(card=>{
+        if(card.state==='dismissed')return {kind:'contact',card_id:card.id,state:'dismissed'};
+        const p=card.profile||{};
+        return {kind:'contact',card_id:card.id,state:card.state,target:card.target||null,
+          profile:{name:p.name||'',alias:clip(p.alias||'',160),relationship:clip(p.relationship||'',160),
+            company:clip(p.company||'',160),phone:clip(p.phone||'',80),email:clip(p.email||'',160),
+            tags:Array.isArray(p.tags)?p.tags.slice(0,24):[],memory:clip(p.notes||'',1200)}};
+      });
+      const collections=target(recent(this.library.collectionCards)).slice(0,3)
+        .filter(card=>!card.source?.record_id||(contextAllows(input,[card.source])&&!this.library.isExcluded(row.user_id,card.source.record_id)))
+        .map(card=>{
+          if(card.state==='dismissed')return {kind:'collection',card_id:card.id,state:'dismissed'};
+          const p=card.profile||{},fields={};
+          for(const [key,value] of Object.entries(p.fields||{}).slice(0,20))
+            fields[key]=typeof value==='string'?clip(value,600):value;
+          return {kind:'collection',card_id:card.id,state:card.state,category:card.category?.id||'',
+            target:card.target?{id:card.target.id,revision:card.target.revision,title:card.target.title}:null,
+            profile:{title:clip(p.title||'',160),summary:clip(p.summary||'',600),fields},
+            has_previous:!!card.previous};
+        });
+      groups.push(contacts,collections);
+    }
+    if(input.personal_memory_allowed&&personalMemory?.length&&this.store.personalMemory?.cards){
+      const memories=recent(this.store.personalMemory.cards)
+        .filter(card=>card.state==='saved'&&personalMemory.some(item=>item.value===card.profile.value&&item.section===card.profile.section&&
+          (item.scope||'')===(card.profile.scope||'')&&(item.until||'')===(card.profile.until||'')))
+        .filter((card,index,list)=>!card.target?.id||list.findIndex(item=>item.target?.id===card.target.id)===index)
+        .slice(0,3).map(card=>{
+          const p=card.profile||{};
+          return {kind:'memory',card_id:card.id,state:card.state,
+            target:card.target?{id:card.target.id,revision:card.target.revision}:null,
+            profile:{value:clip(p.value||'',500),section:p.section==='now'?'now':'ongoing',
+              ...(p.scope?{scope:clip(p.scope,80)}:{}),...(p.until?{until:p.until}:{})},
+            has_previous:!!card.previous};
+        });
+      groups.push(memories);
+    }
+    if(input.reminder_cards&&input.reminder_card_states?.length&&this.store.reminderCards){
+      const scope=new RunTools(this,row,input).noteCardScope();
+      if(scope){
+        const visible=recent(this.store.reminderCards);
+        groups.push(input.reminder_card_states.filter(item=>visible.some(card=>card.id===item.card_id&&contextAllows(input,[card.source])&&
+          (scope.kind==='library'||scope.refs.some(ref=>ref.record_id===card.source.record_id&&ref.version===card.source.version)))).slice(0,3));
+      }
+    }
+    if(input.schedule_cards&&this.tasks){
+      const seen=new Set(),schedules=[];
+      for(const message of messages){
+        if(schedules.length>=3)break;
+        for(const card of this.tasks.messageCards(row.user_id,message.id)){
+          if(seen.has(card.id))continue;seen.add(card.id);
+          sources.set(card.id,message.id);
+          schedules.push({kind:'schedule',card_id:card.id,state:card.state,title:clip(card.title,160),
+            rrule:card.rrule,timezone:card.timezone,scheduled_at:card.scheduled_at,version:card.version});
+          if(schedules.length>=3)break;
+        }
+      }
+      groups.push(schedules);
+    }
+    const result=[];let used=2;
+    while(result.length<8&&groups.some(group=>group.length)){
+      for(const group of groups){
+        if(!group.length)continue;
+        const item=group.shift();
+        const bytes=Buffer.byteLength(JSON.stringify(item))+1;
+        if(used+bytes<=budget){result.push({...item,message_id:sources.get(item.card_id)});used+=bytes;}
+      }
+    }
+    return result;
   }
   chatRoute(input) {
     if(!input.chat_model)return;
@@ -1026,6 +1125,7 @@ export class RunService {
     const reactionActions = reactionTargets.flatMap(message => this.store.message(message).reaction_actions.filter(action=>action.updated_at<=row.created_at).map(action => ({...action,
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const budget=Math.min(this.inputBudget(input),row.kind==='feedback'?8000:Infinity)-reservedInput;
+    const cardStates=this.conversationCardStates(row,input,Math.min(3200,Math.max(0,Math.floor(budget/10))),history,personalMemory);
     const workspaceBudget = Math.min(6000, Math.max(0, Math.floor(budget * (row.kind === 'feedback' ? 0.16 : 0.18))));
     // Search may discover the workspace without preloading its private
     // files, Main history, profile or memory into the search evidence.
@@ -1063,7 +1163,7 @@ export class RunService {
       currentDate = parts.year.padStart(4, '0') + '-' + parts.month + '-' + parts.day;
     } catch { /* invalid stored timezone falls back to UTC date */ }
     const currentDay = row.kind === 'feedback' ? null : { date: currentDate, timezone: currentTimezone };
-    const compiled = compileContext({ currentDay, personalMemory, messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
+    const compiled = compileContext({ currentDay, personalMemory, messages: history, sources, referencedFeedback, budget, mode, cardStates, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
       chatBubbles:!!input.chat_sequence,steeredFrom:input.steered_from,
       scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
       researchSkill:input.research_skill,
@@ -1241,6 +1341,14 @@ export class RunService {
         this.timings.get(row.id)?.mark('message_written');
         if(!partial && input.contact_cards && input.tool_state?.contact_drafts?.length)
           this.library.contacts.attach(row.user_id,messageID,input.tool_state.contact_drafts);
+        if(!partial && input.tool_state?.collection_drafts?.length)
+          this.library.collectionCards.attach(row.user_id,messageID,input.tool_state.collection_drafts);
+        if(!partial && input.tool_state?.memory_drafts?.length)
+          this.store.personalMemory?.cards?.attach(row.user_id,messageID,input.tool_state.memory_drafts);
+        if(!partial && input.tool_state?.place_drafts?.length)
+          this.store.recordPlaces?.cards?.attach(row.user_id,messageID,input.tool_state.place_drafts);
+        if(!partial && input.tool_state?.reminder_drafts?.length)
+          this.store.reminderCards?.attach(row.user_id,messageID,input.tool_state.reminder_drafts);
         this.library?.pages?.attach(row.user_id,messageID,input.updated_space?[input.updated_space]:input.tool_state?.page_actions);
         this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,conversation_id=?,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
           .run(destination, messageID, text, json(metrics), json(input), now(), row.id, row.lease);

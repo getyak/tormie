@@ -60,6 +60,25 @@ test('list keyword search resolves relative time clues, capture scope and litera
     error => error.status === 400 && error.code === 'invalid_record_timezone');
 });
 
+test('list keyword search falls back to explicit date text when no notes were captured that day', t => {
+  const f = fixture(t);
+  const fixedNow = Date.parse('2026-12-31T12:00:00Z');
+  const planned = f.add('计划在 2026-11-11 露营。', { captured_at: '2026-12-31T10:00:00Z' });
+  const other = f.add('计划在 2026-11-11 聚餐。', { captured_at: '2026-12-31T10:00:00Z' });
+  const captured = f.add('当天写的露营记录。', { captured_at: '2026-11-10T10:00:00Z' });
+  const primary = f.store.listRecords(f.user.id, { q: '2026-11-10 露营', match: 'keywords', timezone: 'UTC' }, { now: fixedNow });
+  assert.deepEqual(primary.records.map(record => record.id), [captured.id]);
+  assert.equal(primary.time_clue_fallback, undefined);
+  const fallback = f.store.listRecords(f.user.id, { q: '2026-11-11 露营', match: 'keywords', timezone: 'UTC' }, { now: fixedNow });
+  assert.deepEqual(fallback.records.map(record => record.id), [planned.id]);
+  assert.equal(fallback.time_clue_fallback, 'content_date');
+  assert.equal(fallback.records.some(record => record.id === other.id), false);
+  assert.equal(fallback.capture_scope, undefined);
+  const empty = f.store.listRecords(f.user.id, { q: '2026-11-11 滑雪', match: 'keywords', timezone: 'UTC' }, { now: fixedNow });
+  assert.deepEqual(empty.records, []);
+  assert.equal(empty.time_clue_fallback, undefined);
+});
+
 test('CardTools auto and hybrid search combine relative time clues with content and concept fallback', t => {
   const f = fixture(t);
   const now = Date.now();
@@ -107,4 +126,25 @@ test('Agent card search defaults relative time and calendar dates to the run tim
   assert.ok(relative.items.some(item => item.ref.record_id === recent.id));
   const day = f.run('tormie_notes_on_date', { date: '2026-12-31' }, { contextTimeZone: 'Asia/Shanghai' });
   assert.equal(day.resolved_bounds.timezone, 'Asia/Shanghai');
+});
+
+test('Agent card search falls back to explicit date text when no note was captured that day', t => {
+  const f = fixture(t);
+  const planned = f.add('计划在 2026-11-11 露营。', { captured_at: '2026-12-31T10:00:00Z' });
+  const other = f.add('计划在 2026-11-11 聚餐。', { captured_at: '2026-12-31T10:00:00Z' });
+  const captured = f.add('当天写的露营记录。', { captured_at: '2026-11-10T10:00:00Z' });
+  const primary = f.run('tormie_notes_search', { query: '2026-11-10 露营', mode: 'auto', filters: { timezone: 'UTC' } });
+  assert.deepEqual(primary.items.map(item => item.ref.record_id), [captured.id]);
+  assert.equal(primary.resolved_bounds.gte, '2026-11-10T00:00:00.000Z');
+  assert.equal(primary.time_clue_fallback, undefined);
+  const fallback = f.run('tormie_notes_search', { query: '2026-11-11 露营', mode: 'auto', filters: { timezone: 'UTC' } });
+  assert.ok(fallback.items.some(item => item.ref.record_id === planned.id));
+  assert.equal(fallback.time_clue_fallback, 'content_date');
+  assert.equal(fallback.items.some(item => item.ref.record_id === other.id), false);
+  const empty = f.run('tormie_notes_search', { query: '2026-11-11 滑雪', mode: 'auto', filters: { timezone: 'UTC' } });
+  assert.equal(empty.items.length, 0);
+  assert.equal(empty.time_clue_fallback, undefined);
+  const literal = f.run('tormie_notes_search', { query: '2026-11-11 露营', mode: 'literal' });
+  assert.deepEqual(literal.items.map(item => item.ref.record_id), [planned.id]);
+  assert.equal(literal.time_clue_fallback, undefined);
 });

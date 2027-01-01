@@ -26,6 +26,7 @@ struct AnswerView: View {
   var onReply: ((String) async -> Bool)? = nil
   var settled = false
   @State private var changes: [String: MCPJSON] = [:]
+  @State private var expanded: [String: Bool] = [:]
   @State private var replyPending = false
   @State private var replySent = false
   private var envelope: MCPJSON { message.answerView ?? .null }
@@ -34,7 +35,7 @@ struct AnswerView: View {
   private var allowed: Bool {
     guard message.role == "assistant", envelope["version"].amount == 1,
           message.answerViewHandles.isSubset(of: Set((message.citationSources ?? []).map(\.citationKey))) else { return false }
-    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Estimate","Draft","Replies"]
+    let supported = ["Stack","Columns","Heading","Text","Disclosure","Passage","PassageList","Timeline","Chart","Choice","Range","Toggle","Checklist","Estimate","Draft","Replies","Metric","Table"]
     var seen = Set<String>()
     func valid(_ id: String, _ depth: Int) -> Bool {
       guard depth <= 16, seen.insert(id).inserted, let node = elements[id],
@@ -86,6 +87,59 @@ struct AnswerView: View {
     var seen = Set<String>()
     return (nested + groupRefs).filter { seen.insert($0).inserted }
   }
+  private func headingFont(_ level: Int) -> Font {
+    switch level {
+    case 1: return .title2.weight(.bold)
+    case 3: return .subheadline.weight(.semibold)
+    default: return .headline
+    }
+  }
+  private func exposed(_ id: String, _ node: MCPJSON) -> Binding<Bool> {
+    Binding(get: { expanded[id] ?? (node["props"]["open"] == .bool(true)) }, set: { expanded[id] = $0 })
+  }
+  @ViewBuilder private func columns(_ views: [AnyView]) -> some View {
+    if views.count == 1 {
+      views[0]
+    } else if views.count == 2 {
+      ViewThatFits(in: .horizontal) {
+        columnRow(views, minimum: 222)
+        columnStack(views)
+      }
+    } else if views.count == 3 {
+      ViewThatFits(in: .horizontal) {
+        columnRow(views, minimum: 230)
+        columnStack(views)
+      }
+    } else if views.count > 3 {
+      ViewThatFits(in: .horizontal) {
+        VStack(alignment: .leading, spacing: 12) {
+          ForEach(Array(stride(from: 0, to: views.count, by: 2)), id: \.self) { start in
+            if start + 1 < views.count {
+              columnRow([views[start], views[start + 1]], minimum: 222)
+            } else {
+              HStack(alignment: .top, spacing: 12) {
+                views[start].frame(minWidth: 222, maxWidth: .infinity, alignment: .topLeading)
+                Color.clear.frame(minWidth: 222, maxWidth: .infinity)
+              }
+            }
+          }
+        }
+        columnStack(views)
+      }
+    }
+  }
+  private func columnRow(_ views: [AnyView], minimum: CGFloat) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+      ForEach(views.indices, id: \.self) { index in
+        views[index].frame(minWidth: minimum, maxWidth: .infinity, alignment: .topLeading)
+      }
+    }
+  }
+  private func columnStack(_ views: [AnyView]) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      ForEach(views.indices, id: \.self) { index in views[index] }
+    }
+  }
   private func source(_ key: String) -> SourceReference? {
     message.citationSources?.first { $0.citationKey == envelope["refs"][key].word }
   }
@@ -99,7 +153,7 @@ struct AnswerView: View {
     guard let n, n.isFinite else { return "—" }
     return n.formatted(.number.precision(.fractionLength(0...3))) + (unit.isEmpty ? "" : " " + unit)
   }
-  @ViewBuilder private func passage(_ key: String, timeline: Bool) -> some View {
+  @ViewBuilder private func passage(_ key: String, timeline: Bool, label: String = "") -> some View {
     if let ref = source(key) {
       Button { onSource(ref) } label: {
         HStack(alignment: .top, spacing: 12) {
@@ -110,6 +164,9 @@ struct AnswerView: View {
             }.padding(.top,6)
           }
           VStack(alignment:.leading,spacing: 7) {
+            if !label.isEmpty {
+              Text(verbatim: label).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+            }
             HStack(spacing: 7) {
               if let time = date(key) { Text(time, format: .dateTime.year().month(.abbreviated).day().locale(Locale(identifier: language.rawValue))) }
               if ref.coordinate == "derived_transcript" {
@@ -140,6 +197,78 @@ struct AnswerView: View {
         }.font(.subheadline).accessibilityElement(children:.combine)
       }
       Text(language.text(.viewBasis)).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+  private func cellText(_ item: MCPJSON) -> String {
+    switch item {
+    case .string(let value): return value
+    case .number(let value): return value.formatted(.number.precision(.fractionLength(0...3)))
+    default: return ""
+    }
+  }
+  private func metric(_ p: MCPJSON) -> some View {
+    VStack(alignment:.leading,spacing:2) {
+      Text(p["label"].word).font(.caption).foregroundStyle(.secondary)
+      Text(verbatim:p["value"].word.isEmpty ? formatted(p["value"].amount, "") : p["value"].word)
+        .font(.title2.weight(.semibold)).foregroundStyle(liveGreen).monospacedDigit()
+      if !p["note"].word.isEmpty {
+        Text(p["note"].word).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+      }
+    }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
+      .background(liveGreen.opacity(0.075),in:RoundedRectangle(cornerRadius:14))
+  }
+  private func table(_ p: MCPJSON) -> some View {
+    let columns = p["columns"].items
+    return ScrollView(.horizontal, showsIndicators:false) {
+      VStack(alignment:.leading,spacing:0) {
+        if !p["label"].word.isEmpty {
+          Text(p["label"].word).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+        }
+        HStack(alignment:.top,spacing:0) {
+          ForEach(columns.indices,id:\.self) { index in
+            let column=columns[index]
+            Text(column["label"].word).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+              .frame(minWidth:110,maxWidth:.infinity,alignment:column["align"].word == "end" ? .trailing : .leading)
+          }
+        }.padding(.bottom,8)
+        ForEach(p["rows"].items.indices,id:\.self) { rowIndex in
+          let row=p["rows"].items[rowIndex].items
+          Divider()
+          HStack(alignment:.top,spacing:0) {
+            ForEach(columns.indices,id:\.self) { index in
+              Text(cellText(index < row.count ? row[index] : .null)).font(.subheadline)
+                .frame(minWidth:110,maxWidth:.infinity,alignment:columns[index]["align"].word == "end" ? .trailing : .leading)
+                .multilineTextAlignment(columns[index]["align"].word == "end" ? .trailing : .leading)
+            }
+          }.padding(.vertical,8)
+        }
+      }.padding(12)
+    }.background(liveGreen.opacity(0.04),in:RoundedRectangle(cornerRadius:12))
+      .overlay { RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(liveGreen.opacity(0.12)) }
+  }
+  @ViewBuilder private func checklist(_ p: MCPJSON) -> some View {
+    VStack(alignment:.leading,spacing:2) {
+      if !p["label"].word.isEmpty {
+        Text(p["label"].word).font(.caption).foregroundStyle(.secondary)
+      }
+      ForEach(Array(p["items"].items.enumerated()), id:\.offset) { _, item in
+        let binding=item["checked"]
+        let checked=state(binding) == .bool(true)
+        Button {
+          update(binding,.bool(!checked))
+        } label: {
+          HStack(alignment:.top,spacing:10) {
+            Image(systemName:checked ? "checkmark.circle.fill" : "circle")
+              .font(.body).foregroundStyle(checked ? liveGreen : .secondary).padding(.top,1)
+            Text(verbatim:item["label"].word)
+              .strikethrough(checked).foregroundStyle(checked ? .secondary : .primary)
+              .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+            Spacer(minLength:0)
+          }.frame(minHeight:44,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
+          .accessibilityLabel(item["label"].word)
+          .accessibilityAddTraits(checked ? [.isButton,.isSelected] : .isButton)
+      }
     }
   }
   private func appendDraft(_ keys:[String], correction: Bool) {
@@ -186,22 +315,47 @@ struct AnswerView: View {
     guard let node=elements[id],node["visible"] == .null || state(node["visible"]) == .bool(true) else {return AnyView(EmptyView())}
     let kind=node["type"].word, p=node["props"]
     let children=node["children"].items.map(\.word)
-    let content=ForEach(children,id:\.self) { child in render(child) }
+    let views=children.map { render($0) }
     switch kind {
     case "Columns":
-      return AnyView(LazyVGrid(columns:[GridItem(.adaptive(minimum:typeSize.isAccessibilitySize ? 350 : 200),spacing:12)],alignment:.leading,spacing:12) {content})
-    case "Stack": return AnyView(VStack(alignment:.leading,spacing:14) {content})
-    case "Disclosure": return AnyView(DisclosureGroup(p["label"].word) { VStack(alignment:.leading,spacing:12) { content } })
-    case "Heading": return AnyView(Text(verbatim:p["text"].word).font(.headline))
+      return AnyView(columns(views))
+    case "Stack":
+      return AnyView(VStack(alignment:.leading,spacing:16) {
+        ForEach(views.indices,id:\.self) { index in views[index] }
+      })
+    case "Disclosure":
+      return AnyView(DisclosureGroup(isExpanded:exposed(id,node)) {
+        VStack(alignment:.leading,spacing:12) {
+          ForEach(views.indices,id:\.self) { index in views[index] }
+        }.padding(.top,6)
+      } label: {
+        Text(verbatim:p["label"].word).font(.subheadline.weight(.semibold)).foregroundStyle(liveGreen)
+      }.tint(liveGreen))
+    case "Heading":
+      let level=Int(p["level"].amount ?? 2)
+      return AnyView(Text(verbatim:p["text"].word).font(headingFont(level)).accessibilityAddTraits(.isHeader))
     case "Text": return AnyView(Text(verbatim:p["text"].word).textSelection(.enabled))
-    case "Passage": return AnyView(passage(p["ref"].word,timeline:false))
+    case "Passage": return AnyView(passage(p["ref"].word,timeline:false,label:p["label"].word))
     case "PassageList","Timeline":
-      var keys=handles(id)
-      if kind=="Timeline" { keys.sort { (date($0) ?? .distantFuture) < (date($1) ?? .distantFuture) } }
-      return AnyView(VStack(alignment:.leading,spacing:10) {
-        ForEach(keys,id:\.self) { key in passage(key,timeline:kind=="Timeline") }
+      let rows=groups(p)
+      return AnyView(VStack(alignment:.leading,spacing:12) {
+        ForEach(rows.indices,id:\.self) { index in
+          let row=rows[index]
+          let refs=row["refs"].items.map(\.word)
+          let ordered=kind=="Timeline" ? refs.sorted { (date($0) ?? .distantFuture) < (date($1) ?? .distantFuture) } : refs
+          var seen=Set<String>()
+          let keys=ordered.filter { source($0) != nil && seen.insert($0).inserted }
+          if !keys.isEmpty {
+            VStack(alignment:.leading,spacing:8) {
+              Text(verbatim: row["label"].word).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+              ForEach(keys,id:\.self) { key in passage(key,timeline:kind=="Timeline") }
+            }
+          }
+        }
       })
     case "Chart": return AnyView(chart(p))
+    case "Metric": return AnyView(metric(p))
+    case "Table": return AnyView(table(p))
     case "Draft":
       let keys=handles(p["from"].word)
       guard !keys.isEmpty else {return AnyView(EmptyView())}
@@ -210,6 +364,7 @@ struct AnswerView: View {
         VStack(alignment:.leading) { draftButtons(keys) }
       })
     case "Replies": return AnyView(replies(p))
+    case "Checklist": return AnyView(checklist(p))
     default: return AnyView(control(kind,p))
     }
   }
@@ -281,13 +436,18 @@ struct AnswerView: View {
   }
   var body: some View {
     if allowed {
-      VStack(alignment:.leading,spacing:6) {
+      VStack(alignment:.leading,spacing:8) {
         render(spec["root"].word)
         if !spec["state"].fields.isEmpty {
           Button(language.text(.viewReset)) { changes.removeAll() }
             .buttonStyle(.plain).font(.footnote).foregroundStyle(.secondary).frame(minHeight:44).disabled(changes.isEmpty)
         }
-      }.tint(liveGreen).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading)
+      }.tint(liveGreen)
+        .padding(16)
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .background(liveGreen.opacity(0.035),in:RoundedRectangle(cornerRadius:16,style:.continuous))
+        .overlay { RoundedRectangle(cornerRadius:16,style:.continuous).strokeBorder(liveGreen.opacity(0.12)) }
+        .padding(.vertical,6)
     }
   }
 }

@@ -48,9 +48,10 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
       const keys=p.ref?[p.ref]:p.groups?groups(p).flatMap(g=>g.refs):(node.children??[]).flatMap(handles);
       return [...new Set(keys)];
     }
-    function passage(k){
+    function passage(k,label=''){
       const ref=source(k);
       const card=button('',()=>onSource(ref,card),'av-note');
+      if(label)card.append(make('span','av-passage-label',label));
       const info=[time(k)?date.format(time(k)):null,ref.coordinate==='derived_transcript'?t('transcript'):null].filter(Boolean);
       if(info.length)card.append(make('span','av-date',info.join(' · ')));
       card.append(make('span','av-quote',ref.quote));
@@ -64,15 +65,24 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
       if(seen.has(id)||depth>16||!Object.hasOwn(elements,id))throw Error('Invalid tree');
       seen.add(id);
       const node=elements[id],{type,props:p}=node;
-      const el=make(type==='Disclosure'?'details':'div','av-'+type.toLowerCase());
+      const level=type==='Heading'?p.level??2:0;
+      const el=make(type==='Disclosure'?'details':type==='Heading'?['h2','h3','h4'][level-1]:type==='Checklist'?'fieldset':'div','av-'+type.toLowerCase());
+      if(type==='Heading')el.dataset.level=String(level);
+      if(type==='Columns')el.dataset.count=String(Math.min(4,node.children.length));
+      if(type==='Disclosure'&&p.open)el.open=true;
       if(node.visible)updates.push(()=>{el.hidden=!visible(node);});
       switch(type){
-        case 'Stack': case 'Columns': case 'Disclosure':
-          if(type==='Disclosure')el.append(make('summary','',p.label));
+        case 'Stack': case 'Columns':
           for(const child of node.children)el.append(build(child,depth+1));
           break;
+        case 'Disclosure': {
+          el.append(make('summary','',p.label));
+          const body=make('div','av-disclosure-body');
+          for(const child of node.children)body.append(build(child,depth+1));
+          el.append(body);break;
+        }
         case 'Text': case 'Heading': el.textContent=p.text;break;
-        case 'Passage': el.append(passage(p.ref));break;
+        case 'Passage': el.append(passage(p.ref,p.label));break;
         case 'Timeline': case 'PassageList': case 'Chart': {
           let previous;
           updates.push(()=>{
@@ -90,11 +100,47 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
               }
               el.append(make('span','av-hint',t('basis')));
             }else{
-              const keys=handles(id);
-              if(type==='Timeline')keys.sort((a,b)=>(time(a)||Infinity)-(time(b)||Infinity));
-              el.replaceChildren(...keys.map(passage));
+              const seenKeys=new Set(),sections=[];
+              for(const group of groups(p)){
+                const keys=[...new Set(group.refs)].filter(k=>!seenKeys.has(k));
+                keys.forEach(k=>seenKeys.add(k));
+                if(type==='Timeline')keys.sort((a,b)=>(time(a)||Infinity)-(time(b)||Infinity));
+                if(!keys.length)continue;
+                const section=make('div','av-group');
+                section.append(make('span','av-group-label',group.label));
+                const notes=make('div','av-group-notes');
+                for(const k of keys)notes.append(passage(k));
+                section.append(notes);sections.push(section);
+              }
+              el.replaceChildren(...sections);
             }
           });break;
+        }
+        case 'Metric':{
+          el.append(make('span','av-caption',p.label),make('strong','av-metric-value',typeof p.value==='number'?format.format(p.value):String(p.value)));
+          if(p.note)el.append(make('span','av-hint',p.note));
+          break;
+        }
+        case 'Table':{
+          const wrap=make('div','av-tablewrap'),table=make('table','av-table');
+          if(p.label)table.append(make('caption','av-caption',p.label));
+          const head=make('thead'),headRow=make('tr');
+          for(const column of p.columns){
+            const cell=make('th','',column.label);cell.scope='col';if(column.align==='end')cell.dataset.align='end';
+            headRow.append(cell);
+          }
+          head.append(headRow);table.append(head);
+          const body=make('tbody');
+          for(const row of p.rows){
+            const tr=make('tr');
+            for(const [index,value] of row.entries()){
+              const column=p.columns[index],cell=make('td','',typeof value==='number'?format.format(value):String(value));
+              if(column.align==='end'||typeof value==='number')cell.dataset.align='end';
+              tr.append(cell);
+            }
+            body.append(tr);
+          }
+          table.append(body);wrap.append(table);el.append(wrap);break;
         }
         case 'Choice':{
           const options=make('div','av-options');
@@ -104,6 +150,17 @@ export function renderAnswerView(message,{onSource,onDraft,onOption,answered=fal
             const control=button(option.label,()=>write(p.value,option.id),'av-option');
             updates.push(()=>control.setAttribute('aria-pressed',String(read(p.value)===option.id)));
             options.append(control);
+          }
+          break;
+        }
+        case 'Checklist':{
+          if(p.label)el.append(make('legend','av-caption',p.label));
+          for(const item of p.items){
+            const row=make('label','av-check'),input=make('input'),text=make('span','',item.label);
+            input.type='checkbox';
+            updates.push(()=>{input.checked=read(item.checked)===true;});
+            input.onchange=()=>write(item.checked,input.checked);
+            row.append(input,text);el.append(row);
           }
           break;
         }

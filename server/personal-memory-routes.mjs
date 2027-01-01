@@ -41,6 +41,16 @@ export async function personalMemoryRoute(memory,request,response,{session,path,
       ?{schema:view.schema,revision:view.revision,unchanged:true}:view);
   }
   if(session.kind!=='session')fail(403,'session_required','Open Memory in your signed-in Library.');
+  if(method==='POST'&&path.startsWith('/personal-memory/cards/')){
+    const action=path.slice('/personal-memory/cards/'.length);
+    if(!['save','dismiss','undo'].includes(action))fail(404,'not_found','Unknown Memory card action.');
+    const input=await data(request,16000);
+    const current=reauth();
+    if(current.user_id!==user||current.kind!=='session')fail(403,'session_required','Sign in again.');
+    const idempotency=request.headers['idempotency-key'];
+    if(typeof idempotency!=='string'||!/^[\x21-\x7e]{1,200}$/.test(idempotency))fail(400,'idempotency_required','Use a stable Idempotency-Key for this Memory decision.');
+    return json(response,200,memory.cards.decide(user,action,input,idempotency));
+  }
   if(method==='GET'&&path==='/personal-memory')return json(response,200,memory.inspect(user));
   if(method==='GET'&&path.startsWith('/personal-memory/'))return json(response,200,memory.detail(user,path.slice('/personal-memory/'.length)));
   if(method!=='POST'||path!=='/personal-memory')fail(404,'not_found','Unknown Memory operation.');

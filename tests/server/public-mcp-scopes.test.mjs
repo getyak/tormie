@@ -4,6 +4,8 @@ import test from 'node:test';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {createPublicMcp} from '../../packages/public-cli/mcp.mjs';
+import {withLocalTimeZone} from '../../packages/mcp/knowledge-tools.mjs';
+import {localTimeZone} from '../../apps/web/retrieval-time.mjs';
 
 const id = '616691e2-aa7b-46b4-9f23-49a02920c317';
 const other = '73938b68-7ac2-40af-b95f-da8c4c2efb7f';
@@ -129,6 +131,21 @@ test('Memory search falls back to shared local concepts only when direct matchin
   assert.equal((await call('tormie_memory_search', {query: 'budgeting coffee'})).structuredContent.total, 0);
   const direct = (await call('tormie_memory_search', {query: '预算'})).structuredContent;
   assert.deepEqual(direct.items.map(item => item.id), ['budget']);
+});
+
+test('MCP retrieval tools attach the local IANA timezone only when the caller omitted one', async t => {
+  const zone = localTimeZone();
+  assert.deepEqual(withLocalTimeZone('tormie_notes_search', {query: '昨天 预算'}), {query: '昨天 预算', filters: {timezone: zone}});
+  assert.deepEqual(withLocalTimeZone('tormie_notes_search', {query: '昨天', filters: {tags: ['#a']}}), {query: '昨天', filters: {tags: ['#a'], timezone: zone}});
+  const explicit = {query: '昨天', filters: {timezone: 'Asia/Tokyo'}};
+  assert.equal(withLocalTimeZone('tormie_notes_search', explicit), explicit);
+  assert.deepEqual(withLocalTimeZone('tormie_conversations_search', {query: '昨天'}), {query: '昨天', timezone: zone});
+  assert.deepEqual(withLocalTimeZone('tormie_library_recall', {question: '昨天'}), {question: '昨天', timezone: zone});
+  assert.deepEqual(withLocalTimeZone('tormie_notes_on_date', {date: '2026-12-25'}), {date: '2026-12-25', timezone: zone});
+  const {state, call, calls} = await connect(t, ['records:read'], grant);
+  state.result = {result: {items: []}};
+  await call('tormie_notes_search', {query: '昨天 预算'});
+  assert.deepEqual(calls.at(-1).body.arguments.filters, {timezone: zone});
 });
 
 test('Memory search delegates People alias matching to a supporting service without exposing its directory', async t => {
