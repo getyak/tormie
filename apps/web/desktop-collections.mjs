@@ -589,6 +589,9 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       case 'legacy':return onLegacy(items[i]);
       case 'item':{
         const item=items[i];
+        // A legacy qualifier and name are individually allowed up to 160
+        // characters. Use the original Library route if read can't take both.
+        if(item.category==='person'&&item.legacy_id&&item.title.length>160)return onLegacy(item);
         if(item.category==='book'&&item.legacy_id&&item.count===1&&!types.find(t=>t.id===item.category)?.template)return onLegacy(item);
         previousOffset=offset;previousScroll=root.scrollTop;
         container.dataset.previous=category;

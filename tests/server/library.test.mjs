@@ -579,6 +579,19 @@ test('non-retryable organization refusals stop without resubmitting the note', a
   assert.equal(calls,1);
 });
 
+test('a People card opens its own spelling when both simplified and traditional names exist', t => {
+  const {library,user} = fixture(t);
+  const add = title => library.collections.write(user,'put',{
+    category:'person',title,summary:title+'的记录',fields_json:'{}'
+  },'owner');
+  const read = title => library.collections.browse(user,{category:'person',title},library.collections.types(user),'owner')
+    .items.map(item=>item.title);
+  add('陳明');
+  assert.deepEqual(read('陈明'),['陳明']);
+  add('陈明');
+  for (const name of ['陳明','陈明']) assert.deepEqual(read(name),[name]);
+});
+
 test('the same person and cited version stay a single reviewable entry, including after a profile save', async t => {
   const {library,user} = fixture(t);
   const [entry] = (await organize(library,user,juliet)).entries;

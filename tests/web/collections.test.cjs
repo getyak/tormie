@@ -260,5 +260,14 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   assert.equal(await p.getByText('Checking your notes…').count(),0);
   resume();
   await p.unrouteAll({behavior:'wait'});
+  // Older names and qualifiers can each meet their own limit but together
+  // exceed the collection reader's title limit. Still open the cited entry.
+  const qualifier='摄影工作坊'.repeat(32);
+  await note(qualifier+'的周岚在调试镜头。',{type:'person.observation',primary:{type:'person',name:'周岚',qualifier},
+    evidence_kind:'observation',summary:'周岚在调试镜头',fields:{observation:'在调试镜头'}});
+  await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
+  await tab.click();
+  await p.locator('.cl-card').filter({hasText:'周岚'}).click();
+  await p.locator('.library-entry-detail').filter({hasText:'周岚在调试镜头'}).waitFor();
   assert.deepEqual(errors,[]);
 });

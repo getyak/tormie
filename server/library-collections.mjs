@@ -326,7 +326,11 @@ export class LibraryCollections {
       if(sort==='rating'&&a.film.stars!==b.film.stars)return (b.film.stars||0)-(a.film.stars||0);
       return (sort!=='title'&&b.events[0].occurred_at.localeCompare(a.events[0].occurred_at))||a.title.localeCompare(b.title);
     });
-    const list=title?matches[0]?.events||[]:matches;
+    // Search can fold script variants, but two distinct People cards must
+    // each open their own timeline. Keep the folded fallback for lookups.
+    const personKey=title&&category==='person'&&normalize(title);
+    const exact=personKey?matches.find(group=>normalize(group.title)===personKey):undefined;
+    const list=title?(exact||matches[0])?.events||[]:matches;
     const items=[];
     let bytes=0;
     for(const item of list.slice(offset,offset+limit)){
