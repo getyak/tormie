@@ -152,7 +152,7 @@ export class Store {
     // remain untouched. A marker commits only after a complete backfill.
     this.transaction(() => {
       if (!tagIndexExisted) this.db.exec('DELETE FROM record_tag_indexed');
-      for (const row of this.db.prepare('SELECT r.id,r.user_id,r.text,r.tags,r.meta,r.version FROM records r LEFT JOIN record_tag_indexed i ON i.record_id=r.id AND i.user_id=r.user_id WHERE r.deleted_at IS NULL AND (i.record_id IS NULL OR i.version!=r.version OR i.index_version!=1)').all()) {
+      for (const row of this.db.prepare('SELECT r.id,r.user_id,r.text,r.tags,r.meta,r.version FROM records r LEFT JOIN record_tag_indexed i ON i.record_id=r.id AND i.user_id=r.user_id WHERE r.deleted_at IS NULL AND (i.record_id IS NULL OR i.version!=r.version OR i.index_version!=2)').all()) {
         const record = { ...row, tags: parsed(row.tags), meta: parsed(row.meta) };
         this.indexTags(record);
       }
@@ -368,10 +368,11 @@ export class Store {
     const values = record.meta.source === 'flomo' ? record.tags : mergeTags(record.tags, extractTags(record.text, record.tags));
     const insert = this.db.prepare('INSERT OR IGNORE INTO record_tags VALUES(?,?,?)');
     for (const value of values) { const tag = normalizeTag(value); if (tag) insert.run(record.id, record.user_id, tag); }
-    this.db.prepare('INSERT INTO record_tag_indexed VALUES(?,?,?,1) ON CONFLICT(record_id) DO UPDATE SET user_id=excluded.user_id,version=excluded.version,index_version=1').run(record.id, record.user_id, record.version);
+    this.db.prepare('INSERT INTO record_tag_indexed VALUES(?,?,?,2) ON CONFLICT(record_id) DO UPDATE SET user_id=excluded.user_id,version=excluded.version,index_version=2').run(record.id, record.user_id, record.version);
   }
   listTags(user) {
-    const rows = this.db.prepare('SELECT t.record_id,t.tag,r.captured_at FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
+    // Citation paths are internal provenance, never personal tag navigation.
+    const rows = this.db.prepare("SELECT t.record_id,t.tag,r.captured_at FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL AND t.tag<>'#tormie-source' AND t.tag NOT LIKE '#tormie-source/%'").all(user);
     const nodes = new Map();
     for (const { record_id, tag, captured_at } of rows) {
       const parts = tag.slice(1).split('/');

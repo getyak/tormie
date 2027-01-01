@@ -635,7 +635,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  }
  async function open(kind,detail={}){
   if(host.localArchive && (kind==='agent'||kind==='conversation'))return navigate(kind,detail);
-  dismissWelcome();if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+  dismissWelcome();if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();if(kind!=='notes'&&kind!=='tags')tags.close();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
   clearExcerpts();
   dismissWelcome();
@@ -687,6 +687,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    layout.revealRail();
   }else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:detail);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){
+   if(next!=='notes'&&next!=='tags')tags.close();
    renderPage();renderNavigation();
    if(next!=='tags')layout.dismiss();
   }

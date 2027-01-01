@@ -234,6 +234,8 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await page.waitForFunction(() => document.querySelector('.share-studio [data-share]:enabled'));
   await page.keyboard.press('Escape');
   await share.waitFor({ state: 'hidden' });
+  // Search results keep media and the full original behind "Show full note".
+  await card(voice).getByRole('button', { name: 'Show full note', exact: true }).click();
   const play = card(voice).getByRole('button', { name: 'Play original audio', exact: true });
   await play.click();
   try {
@@ -247,6 +249,7 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
     throw error;
   }
   assert.ok(audioReads.length > 0);
+  await card(pictured).getByRole('button', { name: 'Show full note', exact: true }).click();
   await card(pictured).getByRole('group', { name: 'Note photo', exact: true }).getByRole('button').click();
   const viewer = page.getByRole('dialog', { name: 'Note photos', exact: true });
   const image = viewer.getByRole('img', { name: photo.filename, exact: true });

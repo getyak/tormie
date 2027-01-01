@@ -100,11 +100,16 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,a
   // navigation starting point on this note instead of the removed item at the document end.
   if(event.key==='Tab'){const entrance=anchor;if(entrance?.isConnected)entrance.focus({preventScroll:true});close();return;}
  }
+ const actionHints={discuss:'card.hintDiscuss',reference:'card.hintReference',related:'card.hintRelated',explore:'card.hintExplore'};
  function item([action,key,symbol]){
   const label=t(key);
   const button=document.createElement('button');button.type='button';button.role='menuitem';button.tabIndex=-1;button.dataset.cardAction=action;button.setAttribute('aria-label',label);
   const image=document.createElement('span');image.className='card-menu-icon';image.setAttribute('aria-hidden','true');image.innerHTML=icon(symbol,17);
-  const text=document.createElement('span');text.textContent=label;button.append(image,text);
+  const copy=document.createElement('span');copy.className='card-menu-copy';
+  const text=document.createElement('span');text.textContent=label;copy.append(text);
+  const hintKey=actionHints[action];
+  if(hintKey){const hint=document.createElement('small');hint.className='card-menu-hint';hint.textContent=t(hintKey);copy.append(hint);}
+  button.append(image,copy);
   const unavailableReason=unavailable(action,record);if(unavailableReason){button.disabled=true;button.title=unavailableReason;}
   if(action==='delete'){
    button.classList.add('card-menu-danger');

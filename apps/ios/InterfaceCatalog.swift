@@ -493,6 +493,16 @@ enum InterfaceMessage: CaseIterable {
   case notesSearching
   case notesUnavailable
   case notesResults
+  case notesExpandOriginal
+  case notesCollapseOriginal
+  case notesSearchHits
+  case notesSearchHitOne
+  case notesSearchResultCount
+  case notesSearchResultOne
+  case notesOriginalRecording
+  case notesHitPosition
+  case notesPreviousHit
+  case notesNextHit
   case notesLoading
   case notesLoadingMore
   case notesEmpty
@@ -1299,6 +1309,10 @@ enum InterfaceMessage: CaseIterable {
   case cardShare
   case cardEdit
   case cardDiscuss
+  case cardHintDiscuss
+  case cardHintReference
+  case cardHintRelated
+  case cardHintExplore
   case cardReference
   case cardAddToDraft
   case cardAskAgent
@@ -6738,6 +6752,16 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearching: return ["Searching notes…","正在搜索笔记…","正在搜尋筆記…","ノートを検索中…"]
     case .notesUnavailable: return ["Search unavailable","暂时无法搜索","暫時無法搜尋","検索を利用できません"]
     case .notesResults: return ["Search results","搜索结果","搜尋結果","検索結果"]
+    case .notesExpandOriginal: return ["Show full note","展开原文","展開原文","全文を表示"]
+    case .notesCollapseOriginal: return ["Collapse note","收起原文","收起原文","折りたたむ"]
+    case .notesSearchHits: return ["{count} matches","命中 {count} 处","命中 {count} 處","{count} 件一致"]
+    case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
+    case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
+    case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
+    case .notesOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
+    case .notesHitPosition: return ["Match {index} of {count}","第 {index}/{count} 处","第 {index}/{count} 處","{count} 件中 {index} 件目"]
+    case .notesPreviousHit: return ["Previous match","上一处","上一處","前の一致"]
+    case .notesNextHit: return ["Next match","下一处","下一處","次の一致"]
     case .notesLoading: return ["Loading notes…","正在加载笔记…","正在載入筆記…","ノートを読み込み中…"]
     case .notesLoadingMore: return ["Loading more notes…","正在加载更多笔记…","正在載入更多筆記…","さらに読み込み中…"]
     case .notesEmpty: return ["No matching notes.","没有符合条件的笔记。","沒有符合條件的筆記。","該当するノートはありません。"]
@@ -7544,6 +7568,10 @@ enum InterfaceMessage: CaseIterable {
     case .cardShare: return ["Share","分享","分享","共有"]
     case .cardEdit: return ["Edit","编辑","編輯","編集"]
     case .cardDiscuss: return ["Discuss","讨论","討論","話し合う"]
+    case .cardHintDiscuss: return ["Open this note's discussion; nothing is sent","打开这条笔记的讨论，不会发送消息","開啟這則筆記的討論，不會傳送訊息","このノートの話し合いを開くだけ（送信しません）"]
+    case .cardHintReference: return ["Goes into the chat draft; nothing is sent","放进对话草稿，不会发送","放進對話草稿，不會傳送","チャットの下書きに入るだけで送信されません"]
+    case .cardHintRelated: return ["Existing notes related to this one","查看已有的相关笔记","查看既有的相關筆記","既存の関連ノートを見る"]
+    case .cardHintExplore: return ["Open the connections map; nothing is sent","打开关联地图，不会发送或修改","開啟關聯地圖，不會傳送或修改","つながりマップを開くだけ（送信・変更しません）"]
     case .cardReference: return ["Reference in conversation","在对话中引用","在對話中引用","会話で参照"]
     case .cardAddToDraft: return ["Add to chat draft","添加到对话草稿","新增至對話草稿","チャットの下書きに追加"]
     case .cardAskAgent: return ["Ask an Agent","询问智能体","詢問代理程式","エージェントに質問"]

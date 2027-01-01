@@ -192,7 +192,9 @@ export function contextStatus(run,t=translator('en')){
   }
   if(m.history_omitted>0)parts.push(t('chat.historyOmitted',{n:m.history_omitted}));
   if(m.paged_read_results>0)parts.push(t('chat.resultsPagedOut'));
-  if(!measured&&!parts.length&&!Number.isInteger(m.retained_turns)&&run.status!=='complete')return;
+  // Missing provider metrics are not a context failure. Keep the disclosure
+  // hidden unless there is a real measured or condensed state to report.
+  if(!measured&&!parts.length)return;
   if(!measured)details.push(t('chat.inputUsageNotReported'));
   if(m.history_compacted&&Number.isInteger(m.retained_turns)&&!m.dsh_context_window)
     details.push(t('chat.earlierMessagesRepresented',{n:m.retained_turns}));
