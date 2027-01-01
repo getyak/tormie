@@ -1348,7 +1348,9 @@
 .search-result-meta .text-button { min-height:32px; padding:0 2px; font-size:12px; }
 .search-result-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 @media (pointer:coarse), (max-width:480px) {
-  .search-result-meta .text-button { min-height:44px; }
+  .search-result-meta .text-button { min-height:44px; margin-block:-8px; }
+  .search-result-meta { margin-top:6px; }
+  :root :is(#app,#application).common-desktop-root .mac-draft-chat { width:44px; height:44px; min-width:44px; min-height:44px; }
 }
 /* A new search never shows unrelated old notes under "Searching notes…". */
 :is(#app,#application).common-desktop-root .records-list[data-pending-scope][data-search-awaiting] > * { display:none; }
