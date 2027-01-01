@@ -27,8 +27,10 @@ import Foundation
     if case .object(let view) = reading.answerView, case .object(let spec) = view["spec"],
        case .object(let nodes) = spec["elements"],
        case .object(let title) = nodes["title"], case .object(let titleProps) = title["props"],
+       case .object(let left) = nodes["left"], case .object(let leftProps) = left["props"],
        case .object(let detail) = nodes["detail"], case .object(let detailProps) = detail["props"] {
       check(titleProps["level"] == .number(1), "Heading level survives service decoding")
+      check(leftProps["label"] == .string("Draft"), "Passage source label survives service decoding")
       check(detailProps["open"] == .bool(true), "Disclosure open state survives service decoding")
     } else { check(false, "The reading page fixture must decode") }
     let checklistFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view-checklist.json")

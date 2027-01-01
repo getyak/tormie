@@ -801,5 +801,5 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     await Promise.all([load.session,sectionLoad,section==='capture'?load.capture:undefined]);
     if(!valid(token))return;
   }
-  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; window.removeEventListener('focus',refreshProfile);window.removeEventListener('online',refreshProfile);clearInterval(monitor);clearInterval(deviceMonitor);if(developerPage)window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: (detail={})=>open({...detail,refresh:true}), viewState:()=>({section}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; window.removeEventListener('focus',refreshProfile);window.removeEventListener('online',refreshProfile);clearInterval(monitor);clearInterval(deviceMonitor);if(developerPage)window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }

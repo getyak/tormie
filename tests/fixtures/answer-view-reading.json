@@ -31,7 +31,6 @@
     "spec": {
       "root": "page",
       "state": {
-        "topic": "all",
         "time": 45
       },
       "elements": {
@@ -42,11 +41,10 @@
             "title",
             "intro",
             "two",
-            "three",
+            "themes",
+            "themesLine",
             "detail",
-            "closed",
-            "filter",
-            "notes"
+            "closed"
           ]
         },
         "title": {
@@ -59,7 +57,7 @@
         "intro": {
           "type": "Text",
           "props": {
-            "text": "Three notes about the same winter evening, kept in their original words."
+            "text": "Two notes about the same winter evening, kept in their original words."
           }
         },
         "two": {
@@ -73,40 +71,28 @@
         "left": {
           "type": "Passage",
           "props": {
-            "ref": "s1"
+            "ref": "s1",
+            "label": "Draft"
           }
         },
         "right": {
           "type": "Passage",
           "props": {
-            "ref": "s2"
+            "ref": "s2",
+            "label": "Rehearsal"
           }
         },
-        "three": {
-          "type": "Columns",
-          "props": {},
-          "children": [
-            "a",
-            "b",
-            "c"
-          ]
-        },
-        "a": {
-          "type": "Text",
+        "themes": {
+          "type": "Heading",
           "props": {
-            "text": "Home"
+            "text": "Themes",
+            "level": 3
           }
         },
-        "b": {
+        "themesLine": {
           "type": "Text",
           "props": {
-            "text": "Cinema"
-          }
-        },
-        "c": {
-          "type": "Text",
-          "props": {
-            "text": "On the train"
+            "text": "Home · Cinema · On the train"
           }
         },
         "detail": {
@@ -132,7 +118,7 @@
         "basis": {
           "type": "Text",
           "props": {
-            "text": "Six hours of audio, rounded up to the next evening."
+            "text": "Six hours of audio, rounded up to the next evening. Only notes with a saved capture date count."
           }
         },
         "pace": {
@@ -168,64 +154,16 @@
         "closed": {
           "type": "Disclosure",
           "props": {
-            "label": "Original context"
+            "label": "Estimate assumptions"
           },
           "children": [
-            "small"
+            "context"
           ]
         },
-        "small": {
-          "type": "Heading",
+        "context": {
+          "type": "Text",
           "props": {
-            "text": "A minor note",
-            "level": 3
-          }
-        },
-        "filter": {
-          "type": "Choice",
-          "props": {
-            "value": {
-              "$bindState": "/topic"
-            },
-            "label": "Interview notes",
-            "options": [
-              {
-                "id": "all",
-                "label": "All"
-              },
-              {
-                "id": "early",
-                "label": "Draft"
-              },
-              {
-                "id": "later",
-                "label": "Rehearsal"
-              }
-            ]
-          }
-        },
-        "notes": {
-          "type": "PassageList",
-          "props": {
-            "groups": [
-              {
-                "id": "early",
-                "label": "Draft",
-                "refs": [
-                  "s1"
-                ]
-              },
-              {
-                "id": "later",
-                "label": "Rehearsal",
-                "refs": [
-                  "s2"
-                ]
-              }
-            ],
-            "selected": {
-              "$state": "/topic"
-            }
+            "text": "The estimate assumes one editing pass and a six-hour recording. Adjust the slider to compare evenings."
           }
         }
       }

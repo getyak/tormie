@@ -19,7 +19,9 @@ export async function packageMacCli(bundle,{binary}={}){
  const skill=join(destination,'skills/tormie-cli');
  await mkdir(skill,{recursive:true});
  // The existing bundled Node runtime and SDK serve both the app and this stdio entry.
- await buildPublicMcp(join(contents,'Resources/prototype/cli'));
+ const mcp=join(contents,'Resources/prototype/cli');
+ await buildPublicMcp(mcp);
+ await copyFile(join(root,'LICENSE'),join(mcp,'LICENSE'));
  const stagedVersion=join(destination,'.version-'+randomUUID());
  try{
   await writeFile(stagedVersion,version+'\n',{flag:'wx'});

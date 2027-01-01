@@ -18,7 +18,7 @@ const heatLevel=n=>n>=24?5:n>=12?4:n>=6?3:n>=3?2:n?1:0;
 const parse=key=>new Date(key+'T12:00:00');
 const dayRange=date=>({from:midnight(date).toISOString(),before:start(date,0,date.getDate()+1).toISOString()});
 
-export function createDesktopCalendar({root,host,data,current,signal,sidebar,onOriginal,onAsk,dismiss}){
+export function createDesktopCalendar({root,host,data,current,signal,sidebar,onOriginal,onAsk,onNotes,dismiss}){
  let t,locale,view='month',date=midnight(new Date()),sideDate=start(date),returnTo='month';
  let active=false,controller,counts,records=[],cursor,busy=false,position=0,restoreCount=0;
  const drafts=new Map(),players=new Map();
@@ -110,7 +110,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   disposePlayers();
   const day=view==='day';
   const back=day?'<div class="cal-crumb">'+(returnTo==='year'?button('back',icon('left',15)+yearLabel(date)):'')+
-   button('month',icon('left',15)+monthLabel(date))+(canAsk()?button('ask',icon('conversation',16)+t('notes.ask'),'','hidden'):'')+'</div>':'';
+   button('month',icon('left',15)+monthLabel(date))+button('open-notes',icon('records',15)+t('places.openNotes'))+(canAsk()?button('ask',icon('conversation',16)+t('notes.ask'),'','hidden'):'')+'</div>':'';
   const tabs=day?'':'<div class="cal-switch">'+['month','year'].map(v=>button(v,t('calendar.'+v),'','aria-pressed="'+(view===v)+'"')).join('')+'</div>';
   root.dataset.view=view;
   root.innerHTML='<div class="cal-page">'+back+'<header><div><h1 tabindex="-1">'+heading()+'</h1><div class="cal-summary" aria-live="polite">'+t('notes.loading')+'</div></div>'+
@@ -355,6 +355,7 @@ export function createDesktopCalendar({root,host,data,current,signal,sidebar,onO
   if(action.startsWith('month-'))return show('month',new Date(date.getFullYear(),Number(action.slice(6)),1));
   if(action==='month'||action==='year')show(action,date);
   if(action==='back')show(returnTo,date);
+  if(action==='open-notes')return onNotes?.(calendarKey(date));
   if(action==='today')show('day',new Date());
   if(action==='prev'||action==='next')shift(action==='next'?1:-1);
   if(action==='ask')question();

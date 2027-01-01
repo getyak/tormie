@@ -321,7 +321,7 @@ fn workspace_status(session: &Value, config: &Value) -> Value {
         });
     let capabilities: Map<_, _> = entries
         .by_ref()
-        .take(128)
+        .take(160)
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     let now = DateTime::<Utc>::from(SystemTime::now());
