@@ -5,8 +5,8 @@ const {randomUUID}=require('node:crypto');
 const {join}=require('node:path');
 const {workspace}=require('./helpers/workspace.cjs');
 
-async function fixture(t){
- const f=await workspace(t,{count:1,timezoneId:'America/Los_Angeles',viewport:{width:1410,height:920}});
+async function fixture(t,{viewport={width:1410,height:920},hasTouch=false}={}){
+ const f=await workspace(t,{count:1,timezoneId:'America/Los_Angeles',viewport,hasTouch});
  const {page,context,records}=f;
  await page.clock.setFixedTime(new Date('2026-12-22T20:00:00Z'));
  const base=records[0];
@@ -334,4 +334,80 @@ test('calendar day uses one lazy custom player and retires it when leaving the d
  await root.locator('.cal-crumb [data-cal=month]').click();
  await cell('2026-12-06').waitFor();
  assert.equal(await root.locator('.voice-player').count(),0);
+});
+test('Calendar month and year grids keep 44px touch cells on narrow and tablet screens', async t => {
+ for (const width of [320, 820, 1024, 1440]) {
+  const { page, root } = await fixture(t, { viewport: { width, height: 1180 }, hasTouch: true });
+  const calendarNav = page.locator('#sidebar-nav-calendar-page');
+  if (!(await calendarNav.isVisible())) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(300); }
+  await calendarNav.click();
+  await root.locator('.cal-month [data-day="2026-12-09"]').waitFor();
+  await page.waitForTimeout(200);
+  const gridSmall = selector => root.locator(selector).evaluateAll(nodes => nodes.filter(node => {
+   const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+   return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  }).map(node => {
+   const rect = node.getBoundingClientRect();
+   return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+  }).filter(item => item.width < 44 || item.height < 44));
+  assert.deepEqual(await gridSmall('.cal-month button'), [], 'month buttons are 44px at ' + width);
+  assert.equal(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'calendar has no horizontal overflow at ' + width);
+  await root.locator('[data-cal=year]').click();
+  await root.locator('.cal-year .cal-heat').first().waitFor();
+  await page.waitForTimeout(250);
+  assert.deepEqual(await gridSmall('.cal-year button'), [], 'year buttons are 44px at ' + width);
+  assert.equal(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'calendar year has no horizontal overflow at ' + width);
+ }
+});
+test('narrow phone sidebar month keeps 44px day targets and closes from the topbar', async t => {
+ const { page } = await fixture(t, { viewport: { width: 320, height: 844 }, hasTouch: true });
+ await page.locator('#sidebar-toggle').click();
+ const sidebar = page.locator('#workspace-sidebar');
+ await sidebar.locator('.month-grid button').first().waitFor();
+ const small = await sidebar.locator('.month-grid button').evaluateAll(nodes => nodes.filter(node => {
+  const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+  return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+ }).map(node => {
+  const rect = node.getBoundingClientRect();
+  return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+ }).filter(item => item.width < 44 || item.height < 44));
+ assert.deepEqual(small, [], 'sidebar month day buttons are 44px at 320');
+ assert.equal(await sidebar.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'sidebar has no horizontal overflow at 320');
+ await page.locator('#sidebar-toggle').click();
+ assert.equal(await page.evaluate(() => document.querySelector('.shell').dataset.sidebarState), 'closed', 'topbar toggle closes the full-width drawer');
+});
+test('Day view opens the day in Notes with that date filter applied', async t => {
+ const { page, root } = await fixture(t);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-month [data-day="2026-12-22"]').waitFor();
+ await root.locator('.cal-month [data-day="2026-12-22"]').click();
+ const openNotes = root.locator('[data-cal="open-notes"]');
+ await openNotes.waitFor();
+ assert.equal((await openNotes.innerText()).trim(), 'Open Notes');
+ await openNotes.click();
+ await page.locator('#sidebar-nav-records[aria-current="page"]').waitFor();
+ const chip = page.locator('[data-clear-active-date]');
+ await chip.waitFor();
+ assert.equal((await chip.innerText()).trim(), '2026-12-22');
+ await page.waitForTimeout(300);
+ const cards = await page.locator('.note-card').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => node.innerText));
+ assert.equal(cards.length, 1, 'only that day’s saved note is shown');
+ assert.match(cards[0], /翻完这个月的照片/);
+});
+
+test('Calendar day selection survives switching to Notes and back', async t => {
+ const { page, root } = await fixture(t);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-month [data-day="2026-12-22"]').waitFor();
+ await root.locator('.cal-month [data-day="2026-12-22"]').click();
+ await root.locator('.cal-entry').first().waitFor();
+ const entries = await root.locator('.cal-entry').count();
+ assert.ok(entries > 0);
+ assert.match(await root.innerText(), /翻完这个月的照片/);
+ await page.locator('#sidebar-nav-records').click();
+ await page.waitForTimeout(300);
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await root.locator('.cal-entry').first().waitFor();
+ assert.equal(await root.locator('.cal-entry').count(), entries);
+ assert.match(await root.innerText(), /翻完这个月的照片/, 'day selection is restored after returning from Notes');
 });

@@ -7,7 +7,6 @@ const noteIDs = page => page.locator('#saved-notes [data-record]').evaluateAll(n
 // ID, including when the caller already read a page before a delayed refresh.
 async function readThrough(page, count, previous = []) {
   const ids = [...previous];
-  const cards = page.locator('#saved-notes [data-record]');
   while (ids.length < count) {
     const batch = await noteIDs(page);
     const start = ids.length ? ids.indexOf(batch[0]) : 0;
@@ -15,7 +14,13 @@ async function readThrough(page, count, previous = []) {
     assert.deepEqual(batch.slice(0, ids.length - start), ids.slice(start));
     ids.push(...batch.slice(ids.length - start));
     if (ids.length >= count) break;
-    await cards.last().evaluate(node => node.scrollIntoView({block:'start'}));
+    // The next page may append between reading the IDs and scrolling. Follow the
+    // last observed row so the live locator cannot skip an entire unread batch.
+    await page.evaluate(last => {
+      const rows = document.querySelectorAll('#saved-notes [data-record]');
+      const row = rows[rows.length - 1];
+      if (row?.dataset.record === last) row.scrollIntoView({block:'start', behavior:'instant'});
+    }, batch.at(-1));
     await page.waitForFunction(last => {
       const nodes = document.querySelectorAll('#saved-notes [data-record]');
       return nodes.length && nodes[nodes.length-1].dataset.record !== last;

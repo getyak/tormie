@@ -1,6 +1,8 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
+const { join } = require('node:path');
 const { workspace } = require('./helpers/workspace.cjs');
 
 async function desktop(t, options = {}) {
@@ -726,5 +728,120 @@ test('phone Notes search Ask options keep 44px touch targets', async t => {
     assert.ok((await menu.locator('button').count()) >= 2, 'Ask options are present at ' + width);
     assert.deepEqual(small, [], 'Ask option buttons are 44px at ' + width);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Search header has no horizontal overflow at ' + width);
+  }
+});
+test('Connect iPhone pairing page follows dark appearance and keeps its copy action at 44px', async t => {
+  const { page } = await workspace(t, { signedIn: false, count: 0, viewport: { width: 320, height: 844 } });
+  const template = await readFile(join(__dirname, '../../apps/web/pair-phone.html'), 'utf8');
+  const ticket = { server: 'https://notes.example.test', code: '123456', pin: '654321', image: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', expires_at: new Date(Date.now() + 120000).toISOString() };
+  await page.setContent(template.replace('/* local invitation */ null', JSON.stringify(ticket)), { waitUntil: 'load' });
+  await page.locator('#copy').waitFor();
+  const read = () => page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const box = document.querySelector('#copy').getBoundingClientRect();
+    return { body: style('body').backgroundColor, article: style('article').backgroundColor, button: style('#copy').backgroundColor, ink: style('body').color, buttonInk: style('#copy').color, footer: style('footer').color, width: Math.round(box.width), height: Math.round(box.height), overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+  });
+  const light = await read();
+  assert.equal(light.body, 'rgb(245, 246, 240)');
+  assert.equal(light.article, 'rgb(255, 255, 255)');
+  assert.ok(light.width >= 44 && light.height >= 44, 'copy server name is 44px: ' + JSON.stringify({ width: light.width, height: light.height }));
+  assert.equal(light.overflow, false, 'pairing page has no horizontal overflow at 320px');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const dark = await read();
+  assert.equal(dark.body, 'rgb(21, 26, 22)');
+  assert.equal(dark.article, 'rgb(32, 40, 33)');
+  assert.equal(dark.button, 'rgb(38, 56, 46)');
+  assert.equal(dark.ink, 'rgb(238, 242, 234)');
+  assert.equal(dark.buttonInk, 'rgb(156, 201, 168)');
+  assert.equal(dark.footer, 'rgb(170, 182, 170)');
+  assert.ok(contrast(dark.ink, dark.body) > 10, 'pairing page dark text contrast');
+  assert.ok(contrast(dark.buttonInk, dark.button) > 4.5, 'pairing page dark button contrast');
+  assert.equal(dark.overflow, false, 'pairing page stays within 320px in dark appearance');
+});
+
+test('phone customize sidebar menu keeps 44px touch targets', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 2, viewport: { width, height: 844 }, hasTouch: true });
+    await page.locator('#sidebar-toggle').click();
+    await page.locator('#sidebar-more-toggle').click();
+    await page.locator('[data-customize-sidebar]').click();
+    await page.waitForTimeout(350);
+    const menu = page.locator('#desktop-more-menu');
+    await menu.locator('[data-reset-sidebar]').waitFor({ state: 'visible' });
+    const small = await menu.locator('button:not([hidden])').evaluateAll(nodes => nodes.filter(node => {
+      const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return !node.disabled && rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    }).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.getAttribute('aria-label') || node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 26), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'customize sidebar controls are 44px at ' + width);
+    const reset = await menu.locator('[data-reset-sidebar]').boundingBox();
+    assert.ok(reset && reset.width >= 44 && reset.height >= 44, 'Reset is 44px at ' + width + ': ' + JSON.stringify(reset));
+    assert.equal(await menu.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, 'customize sidebar menu has no horizontal overflow at ' + width);
+  }
+});
+
+test('active Notes filter chip keeps a 44px touch target on phones', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 3, viewport: { width, height: 844 }, hasTouch: true });
+    await page.locator('[data-note-filter-toggle]').click();
+    const filters = page.locator('.desktop-note-filters');
+    await filters.locator('input[type=date]').first().fill('2026-10-30');
+    await filters.locator('input[type=date]').nth(1).fill('2026-10-30');
+    await filters.locator('button[type=submit]').click();
+    const chip = page.locator('.desktop-filter-chip:not([hidden])').first();
+    await chip.waitFor();
+    const box = await chip.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44, 'filter chip is 44px at ' + width + ': ' + JSON.stringify(box));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'filtered Notes has no horizontal overflow at ' + width);
+    await chip.click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.desktop-filter-chip:not([hidden])').count(), 0, 'tapping the chip clears the date filter at ' + width);
+  }
+});
+test('pending save disclosure and actions keep 44px touch targets', async t => {
+  for (const width of [320, 390]) {
+    const fixture = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true });
+    const { page } = fixture;
+    if (await page.locator('[data-capture-rest]').isVisible().catch(() => false)) { await page.locator('[data-capture-rest]').click(); await page.waitForTimeout(250); }
+    const editor = page.getByRole('textbox', { name: 'New record', exact: true });
+    await editor.waitFor();
+    await editor.click();
+    await page.keyboard.type('Synthetic pending queue note');
+    fixture.failNextSave();
+    await page.locator('.capture-save').first().click();
+    const queue = page.locator('.desktop-pending-delivery');
+    await queue.waitFor({ state: 'visible', timeout: 5000 });
+    const summary = queue.locator('> summary');
+    const summaryBox = await summary.boundingBox();
+    assert.ok(summaryBox && summaryBox.height >= 44, 'pending summary is 44px at ' + width + ': ' + JSON.stringify(summaryBox));
+    await summary.click();
+    await page.waitForTimeout(250);
+    const buttons = await queue.locator('article button').evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.textContent || '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }));
+    assert.ok(buttons.length >= 2 && buttons.every(item => item.width >= 44 && item.height >= 44), 'pending queue actions are 44px at ' + width + ': ' + JSON.stringify(buttons));
+    assert.ok(buttons.some(item => /Retry unchanged save/i.test(item.label)), 'retry action is present');
+    assert.ok(buttons.some(item => /Download original text/i.test(item.label)), 'download action is present');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'pending queue has no horizontal overflow at ' + width);
+  }
+});
+test('Chinese Library section tabs keep 44px touch targets on narrow phones', async t => {
+  for (const width of [320, 390]) {
+    const { page } = await desktop(t, { count: 1, viewport: { width, height: 844 }, hasTouch: true, locale: 'zh-CN', capabilities: { shared_library: true, library_pages: true, note_words: true, personal_context_v1: true } });
+    if (!(await page.locator('#sidebar-more-toggle').isVisible().catch(() => false))) { await page.locator('#sidebar-toggle').click(); await page.waitForTimeout(300); }
+    await page.locator('#sidebar-nav-library').click();
+    await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+    const tabs = page.locator('.library-sections button');
+    await tabs.first().waitFor();
+    assert.ok((await tabs.allInnerTexts()).some(text => /空间|合集|记忆/.test(text)), 'Chinese Library labels are rendered at ' + width);
+    const small = await tabs.evaluateAll(nodes => nodes.filter(node => node.getClientRects().length).map(node => {
+      const rect = node.getBoundingClientRect();
+      return { label: (node.textContent || '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+    }).filter(item => item.width < 44 || item.height < 44));
+    assert.deepEqual(small, [], 'Chinese Library tabs are 44px at ' + width);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'Library has no horizontal overflow at ' + width);
   }
 });
