@@ -94,6 +94,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     else {const menu=page.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="'+kind+'"]').click();}
     await common(page).waitFor();await page.waitForFunction(()=>document.querySelector('.desktop-workspace-dialog')?.getAttribute('aria-busy')==='false');
   }
+  async function accountPage(page){
+    // Settings restores the last section, which can be Advanced or Privacy.
+    await commonPage(page,'settings');
+    await common(page).locator('#as-nav-account').click();
+    await common(page).locator('#as-nav-account[aria-current=page]').waitFor();
+  }
   const step=async(name,work)=>{let failed;await t.test(name,async()=>{try{await work();evidence.push({name,status:'passed'});}catch(error){const status=await mac.request.get(helperURL+'/api/account/status').then(r=>r.json()).catch(()=>null);failed=error;evidence.push({name,status:'failed',message:error.message,helperAccount:status?.account?{status:status.account.status,userId:status.account.userId,generation:status.account.generation,workspaceKey:status.account.workspaceKey}:null});await Promise.allSettled([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-mac.png')})]);throw error;}});if(failed)throw failed;};
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
@@ -108,7 +114,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   await step('Web avatar reaches Mac and Mac removal reaches Web',async()=>{
-    await commonPage(web,'settings');
+    await accountPage(web);
     await web.locator('#ac-edit').click();
     const png=await web.evaluate(()=>{
       const canvas=document.createElement('canvas');
@@ -121,7 +127,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const image='#accountButton .account-avatar img';
     await web.locator(image).waitFor();
     await close(web);
-    await commonPage(mac,'settings');
+    await accountPage(mac);
     await mac.locator('.as-profile img').waitFor();
     assert.equal(await mac.locator(image).getAttribute('src'),await web.locator(image).getAttribute('src'));
     await mac.locator('#ac-edit').click();
@@ -522,8 +528,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Web and Mac keep display names local while sharing Library Spaces',async()=>{
     for(const [page,name] of [[web,'Synthetic Web'],[mac,'Synthetic Mac']]){
-      await commonPage(page,'settings');
-      await page.locator('#as-nav-account[aria-current=page]').waitFor();
+      await accountPage(page);
       assert.notEqual(await page.locator('.as-profile h3').textContent(),'Synthetic Web');
       await page.locator('#ac-edit').click();
       await page.locator('.ac-name input').fill(name);
@@ -532,6 +537,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await close(page);
       assert.equal(await page.locator('#accountButton strong').textContent(),name);
       await page.locator('#sidebar-nav-library').click();
+      await page.locator('.library-sections [data-library-action=pages]').click();
       await page.locator('.spaces-heading [data-page=new]').waitFor();
       assert.equal(await page.locator('[data-library-action=projects],.desktop-panels').count(),0);
       if(page===web){
@@ -549,7 +555,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await page.locator('#sidebar-nav-records').click();
     }
     await web.locator('#sidebar-nav-library').click();
-    await web.locator('.space-card [data-page=open]').filter({hasText:'Synthetic checklist'}).click();
+    // Returning to Library now reopens the last Space directly.
+    await web.locator('.space-toolbar').filter({hasText:'Synthetic checklist'}).waitFor();
     assert.ok(await web.locator('.pg [data-check]').isChecked());
     await web.locator('#sidebar-nav-records').click();
   });
