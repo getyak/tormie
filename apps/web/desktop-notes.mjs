@@ -18,17 +18,23 @@ import {noteFilterTerms,searchSnippet} from './note-filter-terms.mjs';
 import {isInternalSourceTag} from './record-tags.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
-function snippetHTML(text,query){
+function snippetHTML(text,query,currentOffset=-1){
  const terms=noteFilterTerms(query).filter(Boolean).sort((a,b)=>b.length-a.length);
  const raw=String(text||'');
  if(!terms.length)return esc(raw);
  const pattern=new RegExp(terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');
- let markup='',offset=0;
- for(const match of raw.matchAll(pattern)){
-  if(!match[0].length)continue;
-  markup+=esc(raw.slice(offset,match.index))+'<mark class="search-hit">'+esc(match[0])+'</mark>';
-  offset=match.index+match[0].length;
+ const matches=[...raw.matchAll(pattern)].filter(match=>match[0].length);
+ let active=-1;
+ if(matches.length&&currentOffset>=0){
+  let best=Infinity;
+  matches.forEach((match,index)=>{const distance=Math.abs(match.index-currentOffset);if(distance<best){best=distance;active=index;}});
  }
+ let markup='',offset=0;
+ matches.forEach((match,index)=>{
+  const current=index===active;
+  markup+=esc(raw.slice(offset,match.index))+(current?'<mark class="search-hit search-hit-current" aria-current="true">':'<mark class="search-hit">')+esc(match[0])+'</mark>';
+  offset=match.index+match[0].length;
+ });
  return markup+esc(raw.slice(offset));
 }
 function workPreview(item){
@@ -973,7 +979,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery)}</p>`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
   const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');

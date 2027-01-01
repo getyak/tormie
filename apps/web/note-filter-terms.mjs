@@ -24,11 +24,14 @@ export function searchSnippet(text,query,{before=SNIPPET_BEFORE,after=SNIPPET_AF
   if (!hits.length) return null;
   const count = hits.length, index = ((Number(hitIndex) || 0) % count + count) % count;
   const hit = hits[index], first = hit.index, length = hit[0].length;
-  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count, index, truncated: false };
+  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count, index, currentOffset: first, truncated: false };
   let start = Math.max(0, first - before), end = Math.min(raw.length, first + length + after);
   if (start > 0 && /[\uDC00-\uDFFF]/.test(raw[start])) start--;
   if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end++;
-  return { text: (start > 0 ? '…' : '') + raw.slice(start, end).replace(/\s+/g, ' ').trim() + (end < raw.length ? '…' : ''), count, index, truncated: true };
+  const rawPrefix = raw.slice(start, first).replace(/\s+/g, ' ');
+  const leading = rawPrefix.length - rawPrefix.trimStart().length;
+  const snippetText = (start > 0 ? '…' : '') + raw.slice(start, end).replace(/\s+/g, ' ').trim() + (end < raw.length ? '…' : '');
+  return { text: snippetText, count, index, currentOffset: (start > 0 ? 1 : 0) + rawPrefix.length - leading, truncated: true };
 }
 
 export function noteFilterTerms(value) {
