@@ -25,6 +25,7 @@ import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export const MAX_ASSISTANT_BYTES=1024*1024;
+const SYNC_PAGE_BYTES = 2 * 1024 * 1024;
 
 export class Fault extends Error {
   constructor(status, code, message, retryable = false) { super(message); Object.assign(this, { status, code, retryable }); }
@@ -1383,16 +1384,25 @@ export class Store {
       LEFT JOIN records r ON c.entity='record' AND r.id=c.id AND r.user_id=c.user_id
       LEFT JOIN record_trash t ON c.operation='delete' AND r.deleted_at IS NULL
         AND t.record_id=r.id AND t.user_id=r.user_id AND t.purged_at IS NULL
-      WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?`).all(user, Number(cursor), limit + 1);
-    const page = rows.slice(0, limit);
-    return { changes: page.map(row => {
+      WHERE c.user_id=? AND c.seq>? ORDER BY c.seq LIMIT ?`).iterate(user, Number(cursor), limit + 1);
+    const changes = [];
+    let bytes = 0;
+    let hasMore = false;
+    for (const row of rows) {
+      if (changes.length >= limit) { hasMore = true; break; }
       const deleted=row.current_record_deleted_at;
       const data=deleted?{id:row.id,deleted_at:deleted}:parsed(row.data);
       // A separate records read can already have observed an Undo beyond
       // this page. Keep the historical event and cursor, never its old body.
       if (row.current_restore && !deleted) data.restored_at=row.current_restore;
-      return {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data};
-    }), cursor: String(page.at(-1)?.seq || cursor), has_more: rows.length > limit, server_time: now() };
+      const change = {seq:row.seq,entity:row.entity,id:row.id,operation:deleted?'delete':row.operation,data};
+      // The native client limits decoded JSON. Keep events atomic and always
+      // return the first one so an unusually large event cannot stall a cursor.
+      bytes += Buffer.byteLength(json(change));
+      if (changes.length && bytes > SYNC_PAGE_BYTES) { hasMore = true; break; }
+      changes.push(change);
+    }
+    return { changes, cursor: String(changes.at(-1)?.seq || cursor), has_more: hasMore, server_time: now() };
   }
   run(row) { return row ? { ...row, input: undefined, metrics: parsed(row.metrics), error: row.error ? parsed(row.error) : null } : null; }
 }
