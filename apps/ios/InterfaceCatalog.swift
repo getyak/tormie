@@ -493,6 +493,12 @@ enum InterfaceMessage: CaseIterable {
   case notesSearching
   case notesUnavailable
   case notesResults
+  case notesExpandOriginal
+  case notesCollapseOriginal
+  case notesSearchHits
+  case notesSearchHitOne
+  case notesSearchResultCount
+  case notesSearchResultOne
   case notesLoading
   case notesLoadingMore
   case notesEmpty
@@ -6738,6 +6744,12 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearching: return ["Searching notes…","正在搜索笔记…","正在搜尋筆記…","ノートを検索中…"]
     case .notesUnavailable: return ["Search unavailable","暂时无法搜索","暫時無法搜尋","検索を利用できません"]
     case .notesResults: return ["Search results","搜索结果","搜尋結果","検索結果"]
+    case .notesExpandOriginal: return ["Show full note","展开原文","展開原文","全文を表示"]
+    case .notesCollapseOriginal: return ["Collapse note","收起原文","收起原文","折りたたむ"]
+    case .notesSearchHits: return ["{count} matches","命中 {count} 处","命中 {count} 處","{count} 件一致"]
+    case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
+    case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
+    case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
     case .notesLoading: return ["Loading notes…","正在加载笔记…","正在載入筆記…","ノートを読み込み中…"]
     case .notesLoadingMore: return ["Loading more notes…","正在加载更多笔记…","正在載入更多筆記…","さらに読み込み中…"]
     case .notesEmpty: return ["No matching notes.","没有符合条件的笔记。","沒有符合條件的筆記。","該当するノートはありません。"]

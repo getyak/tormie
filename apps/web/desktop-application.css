@@ -1333,6 +1333,30 @@
   background-color:#ecf0c8;
   color:#303a25;
 }
+/* Search results show the matched passage first; the full original stays one
+   explicit action away. */
+.search-hit {
+  background-color:#ecf0c8; color:#303a25; border-radius:2px; padding:0 .06em;
+  font:inherit; box-decoration-break:clone; -webkit-box-decoration-break:clone;
+}
+.search-snippet-text { margin:0; }
+.search-result-meta {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  margin:10px 0 2px; color:var(--mac-secondary,#66736b); font-size:12px;
+  line-height:1.5; font-variant-numeric:tabular-nums;
+}
+.search-result-meta .text-button { min-height:32px; padding:0 2px; font-size:12px; }
+.search-result-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+@media (pointer:coarse), (max-width:480px) {
+  .search-result-meta .text-button { min-height:44px; }
+}
+/* Narrow Web windows keep phone-width layouts even with a fine pointer. */
+@media (max-width:480px) {
+  :root :is(#app,#application).common-desktop-root #sidebar-toggle { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-note-sync { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; min-width:44px; min-height:44px; }
+}
 :is(#app.common-desktop-root,#application.common-desktop-root,.agent-note-surface) .record-tag {
   background:var(--accent-light);
   color:var(--accent);

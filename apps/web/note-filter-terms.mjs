@@ -12,6 +12,26 @@ export function segmentNoteQuery(value) {
   return [...new Set(terms)];
 }
 
+const SNIPPET_BEFORE=36,SNIPPET_AFTER=104;
+// Search results keep the exact original text, but show only the matched lines
+// until the reader asks to see the full note. Long notes otherwise bury every
+// following candidate below the fold.
+export function searchSnippet(text,query,{before=SNIPPET_BEFORE,after=SNIPPET_AFTER}={}) {
+  const raw = String(text || ''), terms = noteFilterTerms(query).filter(Boolean);
+  if (!raw || !terms.length) return null;
+  const lower = raw.toLowerCase();
+  let first = -1, length = 0;
+  for (const term of terms) { const index = lower.indexOf(term); if (index >= 0 && (first < 0 || index < first)) { first = index; length = term.length; } }
+  if (first < 0) return null;
+  const pattern = [...new Set(terms)].sort((a, b) => b.length - a.length).map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const count = pattern ? (raw.match(new RegExp(pattern, 'giu')) || []).length : 0;
+  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count: Math.max(1, count), truncated: false };
+  let start = Math.max(0, first - before), end = Math.min(raw.length, first + length + after);
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(raw[start])) start--;
+  if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end++;
+  return { text: (start > 0 ? '…' : '') + raw.slice(start, end).replace(/\s+/g, ' ').trim() + (end < raw.length ? '…' : ''), count: Math.max(1, count), truncated: true };
+}
+
 export function noteFilterTerms(value) {
   const query = foldCardText(value).trim();
   if (!query) return [];

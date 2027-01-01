@@ -2938,11 +2938,12 @@ test('context status uses the last model input and separates excerpts from usage
   const states=await page.evaluate(async()=>{
     const {contextStatus}=await import('/account-conversation.mjs');
     const failure=contextStatus({kind:'conversation',status:'failed',metrics:{context_recovery_failed:true}});
-    return [failure.label,...[{context_compacting:true},{history_compacted:true,retained_turns:8,history_omitted:2},
-      {retained_turns:20,context_token_upper_bound:2000},{last_input_tokens:910,context_input_limit:1000}]
+    const hidden=contextStatus({kind:'conversation',status:'running',metrics:{retained_turns:20,context_token_upper_bound:2000}});
+    return [failure.label,hidden===undefined,...[{context_compacting:true},{history_compacted:true,retained_turns:8,history_omitted:2},
+      {last_input_tokens:910,context_input_limit:1000}]
       .map(metrics=>contextStatus({kind:'conversation',status:'running',metrics}).label)];
   });
-  assert.deepEqual(states,['History compression interrupted','Condensing history…','History condensed · 2 omitted','Context usage unavailable','Last input 91% · Near input limit']);
+  assert.deepEqual(states,['History compression interrupted',true,'Condensing history…','History condensed · 2 omitted','Last input 91% · Near input limit']);
 });
 
 test('Main schedule cards open the reviewed task and follow external task changes without interpreting reply text',async t=>{

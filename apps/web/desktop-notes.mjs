@@ -14,9 +14,23 @@ import {icon} from './desktop-icons.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
-import {noteFilterTerms} from './note-filter-terms.mjs';
+import {noteFilterTerms,searchSnippet} from './note-filter-terms.mjs';
+import {isInternalSourceTag} from './record-tags.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
+function snippetHTML(text,query){
+ const terms=noteFilterTerms(query).filter(Boolean).sort((a,b)=>b.length-a.length);
+ const raw=String(text||'');
+ if(!terms.length)return esc(raw);
+ const pattern=new RegExp(terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'giu');
+ let markup='',offset=0;
+ for(const match of raw.matchAll(pattern)){
+  if(!match[0].length)continue;
+  markup+=esc(raw.slice(offset,match.index))+'<mark class="search-hit">'+esc(match[0])+'</mark>';
+  offset=match.index+match[0].length;
+ }
+ return markup+esc(raw.slice(offset));
+}
 function workPreview(item){
  const text=String(item.text),truncated=!!item.truncated||text.length>4096;
  let input=text.slice(0,4096);
@@ -383,6 +397,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  };
  const guide=root.querySelector('[data-mac-notes-guide]');
  let searchQuery='',searchComposing=false;
+ const expandedSearch=new Set();
  const localDate=(date,days=0)=>{
   if(!date)return '';
   const [year,month,day]=date.split('-').map(Number),local=new Date(0);
@@ -431,7 +446,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const exact=!searchStage&&Number.isSafeInteger(total)&&total>loaded;
    const count=hasMore&&exact?total:loaded;
    const partial=hasMore&&!exact;
-   label=count===1&&!partial?t('tags.oneNote'):t('tags.notes',{count:count.toLocaleString()+(partial?'+':'')});
+   label=t(count===1&&!partial?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()+(partial?'+':'')});
   }
   searchContext.hidden=!value;
   const agentSearch=host.capabilities?.()?.agent_note_search===true;
@@ -894,6 +909,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(child)onOriginal(source(child),button);
   else if(parent&&button.hasAttribute('data-followup-origin'))onOriginal({record_id:parent.record_id,version:parent.version,quote:''},button);
  });
+ list.addEventListener('click',event=>{
+  const toggle=event.target.closest('[data-search-expand]');
+  if(!toggle||!current())return;
+  const id=toggle.dataset.searchExpand,query=feed.summary().query||'',key=id+'|'+query;
+  if(expandedSearch.has(key))expandedSearch.delete(key);
+  else{
+   expandedSearch.add(key);
+   if(expandedSearch.size>40)expandedSearch.delete(expandedSearch.values().next().value);
+  }
+  render();
+  list.querySelector('[data-record="'+CSS.escape(id)+'"] [data-search-expand]')?.focus({preventScroll:true});
+ });
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
   const pending=host.pendingEdit?.(note.id)||note.pendingEdit;
@@ -925,8 +952,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const writing=editing?'':`${link?desktopNoteLink(link):desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
-  const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
+  const appliedQuery=editing?'':feed.summary().query||'';
+  const snippet=appliedQuery?searchSnippet(readableNoteText(preview),appliedQuery):null;
+  const expanded=!!snippet?.truncated&&expandedSearch.has(note.id+'|'+appliedQuery);
+  const collapsed=!!snippet?.truncated&&!expanded;
+  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery)}</p>`:(!link||editing)?desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const writing=editing?'':`${bodyMarkup}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const searchControls=snippet?.truncated?`<div class="search-result-meta"><span>${esc(t(snippet.count===1?'notes.searchHitOne':'notes.searchHits',{count:snippet.count}))}</span><button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></div>`:'';
+  // A folded snippet no longer shows inline tags at the end of a long note.
+  // Keep the note's own personal tags reachable without expanding the original.
+  const resultTags=collapsed?[...new Set((note.tags||[]).filter(tag=>typeof tag==='string'&&tag.startsWith('#')&&!isInternalSourceTag(tag)))].map(tag=>`<button type="button" class="record-tag" data-action="record-tag" data-record-tag="${esc(tag)}" data-tag-record="${id}">${esc(tag)}</button>`).join(''):'';
+  const searchTagRow=resultTags?`<div class="search-result-tags">${resultTags}</div>`:'';
+  const details=editing?'':`${searchControls}${searchTagRow}${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
@@ -1029,7 +1066,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     continue;
    }
    const id=note.id,isEditing=editing(id),hasDraft=drafts.has(id),receipt=libraryReceipts.get(id);
-   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp].join('|'));
+   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp,expandedSearch.has(id+'|'+(feed.summary().query||''))?1:0,'q:'+(feed.summary().query||'')].join('|'));
    let entry=cardNodes.get(id);
    if(!entry||isEditing||entry.signature!==signature){
     const markup=noteMarkup(note,isEditing,hasDraft);
@@ -1101,7 +1138,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   for(const body of list.querySelectorAll('.record-body')){
    const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
    for(let node=walker.nextNode();node;node=walker.nextNode()){
-    if(node.parentElement?.closest('textarea,input,svg,script,style'))continue;
+    if(node.parentElement?.closest('textarea,input,svg,script,style,mark.search-hit'))continue;
     pattern.lastIndex=0;
     for(let match=pattern.exec(node.data);match;match=pattern.exec(node.data)){
      if(!match[0].length){pattern.lastIndex++;continue;}

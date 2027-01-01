@@ -1,4 +1,4 @@
-import {recentTags} from './record-tags.mjs';
+import {recentTags,isInternalSourceTag} from './record-tags.mjs';
 import {translator,activeTranslator} from './interface-language.mjs';
 const say=(key,args)=>activeTranslator()(key,args);
 
@@ -56,7 +56,7 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
   function markup(){
     if(!state.open)return '';
     const t=menuTranslator();
-    const filter=state.filter.trim().toLocaleLowerCase(),catalog=state.catalog||[],paths=new Set(catalog.map(tag=>tag.path)),children=new Map();
+    const filter=state.filter.trim().toLocaleLowerCase(),catalog=(state.catalog||[]).filter(tag=>!isInternalSourceTag(tag.path)),paths=new Set(catalog.map(tag=>tag.path)),children=new Map();
     for(const tag of catalog){const parent=tag.parent&&paths.has(tag.parent)?tag.parent:null;const list=children.get(parent)||[];list.push(tag);children.set(parent,list);}
     const row=(tag,depth=0)=>{
       const branch=children.has(tag.path)&&!filter,expanded=state.expanded.has(tag.path),current=state.scope===tag.path;
