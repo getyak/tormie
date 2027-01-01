@@ -149,6 +149,8 @@ test('Mac Agent overview controls an actual isolated service session through the
   if(process.env.SAVED_STAR)await page.screenshot({path:process.env.SAVED_STAR});
   await saved.click();
   await page.getByText('What changed on Saturday?',{exact:true}).first().waitFor();
+  // The message renders before chat.open() resolves and marks the saved discussion read.
+  await page.locator('[data-desktop-discuss="'+draftID+'"]:not([data-unread])').waitFor({state:'attached',timeout:2000});
   assert.equal(await saved.getAttribute('data-unread'),null);
  }catch(e){throw Error(JSON.stringify([String(e),errors,failures,await page.locator('body').innerText()]).slice(0,1400));}
  assert.deepEqual(errors,[]);

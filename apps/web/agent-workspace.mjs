@@ -968,5 +968,5 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
  const poll=setInterval(()=>{
   if(!disposed&&valid()&&['queued','applying','uncertain'].includes(pendingUpdate?.status)&&!busy&&root.isConnected&&root.getClientRects().length)void refresh({poll:true});
  },1500);
- return {open,refresh,async prepareClose(){await writeQueue;},dispose(){sourcePreviews.dispose();unifiedSettings?.dispose();markdownPanel.reset();clearInterval(poll);disposed=true;revision++;root.replaceChildren();document=null;baseline=null;taskDraft=null;keys={};volatileKeys.clear();}};
+ return {open,refresh,viewState(){return {agentID,tab};},async prepareClose(){await writeQueue;},dispose(){sourcePreviews.dispose();unifiedSettings?.dispose();markdownPanel.reset();clearInterval(poll);disposed=true;revision++;root.replaceChildren();document=null;baseline=null;taskDraft=null;keys={};volatileKeys.clear();}};
 }

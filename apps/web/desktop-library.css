@@ -182,6 +182,12 @@
 .library-sections button { padding:0 0 12px; border:0; background:none; color:var(--library-muted); font-size:15px; font-weight:580; position:relative; }
 .library-sections button:hover,.library-sections button[aria-current=page] { color:var(--ink); }
 .library-sections button[aria-current=page]::after { content:""; position:absolute; height:2px; background:currentColor; border-radius:3px; inset:auto 0 -1px; }
+@media (pointer: coarse) {
+  .desktop-library .library-sections button { display:inline-flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; padding:0 4px; }
+  .desktop-library .word-space .word-controls button { min-width:44px; min-height:44px; }
+  .desktop-library .cl .film-bar nav button:not(.cl-card),
+  .desktop-library .cl .film-bar button[data-collection=film-view] { min-width:44px; min-height:44px; }
+}
 /* Keep the title, navigation and action slots fixed when changing sections. */
 .library-heading { min-height:36px; margin-bottom:24px; }
 .library-tools { display:flex; align-items:center; gap:8px; }

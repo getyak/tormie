@@ -560,7 +560,7 @@ test('Mac scheduled tasks keep the next run visible, preserve rules and retain s
    const date=new Date(Date.now()+[1440,12,95,1440][i]*60000);
    date.setUTCSeconds(0,0);
    if(i===0||i===3)date.setUTCHours(1,0);
-   if(i===0)date.setUTCDate(date.getUTCDate()+(12-date.getUTCDay())%7);
+   if(i===0){const days=(5-date.getUTCDay()+7)%7;date.setUTCDate(date.getUTCDate()+(days||7));}
    const start=new Date(date.getTime()+8*3600000).toISOString().slice(0,19).replace(/[-:]/g,'');
    return {id:crypto.randomUUID(),title,agent_id:'tormie',version:1,prompt:'Suggest one question to ask a first-time reader.',
     timezone:'Asia/Shanghai',rrule:'DTSTART;TZID=Asia/Shanghai:'+start+'\nRRULE:FREQ='+(i===0?'WEEKLY;BYDAY=FR':i===1?'DAILY;COUNT=1':'DAILY'),
@@ -814,4 +814,23 @@ test('dark appearance keeps agent notices and schedule links readable', async t 
  assert.equal(toggle.background,'rgb(127, 184, 148)');
  assert.equal(toggle.knob,'rgb(16, 36, 26)');
  assert.match(toggle.transform,/matrix\(1, 0, 0, 1, 16, 0\)/);
+});
+
+test('new task editor draft survives closing and reopening the workspace', async t => {
+ const { page } = await fixture(t);
+ await page.evaluate(async()=>{window.runtime=false;await workspace.refresh();});
+ await page.getByRole('button',{name:'Tasks',exact:true}).click();
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ await page.getByLabel('Task title').fill('Synthetic task draft title');
+ await page.getByLabel('Task prompt').fill('Synthetic task draft prompt');
+ await page.waitForFunction(()=>document.querySelector('[data-space-status]')?.textContent.includes('Draft saved'));
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request});
+  await workspace.open({tab:'tasks'});
+ });
+ await page.waitForFunction(()=>document.querySelector('input[name="title"]')?.value==='Synthetic task draft title');
+ assert.equal(await page.getByLabel('Task title').inputValue(),'Synthetic task draft title');
+ assert.equal(await page.getByLabel('Task prompt').inputValue(),'Synthetic task draft prompt');
 });
