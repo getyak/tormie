@@ -398,6 +398,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const guide=root.querySelector('[data-mac-notes-guide]');
  let searchQuery='',searchComposing=false;
  const expandedSearch=new Set();
+ const searchHits=new Map();
  const localDate=(date,days=0)=>{
   if(!date)return '';
   const [year,month,day]=date.split('-').map(Number),local=new Date(0);
@@ -910,6 +911,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   else if(parent&&button.hasAttribute('data-followup-origin'))onOriginal({record_id:parent.record_id,version:parent.version,quote:''},button);
  });
  list.addEventListener('click',event=>{
+  const hitButton=event.target.closest('[data-search-hit]');
+  if(hitButton&&current()){
+   const id=hitButton.dataset.recordId,query=feed.summary().query||'',key=id+'|'+query;
+   const index=searchHits.get(key)||0,total=Math.max(1,Number(hitButton.dataset.hitTotal)||1);
+   const step=hitButton.dataset.searchHit==='next'?1:-1;
+   searchHits.set(key,(index+step+total)%total);
+   if(searchHits.size>80)searchHits.delete(searchHits.keys().next().value);
+   render();
+   list.querySelector('[data-record="'+CSS.escape(id)+'"] [data-search-hit="'+hitButton.dataset.searchHit+'"]')?.focus({preventScroll:true});
+   return;
+  }
   const toggle=event.target.closest('[data-search-expand]');
   if(!toggle||!current())return;
   const id=toggle.dataset.searchExpand,query=feed.summary().query||'',key=id+'|'+query;
@@ -946,7 +958,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
   const appliedQuery=editing?'':feed.summary().query||'';
   const searchableText=readableNoteText(preview);
-  const snippet=appliedQuery?searchSnippet(searchableText,appliedQuery):null;
+  const hitKey=note.id+'|'+appliedQuery;
+  const hitIndex=appliedQuery?searchHits.get(hitKey)||0:0;
+  const snippet=appliedQuery?searchSnippet(searchableText,appliedQuery,{hitIndex}):null;
   const hasSearchMedia=!!appliedQuery&&(note.assets||[]).some(asset=>/^(?:audio|video|image)\//i.test(asset.mime_type||''));
   const searchCompact=!editing&&!!snippet&&(snippet.truncated||hasSearchMedia);
   const expanded=searchCompact&&expandedSearch.has(note.id+'|'+appliedQuery);
@@ -962,7 +976,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery)}</p>`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
-  const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(t(snippet.count===1?'notes.searchHitOne':'notes.searchHits',{count:snippet.count})+mediaHint)}</span><button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></div>`:'';
+  const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
+  const hitNav=searchCompact&&snippet.truncated&&snippet.count>1?`<span class="search-hit-nav"><button type="button" class="text-button" data-search-hit="prev" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.previousHit'))}" title="${esc(t('notes.previousHit'))}">‹</button><button type="button" class="text-button" data-search-hit="next" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.nextHit'))}" title="${esc(t('notes.nextHit'))}">›</button></span>`:'';
+  const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(hitLabel+mediaHint)}</span><span class="search-result-actions">${hitNav}<button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></span></div>`:'';
   // A folded snippet no longer shows inline tags at the end of a long note.
   // Keep the note's own personal tags reachable without expanding the original.
   const resultTags=collapsed?[...new Set((note.tags||[]).filter(tag=>typeof tag==='string'&&tag.startsWith('#')&&!isInternalSourceTag(tag)))].map(tag=>`<button type="button" class="record-tag" data-action="record-tag" data-record-tag="${esc(tag)}" data-tag-record="${id}">${esc(tag)}</button>`).join(''):'';
@@ -1070,7 +1086,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     continue;
    }
    const id=note.id,isEditing=editing(id),hasDraft=drafts.has(id),receipt=libraryReceipts.get(id);
-   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp,expandedSearch.has(id+'|'+(feed.summary().query||''))?1:0,'q:'+(feed.summary().query||'')].join('|'));
+   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp,expandedSearch.has(id+'|'+(feed.summary().query||''))?1:0,'q:'+(feed.summary().query||''),searchHits.get(id+'|'+(feed.summary().query||''))||0].join('|'));
    let entry=cardNodes.get(id);
    if(!entry||isEditing||entry.signature!==signature){
     const markup=noteMarkup(note,isEditing,hasDraft);
