@@ -674,14 +674,16 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(local)await notes.prepareClose();
   if(page==='local-pane')await host.prepareLocalPane?.();
   if(!current()||serial!==navigationSerial)return;
+  const previousPage=page;
   const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','places','calendar-page'].includes(next))page=next;
   if(next==='calendar-page'&&detail.date)calendar.selectMonth(detail.date);
   renderPage();
   if(next==='notes'){if(detail.gettingStarted)notes.clearScope();else if(detail.monthRecord)notes.jumpToRecord(detail.monthRecord);else if(detail.monthDay!==undefined)notes.applyDates(detail.monthDay,detail.monthDay);}else if(next==='calendar-page')calendar.focus();else if(next==='library')library.open(detail);else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
    mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){
+   const wasNotes=previousPage==='notes';
    page='notes';
    // A rail click should reveal a directory that was open before the rail collapsed.
-   if(shell.dataset.sidebarState!=='rail'||!tags.state.open)tags.toggle();
+   if(!tags.state.open||(wasNotes&&shell.dataset.sidebarState!=='rail'))tags.toggle();
    layout.revealRail();
   }else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:detail);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){
@@ -779,7 +781,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    return;
   }
   const route=event.target.closest('[data-desktop-route],[data-more-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
-  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute||route.dataset.moreRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else void navigate(next).catch(report);}
+  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute||route.dataset.moreRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else if(next==='settings'||next==='agent'||next==='capture')void open(next).catch(report);else if(next==='plugins'){if(pluginsAvailable()&&workspacePage!=='plugins')void open('plugins').catch(report);}else void navigate(next).catch(report);}
   else if(agent){
    event.preventDefault();event.stopPropagation();
    const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);

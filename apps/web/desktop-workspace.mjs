@@ -53,6 +53,8 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,restoreView=null,frameObserver=null;
+  const agentTabs=new Map();
+  const settingsSections=new Map();
   const pluginPreview={}; // Lives only as long as this desktop workspace.
   let companion=null;
   const preferred={width:360};
@@ -161,7 +163,7 @@ export function createDesktopWorkspace(options) {
   const reminders=options.reminders||createWorkspaceReminders({getIdentity,drafts,scheduleReminder,cancelReminder,onOpenSource:source=>open('records',{source}).catch(showError),onError:error=>options.onError?options.onError(error):showError(error)});
   if(ownsReminders)void reminders.refresh().catch(error=>options.onError?options.onError(error):showError(error));
   loadWorkspaceStyles();
-  function disposeController(){const previous=controller;controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
+  function disposeController(){const previous=controller,scene=previous?.viewState?.();if(scene?.tab&&scene.agentID&&owner)agentTabs.set(owner+':'+scene.agentID,scene.tab);if(scene?.section&&owner)settingsSections.set(owner,scene.section);controller=null;historyAbort?.abort();historyAbort=null;inspector?.dispose();inspector=null;inspectorRoot=null;if(content)delete content.dataset.agentInspectorOpen;content?.replaceChildren();return previous?.dispose();}
   async function close(){
     const token=++generation,closingOwner=owner||fingerprint(getIdentity()),restore=opener,restoreID=opener?.id;
     const returnToView=restoreView;
@@ -409,6 +411,8 @@ export function createDesktopWorkspace(options) {
       if(asking)await controller.useNotesSearch(detail.askNotes);
     }else{
       if(agentMount)resetAgentHistory(content);
+      if(next==='agent'&&!detail.tab){const saved=agentTabs.get(expected+':'+(detail.agentID||'tormie'));if(saved)detail={...detail,tab:saved};}
+      if(next==='settings'&&!detail.section){const saved=settingsSections.get(expected);if(saved)detail={...detail,section:saved};}
       await controller.open(next==='annotation'?{}:next==='records'?{...detail,noteInfo,quickReminder:dialog.hasAttribute('data-quick-reminder')}:detail);
     }
     if(token!==generation||owner!==fingerprint(getIdentity()))return;

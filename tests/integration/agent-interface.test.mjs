@@ -56,6 +56,8 @@ test('MCP and CLI expose fresh bounded identity and capability state without rea
   assert.deepEqual(status.effective_scopes, ['records:read']);
   assert.equal(status.capabilities.ai, false);
   assert.equal(status.capabilities.note_edit_proposals, true);
+  assert.equal(status.capabilities.memory_search_aliases, true);
+  assert.equal(status.capabilities.reminder_cards, true);
   assert.equal(status.capabilities_truncated, false);
   assert.deepEqual(status.interface_priority, ['api_mcp_cli', 'accessibility_dom', 'vision']);
   assert.equal(status.writes.require_idempotency_key, true);
@@ -75,8 +77,8 @@ test('MCP and CLI expose fresh bounded identity and capability state without rea
   assert.equal(revoked.isError, true, 'status must verify current auth, not reuse startup identity');
 });
 
-test('workspace status reports truncation only after 128 supported capability entries', async () => {
-  const features = Object.fromEntries(Array.from({ length: 129 }, (_, i) => [
+test('workspace status reports truncation only after 160 supported capability entries', async () => {
+  const features = Object.fromEntries(Array.from({ length: 161 }, (_, i) => [
     'feature_' + String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26), true,
   ]));
   const client = {
@@ -84,9 +86,9 @@ test('workspace status reports truncation only after 128 supported capability en
     config: async () => ({ capabilities: { 'bad-key': true, non_boolean: 'true', ...features } }),
   };
   const status = await workspaceStatus(client);
-  assert.equal(Object.keys(status.capabilities).length, 128);
-  assert.equal(status.capabilities.feature_ex, true);
-  assert.equal(Object.hasOwn(status.capabilities, 'feature_ey'), false);
+  assert.equal(Object.keys(status.capabilities).length, 160);
+  assert.equal(status.capabilities.feature_gd, true);
+  assert.equal(Object.hasOwn(status.capabilities, 'feature_ge'), false);
   assert.equal(status.capabilities_truncated, true);
 });
 

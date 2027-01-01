@@ -1,6 +1,6 @@
 {
   "list": {
-    "description": "List private Library Pages by most recently changed. Use trash=true for deleted pages.",
+    "description": "List private Library Pages by most recently changed. query matches page title or content terms. Use trash=true for deleted pages.",
     "tool": "tormie_page_list",
     "effect": "read",
     "required_scopes": [

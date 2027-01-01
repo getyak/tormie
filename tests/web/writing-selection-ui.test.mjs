@@ -96,16 +96,20 @@ async function tinted(page, field) {
   };
   const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
   let count = 0, left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  let previous = -2, streak = 0, longest = 0;
   const samples = [];
   for (let at = 0, pixel = 0; at < data.length; at += info.channels, pixel++) {
     const red = data[at], green = data[at + 1], blue = data[at + 2];
     if (!(green > red + 6 && green > blue + 3 && green > 190 && red < 245)) continue;
     count++;
     const x = pixel % info.width, y = Math.floor(pixel / info.width);
+    streak = x && previous === pixel - 1 ? streak + 1 : 1;
+    previous = pixel;
+    longest = Math.max(longest, streak);
     left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
     if (samples.length < 4) samples.push([x, y, red, green, blue]);
   }
-  return { count, box: count ? [left, top, right, bottom] : null, samples };
+  return { count, longest, box: count ? [left, top, right, bottom] : null, samples };
 }
 
 const describe = detail => 'tinted ' + detail.count + (detail.box ? ' at ' + detail.box.join(',') + ' e.g. ' + JSON.stringify(detail.samples) : '');
@@ -137,10 +141,10 @@ for (const engine of [chromium, webkit]) {
     // The mirror may already exist from an earlier selection; with no highlight
     // registered it paints nothing, which the pixel count below confirms.
     assert.equal(idle.painted ?? null, null, 'a caret marks nothing painted');
-    // A selection tints thousands of pixels here, so anything under a hundred is
-    // the surface's own edge wash rather than a band of ours.
+    // Font antialiasing can tint isolated pixels throughout the unselected
+    // text on Linux. A selection also paints a continuous stripe between glyphs.
     const idleTint = await tinted(page, idle.field);
-    assert.ok(idleTint.count < 100, `a caret without a selection paints no band (${describe(idleTint)}, selection ${idle.selStart}-${idle.selEnd}, active ${idle.active})`);
+    assert.ok(idleTint.longest < 12, `a caret without a selection paints no band (${describe(idleTint)}, selection ${idle.selStart}-${idle.selEnd}, active ${idle.active})`);
 
     await page.keyboard.press('ControlOrMeta+a');
     await page.waitForTimeout(300);
@@ -148,7 +152,7 @@ for (const engine of [chromium, webkit]) {
     const selected = await page.evaluate(read, host);
     assertPainted(selected, 'source selection');
     const sourceTint = await tinted(page, selected.field);
-    assert.ok(sourceTint.count > 100, 'source selection actually paints the highlight (' + describe(sourceTint) + ')');
+    assert.ok(sourceTint.count > 100 && sourceTint.longest >= 12, 'source selection actually paints the highlight (' + describe(sourceTint) + ')');
     assert.ok(sourceTint.count - idleTint.count > 100, 'the selection adds the highlight over a caret (' + describe(sourceTint) + ' vs ' + describe(idleTint) + ')');
     // The mirror must repeat the field's own box, whatever the host's position.
     assert.equal(selected.position, 'relative', 'the editor host becomes the mirror origin');

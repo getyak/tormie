@@ -2948,3 +2948,116 @@ test('a browser note edited twice offline keeps one pending draft and syncs the 
  assert.equal(note.version,2);
 });
 
+test('Settings opened from Library or Places returns to the same view and state', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true,library_collections:true,personal_context_v1:true,note_places:true}});
+ await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
+ await context.route('**/api/v1/library/pages/access',route=>route.fulfill({json:{mode:'edit',agents:[]}}));
+ const memory={settings:{notes:false,messages:false,chat:false,timezone:'UTC'},provider:'none',configured:false,ai_allowed:false,paused:false,items:[],conflicts:[],retired:[],jobs:{},history:{queued:0,processing:0},stopped:[],last:null,grants:[]};
+ await context.route('**/api/v1/personal-memory*',route=>route.fulfill({json:memory}));
+ await context.route('**/api/v1/places',route=>route.fulfill({json:{places:[],unlocated:[]}}));
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ await page.locator('[data-desktop-library] .space-grid').waitFor();
+ await page.locator('[data-desktop-library] .library-sections button').filter({hasText:/^Memory$/}).click();
+ const memoryInput=page.locator('[data-desktop-library] input[data-mem-query]');
+ await memoryInput.waitFor(); await memoryInput.fill('Synthetic');
+ await page.locator('#accountButton').click();
+ await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ assert.equal(await page.locator('[data-desktop-library] input[data-mem-query]').inputValue(),'Synthetic');
+ assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Places',exact:true}).click();
+ await page.locator('.desktop-places:not([hidden])').waitFor();
+ await page.locator('.desktop-places input[type=search]').fill('Synthetic');
+ await page.locator('#accountButton').click();
+ await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.locator('.desktop-places:not([hidden])').waitFor();
+ assert.equal(await page.locator('.desktop-places input[type=search]').inputValue(),'Synthetic');
+});
+
+test('Write a note opened from Library returns to Library after closing', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true}});
+ await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
+ await context.route('**/api/v1/library/pages/access',route=>route.fulfill({json:{mode:'edit',agents:[]}}));
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ await page.locator('[data-desktop-library] .space-grid').waitFor();
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Write a note',exact:true}).click();
+ await page.getByRole('dialog',{name:'New note',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('.records-pane').isVisible(),false);
+});
+
+test('Settings remembers the last section after closing and reopening', async t => {
+ const {page}=await current(t,{count:1});
+ await page.locator('#accountButton').click();
+ await page.locator('#as-nav-general').waitFor();
+ await page.locator('#as-nav-general').click();
+ assert.equal(await page.locator('[data-settings-section="general"]').getAttribute('aria-current'),'page');
+ await page.locator('dialog[open] [data-workspace-close]').click();
+ await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+ await page.locator('#accountButton').click();
+ await page.locator('#as-nav-general').waitFor();
+ assert.equal(await page.locator('[data-settings-section="general"]').getAttribute('aria-current'),'page');
+});
+
+test('Agent space reopens on the last selected tab', async t => {
+ const {page}=await current(t,{count:1});
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor();
+ const tasks=page.locator('.agent-workspace header nav button[data-tab="tasks"]');
+ await tasks.click();
+ assert.equal(await tasks.getAttribute('aria-pressed'),'true');
+ await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor({state:'detached'}).catch(()=>{});
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor();
+ assert.equal(await page.locator('.agent-workspace header nav button[data-tab="tasks"]').getAttribute('aria-pressed'),'true');
+});
+
+test('Agent space opened from Library returns to Library after closing', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true,library_pages:true}});
+ await context.route('**/api/v1/library/pages/list*',route=>route.fulfill({json:{items:[],next_offset:null}}));
+ await context.route('**/api/v1/library/pages/access',route=>route.fulfill({json:{mode:'edit',agents:[]}}));
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ await page.locator('[data-desktop-library] .space-grid').waitFor();
+ if(!(await page.locator('#sidebar-more-toggle').isVisible().catch(()=>false)))await page.locator('#sidebar-toggle').click();
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ await page.locator('.agent-workspace').waitFor();
+ await page.getByRole('button',{name:'Close workspace',exact:true}).click();
+ await page.locator('[data-desktop-library]:not([hidden])').waitFor();
+ assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'),'page');
+ assert.equal(await page.locator('.records-pane').isVisible(),false);
+});
+
+test('Tags returns to Notes with an open directory and query from another view', async t => {
+ const {page,context}=await current(t,{count:1,capabilities:{shared_library:true}});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[]}}));
+ await page.locator('#sidebar-nav-tags').click();
+ const directory=page.locator('[data-desktop-tag-directory]');
+ await directory.locator('#tag-query').waitFor();
+ await directory.locator('#tag-query').fill('work');
+ await page.locator('#sidebar-nav-calendar-page').click();
+ await page.locator('#sidebar-nav-tags').click();
+ await directory.locator('#tag-query').waitFor();
+ assert.equal(await directory.locator('#tag-query').inputValue(),'work');
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
+ await page.locator('#sidebar-nav-tags').click();
+ await page.locator('[data-desktop-tag-directory] #tag-query').waitFor({state:'detached'});
+});
+

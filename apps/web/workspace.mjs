@@ -438,9 +438,14 @@ watchOpening(() => {
   // requests and draft queue already enforce the account boundary.
   if (document.querySelector('[data-offline-reader]')) location.reload();
 });
+function bootCopy(){
+  const identity=state.user?.id?{origin:location.origin,userId:state.user.id}:null;
+  return presentation(identity);
+}
 function authGate(message = '', unavailable = false) {
   forgetOpening(!state.user || capabilitySession?.opening?.valid() === true);
   const {lang,t}=presentation(null);
+  document.documentElement.lang=lang;
   document.title = 'Tormie · '+t('auth.login');
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
@@ -477,7 +482,7 @@ function authGate(message = '', unavailable = false) {
   $('#dialogBody').replaceChildren();
   document.body.classList.remove('conversation-open');
   if (!state.config.auth && !state.config.providers) {
-    bootRecovery('Connecting to sign-in…');
+    bootRecovery(t('workspace.bootConnectingSignIn'));
     boot();
     return;
   }
@@ -487,9 +492,9 @@ function authGate(message = '', unavailable = false) {
   const retryOnly = unavailable || (!emailAvailable && !providers.length && !shared);
   const methods = retryOnly ? `
     <div class="auth-service-feedback">
-      <p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p>
+      <p class="inline-error" role="alert">${esc(message || t('auth.serviceUnavailable'))}</p>
       <button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button>
-      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button>
+      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('workspace.cancelOpening'))}" hidden>${esc(t('auth.cancel'))}</button>
     </div>` : `
     ${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}
     ${signInProviders(t, providers, shared, emailAvailable)}
@@ -640,18 +645,20 @@ async function signOutBrowser({ accountDeleted = false, notice } = {}) {
 async function boot(discovery) {
   restoreDeveloperContinuation();
   const attempt = beginAuthAttempt(), application = $('#application');
+  const copy=bootCopy();
+  document.documentElement.lang=copy.lang;
   if (application.querySelector('[data-offline-reader]')) application.className = 'app-loading';
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
-    application.innerHTML = openingScreen(wtext('Checking your sign-in…'), '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie">' + wtext('Cancel') + '</button>');
+    application.innerHTML = openingScreen(copy.t('workspace.checkingSignIn'), '<button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="'+esc(copy.t('workspace.cancelOpening'))+'">' + esc(copy.t('auth.cancel')) + '</button>');
   }
   const status = $('#application [data-sign-in-status]');
   const slowTimer = setTimeout(() => {
-    if (attempt.current() && status?.isConnected) status.textContent = wtext('This is taking longer than expected.');
+    if (attempt.current() && status?.isConnected) status.textContent = copy.t('workspace.slowSignIn');
   }, 10000);
   const retry = $('#retryBoot'), cancel = $('#cancelBoot');
-  if (retry) { retry.disabled = true; retry.textContent = wtext('Connecting…'); retry.parentElement.setAttribute('aria-busy', 'true'); }
+  if (retry) { retry.disabled = true; retry.textContent = copy.t('workspace.connecting'); retry.parentElement.setAttribute('aria-busy', 'true'); }
   if (cancel) { cancel.hidden = false; cancel.onclick = () => attempt.stop('cancelled'); }
   try {
     // The session carries the workspace contract. Public sign-in discovery
@@ -688,16 +695,17 @@ async function boot(discovery) {
     if (!attempt.owns()) return;
     application.removeAttribute('aria-busy');
     attempt.finish();
+    const copy=bootCopy();
     if (error.name === 'AbortError') {
-      bootRecovery(attempt.reason !== 'cancelled' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
+      bootRecovery(copy.t(attempt.reason !== 'cancelled' ? 'workspace.bootTimeout' : 'workspace.bootStopped'));
       return;
     }
     if (error.status === 401) authGate();
     else if (!navigator.onLine && discovery?.notes?.until && discovery.notes.valid()) {
-      bootRecovery('You are offline. Reconnect to verify your session.');
+      bootRecovery(copy.t('workspace.bootOfflineVerify'));
       void offerOfflineNotes(discovery.notes);
     }
-    else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
+    else bootRecovery(copy.t(navigator.onLine ? 'workspace.bootUnreachable' : 'workspace.bootOfflineQueued'));
   } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
 const keepLegacyWriting = () => $('#workspace') && (capabilitySession?.touched || $('#captureInput')?.value ||
@@ -850,9 +858,10 @@ function retryWorkspaceConfiguration() {
 async function offerOfflineNotes(probe) {
   const retry = $('#retryBoot'), page = await probe.local;
   if (!page?.records.length || !probe.valid() || !retry?.isConnected || navigator.onLine) return;
+  const copy=bootCopy();
   const read = document.createElement('button');
   read.className = 'quiet-button';
-  read.textContent = wtext('Read cached notes offline');
+  read.textContent = copy.t('workspace.readCachedNotes');
   retry.after(read);
   read.onclick = () => {
     if (!probe.valid() || navigator.onLine || !read.isConnected) return;
@@ -866,18 +875,21 @@ async function offerOfflineNotes(probe) {
     setTimeout(lock,Math.max(1000,probe.until-Date.now()));
     const cards = page.records.map(note => desktopCard({
       id:note.id, timestamp:note.captured_at || note.created_at,
-      writing:esc(note.text || note.content || 'Attachment unavailable offline').replaceAll('\n','<br>')
+      writing:esc(note.text || note.content || copy.t('workspace.offlineAttachmentUnavailable')).replaceAll('\n','<br>')
     })).join('');
-    app.innerHTML = '<main data-offline-reader style="overflow:auto;max-height:100dvh;max-width:760px;margin:auto;padding:24px"><p>Offline · Recent notes · Read only</p><button class="quiet-button" id="closeOffline">Close</button>'+cards+'</main>';
+    app.innerHTML = '<main data-offline-reader style="overflow:auto;max-height:100dvh;max-width:760px;margin:auto;padding:24px"><p>'+esc(copy.t('workspace.offlineReaderTitle'))+'</p><button class="quiet-button" id="closeOffline">'+esc(copy.t('workspace.offlineReaderClose'))+'</button>'+cards+'</main>';
     $('#closeOffline').onclick = () => location.reload();
   };
 }
 function bootRecovery(message) {
   bootNeedsRetry = true;
   const application = $('#application');
+  const copy=bootCopy();
+  document.documentElement.lang=copy.lang;
+  document.title='Tormie · '+copy.t('auth.login');
   application.className = 'app-loading';
   application.removeAttribute('aria-busy');
-  application.innerHTML = openingScreen(message, '<button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button>', { failed: true });
+  application.innerHTML = openingScreen(message, '<button id="retryBoot" class="solid-button" type="button">'+esc(copy.t('auth.retry'))+'</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="'+esc(copy.t('workspace.cancelOpening'))+'" hidden>'+esc(copy.t('auth.cancel'))+'</button>', { failed: true });
   $('#retryBoot').onclick = () => boot();
 }
 async function openSession(result, probe) {
@@ -905,7 +917,7 @@ async function openSession(result, probe) {
   const verified = result.workspace;
   if (verified?.capabilities?.desktop_application === true)
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
-  document.title = wtext('Tormie · Records');
+  document.title = presentation({origin:location.origin,userId:state.user.id,generation:epoch}).t('workspace.documentTitle');
   api.bindUser(state.user.id);
   if (probe?.user === state.user.id && probe.valid()) capabilitySession.probe = probe;
   else probe?.abort();
@@ -1300,8 +1312,9 @@ async function request(path, options) {
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
     if (deletesAccount && result.deleted === true) {
-      const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
-        (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+      const noticeText = presentation(null).t;
+      const notice = noticeText('auth.accountDeleted') +
+        (result.originals_cleanup_pending === true ? noticeText('auth.accountDeletedCleanup') : '');
       await signOutBrowser({ accountDeleted: true, notice });
     }
     return result;
@@ -1313,8 +1326,9 @@ async function request(path, options) {
     if (authorityLost && (deletesAccount || accountDeletionEpoch !== epoch) && state.user && epoch === state.epoch) {
       // Keep unsaved words reachable in this tab while reauthentication happens.
       const capture = $('#captureInput')?.value || '', chat = $('#chatInput')?.value || '';
-      authGate(error.status === 409 ? 'The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.' : 'Your session ended. Sign in to continue.');
-      if (capture || chat) dialog('Unsaved words', `<p>Your session ended before these words were saved. Copy them before signing in.</p>${capture ? `<h3>Record draft</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>Message draft</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
+      const gateCopy = presentation(null);
+      authGate(error.status === 409 ? gateCopy.t('auth.accountChanged') : gateCopy.t('auth.sessionEnded'));
+      if (capture || chat) dialog(gateCopy.t('auth.unsavedWordsTitle'), `<p>${esc(gateCopy.t('auth.unsavedWordsBody'))}</p>${capture ? `<h3>${esc(gateCopy.t('auth.unsavedRecordDraft'))}</h3><pre class="original-content">${esc(capture)}</pre>` : ''}${chat ? `<h3>${esc(gateCopy.t('auth.unsavedMessageDraft'))}</h3><pre class="original-content">${esc(chat)}</pre>` : ''}`);
     }
     throw error;
   } finally {
