@@ -474,7 +474,9 @@ export class CardTools {
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
     const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'), json_extract(v.snapshot,'$.text'))`;
-    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,${notePlaceTextSQL('r')} AS place_text,json_extract(v.snapshot,'$.text') AS text,
+    // Place associations are live, so they cannot describe a pinned revision.
+    const placeText = scope.kind === 'library' && !linked ? notePlaceTextSQL('r') : 'NULL';
+    return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,${placeText} AS place_text,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
       (SELECT group_concat(t.text, char(10)) FROM json_each(v.snapshot,'$.assets') a JOIN asset_texts t ON t.user_id=v.user_id
@@ -623,7 +625,7 @@ export class CardTools {
     const aliasPlan = aliasQueryPlan(queryText, directory);
     const rawExpansions = extra.words || extra.seedRefs ? [] : (args.expansions === undefined ? [] : args.expansions);
     if (!Array.isArray(rawExpansions) || rawExpansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 expansion phrases.');
-    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' ? foldPlace(queryText) : '';
+    let placeTerm = ['auto', 'hybrid'].includes(mode) && scope.kind === 'library' && !extra.linked ? foldPlace(queryText) : '';
     const mediaKind = mediaAllowed ? mediaQueryKind(queryText) : null;
     const placeIDs = new Set();
     let mixedPlace = null;
@@ -721,7 +723,7 @@ export class CardTools {
     const eligible = this.eligible(user, scope, hidden, extra.linked), where = [], parameters = [...eligible.parameters];
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const placeRevision = placeTerm || mixedPlace ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
+    const placeRevision = placeTerm || mixedPlace || (scope.kind === 'library' && extra.any === true) ? this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record_place'").get(user).revision : 0;
     const semanticVectorHash = semantic ? sha(semantic.vector instanceof Float32Array
       ? Buffer.from(semantic.vector.buffer, semantic.vector.byteOffset, semantic.vector.byteLength)
       : Buffer.from(new Float32Array(semantic.vector).buffer)) : '';
@@ -1239,9 +1241,11 @@ export class CardTools {
     if (!words.length) {
       const directory = this.contactDirectory(user, scope);
       const personWords = [...new Set(sources.flatMap(({ text }) => seedPersonTerms(text, directory)))];
-      const placeStatement = this.store.db.prepare(`SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=?`);
-      const placeWords = [...new Set(sources.flatMap(({ record }) =>
-        String(placeStatement.get(record.id, user)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
+      // A pinned seed must not expose later place names through the query terms.
+      const placeStatement = scope.kind === 'library' ? this.store.db.prepare(
+        `SELECT ${notePlaceTextSQL('r')} AS place_text FROM records r WHERE r.id=? AND r.user_id=? AND r.version=?`) : null;
+      const placeWords = [...new Set(sources.flatMap(({ ref }) =>
+        String(placeStatement?.get(ref.record_id, user, ref.version)?.place_text ?? '').split(/\s+/u).map(fold).filter(term => [...term].length >= 2)))];
       const bySource = sources.map(({ text, record }) => {
         const topics = relatedNoteTerms(text);
         const tags = (record.tags || []).slice(0, 3).map(normalizeTag).filter(Boolean).map(fold);
