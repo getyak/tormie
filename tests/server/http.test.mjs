@@ -773,3 +773,31 @@ test('derived attachment text can be supplied by a client and removed through th
   response = await call('PUT', '/assets/' + asset.id + '/derived-text', { provider: 'bad label!', text: 'x' });
   assert.equal(response.status, 400);
 });
+
+test('Mac sync can advance beyond a single message with oversized citations', async t => {
+  const { app, request, token, user, origin } = await fixture(t);
+  const cursor = app.store.sync(user.id).cursor;
+  const sources = Array.from({ length: 17 }, () => ({ quote: 'a'.repeat(1024 * 1024) }));
+  const id = '45f41873-9178-4aef-b650-d344254eeada';
+  const seq = app.store.event(user.id, 'message', id, { id, role: 'user', sources });
+  const note = app.store.createRecord(user.id, { text: 'After the citations' }, 'next-note');
+  const mac = async cursor => {
+    const res = await fetch(origin + '/api/v1/sync?cursor=' + cursor + '&limit=1', {
+      headers: { Authorization: 'Bearer ' + token, 'X-Tormie-Client': 'macos' },
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const page = await mac(cursor);
+  assert.equal(page.changes[0].data.invalidated, true);
+  assert.equal(page.changes[0].data.sources, undefined);
+  assert.equal(page.changes[0].seq, seq);
+  assert.equal(page.cursor, String(seq));
+  assert.equal(page.has_more, true);
+  const after = await mac(page.cursor);
+  assert.equal(after.changes[0].data.text, note.text);
+  assert.equal(after.changes[0].id, note.id);
+  const full = await request('/sync?cursor=' + cursor, null, token);
+  assert.equal(full.data.changes[0].data.sources.length, 17);
+  assert.ok(full.data.changes[0].data.sources[0].quote === sources[0].quote);
+});

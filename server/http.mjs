@@ -2046,7 +2046,9 @@ function assembleApplication({
 
     if (path === '/sync' && method === 'GET') {
       scope(session, 'records:read');scope(session, 'messages:read');
-      const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'));
+      const result=store.sync(user,url.searchParams.get('cursor')||'0',url.searchParams.get('limit'), {
+        compactLargeMessages: session.kind !== 'api' && request.headers['x-tormie-client'] === 'macos',
+      });
       if(session.kind==='api')result.changes=result.changes.map(change=>{
         if(change.entity==='record' && library.isExcluded(user,change.id))return {...change,operation:'delete',data:{id:change.id}};
         if(change.entity==='conversation')return {...change,data:contextView(session,change.data)};

@@ -1376,7 +1376,7 @@ export class Store {
     const list = rows.slice(0, limit); const last = list.at(-1);
     return { conversation_id: conversation.id, ...(around ? { around_message: around } : {}), messages: list.reverse().map(row => this.message(row)), next_cursor: rows.length > limit ? Buffer.from(json([last.created_at, last.id])).toString('base64url') : null };
   }
-  sync(user, cursor = '0', limit = 100) {
+  sync(user, cursor = '0', limit = 100, { compactLargeMessages = false } = {}) {
     if (!/^\d+$/.test(String(cursor)) || !Number.isSafeInteger(Number(cursor))) fail(400, 'invalid_cursor', 'Invalid sync cursor.');
     limit = Math.min(100, Math.max(1, Number(limit) || 100));
     const rows = this.db.prepare(`SELECT c.*, r.deleted_at current_record_deleted_at, t.restored_at current_restore
@@ -1391,7 +1391,11 @@ export class Store {
     for (const row of rows) {
       if (changes.length >= limit) { hasMore = true; break; }
       const deleted=row.current_record_deleted_at;
-      const data=deleted?{id:row.id,deleted_at:deleted}:parsed(row.data);
+      // Mac applies only records and asset text here. A single message can
+      // expand many full citations beyond its decoder limit. Keep its sequence.
+      const compact = compactLargeMessages && row.entity === 'message' && Buffer.byteLength(row.data) > SYNC_PAGE_BYTES;
+      const data = deleted ? { id: row.id, deleted_at: deleted }
+        : compact ? { id: row.id, invalidated: true } : parsed(row.data);
       // A separate records read can already have observed an Undo beyond
       // this page. Keep the historical event and cursor, never its old body.
       if (row.current_restore && !deleted) data.restored_at=row.current_restore;
