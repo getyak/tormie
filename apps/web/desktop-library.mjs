@@ -95,7 +95,12 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
 
   function show(next, { remember = true, initial } = {}) {
     if (remember && view) {
-      if (view.kind === 'collections') view.initial = { ...pages?.snapshot(), scroll: root.scrollTop };
+      // Only the direct People review skips the entity screen. Other
+      // categories still return from their entity screen to the shelf.
+      if (view.kind === 'collections') {
+        view.initial = next.entry?.type === 'person.observation'
+          ? { ...pages.snapshot(), scroll: root.scrollTop } : undefined;
+      }
       stack.push(view);
     }
     flight?.abort();
