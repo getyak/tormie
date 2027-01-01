@@ -131,3 +131,26 @@ test('timezone helpers validate IANA names', () => {
   assert.equal(typeof localTimeZone(), 'string');
   assert.equal(validTimeZone(localTimeZone()), true);
 });
+
+test('days ago uses a complete, unambiguous count and preserves adjacent search terms', () => {
+  const acceptedAt = Date.parse('2026-12-31T12:00:00Z');
+  const parse = query => parseRelativeTimeQuery(query, { acceptedAt, timeZone: 'UTC' });
+  for (const [count, days] of [['兩', 2], ['一百零三', 103], ['兩百一十', 210], ['一千零九', 1009],
+    ['一千零一十', 1010], ['三千兩百', 3200], ['三千六百六十', 3660], ['1000', 1000], ['3660', 3660]]) {
+    const expected = new Date(acceptedAt - days * 86400000).toISOString().slice(0, 10);
+    assert.equal(parse(count + '天前预算')?.date, expected, count);
+    assert.equal(parse(days + ' days ago budget')?.date, expected);
+  }
+  assert.equal(parse('纽约三天前').query, '纽约');
+  assert.equal(parse('预约 三天前')?.query, '预约');
+  assert.equal(parse('Q4 2 days ago')?.query, 'Q4');
+  assert.equal(parse('iPhone 17 3 days ago')?.query, 'iPhone 17');
+  assert.equal(parse('3天前内容').query, '内容');
+  assert.equal(parse('三天前里程').query, '里程');
+  for (const query of ['三四天前', '一百三天前', '几天前', '二十多天前', '三到五天前', '2至3天前', '负三天前',
+    '三点五天前', '约三天前', '1.5 days ago', '-2 days ago', '2-3 days ago', '2 to 3 days ago', '3 through 5 days ago',
+    'between 2 and 3 days ago', '大概两天前', '1½ days ago', '1 200 days ago',
+    '1,200 days ago', '0 days ago', '3661 days ago', '一万零三天前', '3661天前', '三千六百六十一天前']) {
+    assert.equal(parse(query + ' budget'), null, query);
+  }
+});

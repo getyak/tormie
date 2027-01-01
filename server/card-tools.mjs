@@ -585,9 +585,15 @@ export class CardTools {
     const explicitDates = Boolean(filtersInput && ['captured_at', 'created_at', 'updated_at', 'relative'].some(key => filtersInput[key] !== undefined));
     const defaultTimeZone = typeof extra.contextTimeZone === 'string' && validTimeZone(extra.contextTimeZone) ? extra.contextTimeZone : 'UTC';
     const clueTimeZone = typeof filtersInput?.timezone === 'string' && validTimeZone(filtersInput.timezone) ? filtersInput.timezone : defaultTimeZone;
-    const timeClue = !extra.words && !extra.seedRefs && !extra.ignoreTimeClue && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
+    let after;
+    if (args.cursor != null) {
+      try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
+    }
+    const parsedClue = !extra.words && !extra.seedRefs && ['auto', 'hybrid'].includes(mode) && !explicitDates && String(rawQuery).trim()
       ? parseRelativeTimeQuery(rawQuery, { timeZone: clueTimeZone })
       : null;
+    const contentDate = parsedClue?.explicit && (extra.ignoreTimeClue || after?.content_date === true);
+    const timeClue = contentDate ? null : parsedClue;
     const queryText = timeClue ? timeClue.query : rawQuery;
     const requestedSemantic = extra.semantic && !scope[researchFeed] && !extra.excludedSources?.length && mode !== 'literal' && !extra.words && !extra.seedRefs && scope.kind === 'library' && String(queryText).trim() ? extra.semantic : null;
     const semantic = requestedSemantic && !mediaQueryConflict(queryText) &&
@@ -737,10 +743,9 @@ export class CardTools {
     const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, placeRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed, ...(semantic ? { semantic: { model: semantic.model, threshold: semantic.threshold, contextThreshold: semantic.contextThreshold, revision: semanticRevision, vector: semanticVectorHash } } : {}), ...(requiredMedia ? { requiredMedia } : {}), ...(mixedPlace ? { mixedPlace: { name: mixedPlace.name, text: mixedPlace.text } } : {}), ...(combined ? { combined: { media: combined.mediaKind, text: combined.text } } : {}),
       ...(aliasPlan ? { alias: { query: aliasPlan.alternate, literal: aliasPlan.literal, terms: aliasPlan.terms } } : {}),
       ...(expansions.length ? { expansions, expansionAliases: expansionStrategies.map(strategy => strategy.alias ? { query: strategy.alias.alternate, literal: strategy.alias.literal, terms: strategy.alias.terms } : null) } : {}),
+      ...(contentDate ? { content_date: true } : {}),
       ...(extra.linked?{links:[...extra.linked.values()]}:{}) });
-    let after;
     if (args.cursor != null) {
-      try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
       if (!plain(after) || after.s !== signature || typeof after.i !== 'string' || !Number.isInteger(after.v) || !Number.isInteger(after.r) || typeof after.t !== 'string') fail(409, 'invalid_card_cursor', 'This cursor belongs to another query, scope or data revision.');
     }
     const seedIDs = new Set(extra.seedRefs?.map(ref => ref.record_id)), seedTexts = new Set(extra.seedTexts);
@@ -1019,7 +1024,8 @@ export class CardTools {
       ...(observation?{expanded_terms:observation.groups[0]}:{}), ...(resolvedAliases.length ? { resolved_aliases: resolvedAliases } : {}),
       ...(expansions.length ? { expanded_queries: expansions } : {}),
       ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.linked?{saved_only:true}:{}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : filters.relative ? { resolved_bounds: { field: 'captured_at', timezone: filters.relative.timezone, gte: filters.relative.gte, lt: filters.relative.lt } } : timeClue ? { resolved_bounds: { field: 'captured_at', timezone: timeClue.timeZone, gte: timeClue.gte, lt: timeClue.lt } } : {}) };
-    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
+    if (contentDate) result.time_clue_fallback = 'content_date';
+    const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score, ...(contentDate ? { content_date: true } : {}) })).toString('base64url');
     const originals=[];
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
@@ -1089,7 +1095,7 @@ export class CardTools {
       const fallback = this.query(user, { ...args, mode: 'hybrid' }, scope, budget, contentOptions);
       if (fallback.items.length) content = { ...fallback, fallback_from: 'auto' };
     }
-    return content.items.length ? { ...content, time_clue_fallback: 'content_date' } : result;
+    return content.items.length ? content : result;
   }
   onDate(user, args, scope, budget, excludedSources, contextTimeZone) {
     const timezone = args.timezone ?? args.filters?.timezone ?? (typeof contextTimeZone === 'string' && validTimeZone(contextTimeZone) ? contextTimeZone : 'UTC'), formatter = timezoneFormatter(timezone);

@@ -664,12 +664,27 @@ export class Store {
       ? parseRelativeTimeQuery(rawQuery, { acceptedAt: nowMs, timeZone: timezone ?? localTimeZone() })
       : null;
     if (clue) scope = { ...scope, q: clue.query, captured_from: clue.gte, captured_before: clue.lt };
-    const fallbackToContent = result => {
-      if (skipTimeClue || cursor || !clue?.explicit || result?.unchanged || result?.records?.length) return result;
-      const fallback = this.listRecords(user, { limit, cursor: null, match, sort, search_order, timezone, ...baseScope, q: rawQuery },
+    // The inner cursor still belongs to the original keyword search, including
+    // its exact/spelling/concept phase. Keep capture-date and content pages apart.
+    const contentPrefix = clue?.explicit ? 'date_' + sha(json([user, Object.entries(baseScope).sort(), sort, search_order, timezone, agent])) + '_' : null;
+    const contentPage = (inner, empty) => {
+      const page = this.listRecords(user, { limit, cursor: inner, match, sort, search_order, timezone, ...baseScope },
         { agent, revisionEpoch, canContinue, now: nowMs, skipTimeClue: true });
-      return fallback.records?.length ? { ...fallback, time_clue_fallback: 'content_date' } : result;
+      const mark = result => {
+        if (!result) return result;
+        if (empty && !result.records?.length) return empty;
+        return { ...result, time_clue_fallback: 'content_date',
+          next_cursor: result.next_cursor ? contentPrefix + result.next_cursor : null };
+      };
+      return page instanceof Promise ? page.then(mark) : mark(page);
     };
+    if (typeof cursor === 'string' && cursor.startsWith('date_')) {
+      if (!contentPrefix || !cursor.startsWith(contentPrefix) || cursor.length === contentPrefix.length)
+        fail(400, 'invalid_cursor', 'Invalid event date cursor for this search.');
+      return contentPage(cursor.slice(contentPrefix.length));
+    }
+    const fallbackToContent = result => !cursor && contentPrefix && !result?.unchanged && !result?.records?.length
+      ? contentPage(null, result) : result;
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const feedAlias = match === 'keywords' && q.trim() ? noteFeedAliasPlan(this, user, q) : null;
