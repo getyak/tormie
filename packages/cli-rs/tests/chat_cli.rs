@@ -43,6 +43,7 @@ fn message_only_conflicts_with_tools_and_non_main_conversation_options() {
         vec!["--new"],
         vec!["--conversation-id", "74f665a7-f05b-4bd3-8243-82b836915b3f"],
     ] {
+        let option_name = option[0].to_owned();
         let result = Command::new(env!("CARGO_BIN_EXE_tormie-native"))
             .args(["chat", "--message-only"])
             .args(option)
@@ -51,10 +52,10 @@ fn message_only_conflicts_with_tools_and_non_main_conversation_options() {
             .unwrap();
         assert_eq!(result.status.code(), Some(2));
         let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-        assert_eq!(
-            error["error"]["message"],
-            "Invalid flags, values, or argument combination."
-        );
+        assert_eq!(error["schema_version"], 1);
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains("--message-only"), "{message}");
+        assert!(message.contains(&option_name), "{message}");
     }
 }
 

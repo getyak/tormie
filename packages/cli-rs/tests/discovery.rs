@@ -150,6 +150,48 @@ fn space_actions_have_precise_offline_permissions_and_help() {
 }
 
 #[test]
+fn context_pages_bounds_match_the_documented_payload_and_parser() {
+    let payload = data(&["schema", "context", "get"]);
+    assert_eq!(payload["input_schema"]["properties"]["pages"]["minimum"], 1);
+    assert_eq!(payload["input_schema"]["properties"]["pages"]["maximum"], 5);
+    let flags = &payload["flags_schema"]["properties"]["pages"];
+    assert_eq!(flags["minimum"], 1);
+    assert_eq!(flags["maximum"], 5);
+    assert_eq!(flags["default"], 1);
+    for (name, key, expected) in [
+        ("byte_budget", "minimum", json!(2048)),
+        ("byte_budget", "maximum", json!(32768)),
+        ("query", "maxLength", json!(500)),
+        ("task", "maxLength", json!(1000)),
+        ("limit", "maximum", json!(20)),
+    ] {
+        assert_eq!(
+            payload["flags_schema"]["properties"][name][key],
+            expected,
+            "{name}.{key}"
+        );
+    }
+    let parent = data(&["schema", "context"]);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["minimum"], 1);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["maximum"], 5);
+    assert_eq!(parent["flags_schema"]["properties"]["pages"]["default"], 1);
+    for value in ["0", "6"] {
+        let result = run(&["context", "--pages", value]);
+        assert_eq!(result.status.code(), Some(2), "pages={value}");
+        let json: Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(json["error"]["message"], "Invalid value for `--pages`.");
+    }
+    for value in ["1", "5"] {
+        // Accepted by the parser: the next error is a flag conflict, never an invalid page count.
+        let result = run(&["context", "--pages", value, "--token-stdin", "--input-stdin"]);
+        assert_eq!(result.status.code(), Some(2), "pages={value}");
+        let json: Value = serde_json::from_slice(&result.stderr).unwrap();
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(message.contains("--token-stdin"), "pages={value} {message}");
+    }
+}
+
+#[test]
 fn invalid_spaces_stop_before_connecting_or_echoing_user_data() {
     let id = "3386f95c-1935-44a8-9681-e4448c49622d";
     let cases: &[&[&str]] = &[

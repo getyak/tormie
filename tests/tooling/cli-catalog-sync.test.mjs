@@ -7,7 +7,17 @@ import { commands } from '../fixtures/cli-before-rust/catalog.mjs';
 const catalog = JSON.parse(readFileSync(new URL('../../packages/cli-rs/src/knowledge/catalog.json', import.meta.url), 'utf8'));
 
 test('CLI knowledge catalog stays in sync with current retrieval tool schemas', () => {
-  const expected = new Map(commands.map(command => [command.command, command]));
+  // The Rust CLI adds client-side validation and pagination to the service contracts.
+  // Copy each schema separately because the service reuses the same refs schema.
+  const expected = new Map(commands.map(command => [command.command, structuredClone(command)]));
+  expected.get('related').input_schema.properties.seeds.minItems = 1;
+  expected.get('terms').input_schema.properties.refs.minItems = 1;
+  const context = expected.get('context get');
+  context.description = 'Search one bounded page (or up to --pages bounded pages) and build a transient exact-source context pack. Optional curated Memory stays separate; no model call.';
+  context.input_schema.properties.pages = {
+    type: 'integer', minimum: 1, maximum: 5, default: 1,
+    description: 'Follow up to this many bounded search pages before building the pack. Default 1; maximum 5.',
+  };
   for (const command of catalog.commands) {
     const want = expected.get(command.command);
     if (!want) continue;

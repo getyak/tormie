@@ -614,6 +614,14 @@ pub(crate) fn run() -> ExitCode {
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             ) =>
         {
+            if error.kind() == ErrorKind::DisplayHelp
+                && error.to_string().contains("Usage: tormie [OPTIONS] [COMMAND]")
+            {
+                return match print_root_help() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(_) => ExitCode::FAILURE,
+                };
+            }
             return if error.print().is_ok() {
                 ExitCode::SUCCESS
             } else {
@@ -626,7 +634,7 @@ pub(crate) fn run() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         // A service error may also be named invalid_arguments. Preserve its recovery advice.
         Err(error) if error.exit == 2 => usage::input_error(|_| error),
-        Err(error) => usage::emit_json(error, None),
+        Err(error) => usage::emit_json(error),
     }
 }
 
@@ -684,7 +692,7 @@ impl Cli {
                 output(discovery::schema(&command)?)
             }
             Some(RootCommand::Help { command, .. }) if command == ["legacy"] => {
-                print_help(&mut Cli::command())
+                print_root_help()
             }
             Some(RootCommand::Help { command, .. }) if !command.is_empty() => {
                 let mut root = Cli::command();
@@ -698,7 +706,7 @@ impl Cli {
                 print_help(current)
             }
             Some(RootCommand::Help { .. }) | None if self.json => output(discovery(false)),
-            Some(RootCommand::Help { .. }) | None => print_help(&mut Cli::command()),
+            Some(RootCommand::Help { .. }) | None => print_root_help(),
         }
     }
 }
@@ -749,7 +757,7 @@ fn doctor() -> Value {
         }
         Some((command, target)) => (
             json!({"state":"shadowed","command":command,"target":target}),
-            "Update PATH to select this executable.",
+            "Another Tormie executable comes first on PATH. Run that command's doctor to inspect it, or update PATH if this executable should be selected.",
         ),
         None => (
             json!({"state":"missing"}),
@@ -902,6 +910,126 @@ fn note_schema(command: &[String]) -> Result<Value, Failure> {
 
 fn print_help(command: &mut clap::Command) -> Result<(), Failure> {
     command.print_long_help().map_err(|_| output_failure())
+}
+
+const ROOT_HELP_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Find and read:",
+        &[
+            "search",
+            "read",
+            "context",
+            "notes",
+            "on-date",
+            "related",
+            "terms",
+            "stats",
+            "attachments",
+        ],
+    ),
+    ("Capture and chat:", &["add", "ask", "chat"]),
+    ("Memory and Spaces:", &["memory", "library", "space", "profile"]),
+    (
+        "Workspace and automation:",
+        &[
+            "agent",
+            "conversations",
+            "messages",
+            "runs",
+            "sync",
+            "connections",
+            "tools",
+            "tokens",
+            "config",
+            "mcp",
+            "import",
+            "export",
+            "harness",
+        ],
+    ),
+    (
+        "Setup and diagnostics:",
+        &["auth", "setup", "doctor", "version", "update", "help", "schema"],
+    ),
+];
+
+fn root_help() -> String {
+    let command = Cli::command();
+    let rendered = command.clone().render_long_help().to_string();
+    let Some(start) = rendered.find("Commands:\n") else {
+        return rendered;
+    };
+    let Some(offset) = rendered[start..].find("\nOptions:\n") else {
+        return rendered;
+    };
+    let end = start + offset;
+    let visible: Vec<_> = command
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set())
+        .map(|sub| sub.get_name())
+        .collect();
+    let width = visible
+        .iter()
+        .map(|name| name.len())
+        .max()
+        .unwrap_or(0)
+        .max(12)
+        + 2;
+    let mut remaining = visible.clone();
+    let mut sections = String::new();
+    let render_group = |heading: &str,
+                        names: &[&str],
+                        remaining: &mut Vec<&str>,
+                        sections: &mut String| {
+        let present: Vec<_> = names
+            .iter()
+            .copied()
+            .filter(|name| remaining.contains(name))
+            .collect();
+        if present.is_empty() {
+            return;
+        }
+        sections.push_str(heading);
+        sections.push('\n');
+        for name in present {
+            let Some(sub) = command.find_subcommand(name) else {
+                continue;
+            };
+            let about = sub.get_about().map(|value| value.to_string()).unwrap_or_default();
+            let aliases: Vec<_> = sub
+                .get_visible_aliases()
+                .into_iter()
+                .map(|alias| format!("alias: {alias}"))
+                .collect();
+            let suffix = if aliases.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", aliases.join(", "))
+            };
+            sections.push_str(&format!("  {name:<width$}{about}{suffix}\n"));
+            remaining.retain(|item| *item != name);
+        }
+        sections.push('\n');
+    };
+    for (heading, names) in ROOT_HELP_GROUPS {
+        render_group(heading, names, &mut remaining, &mut sections);
+    }
+    if !remaining.is_empty() {
+        render_group("Other commands:", &remaining.clone(), &mut remaining, &mut sections);
+    }
+    while sections.ends_with("\n\n") {
+        sections.pop();
+    }
+    sections.push('\n');
+    format!("{}{}{}", &rendered[..start], sections, &rendered[end..])
+}
+
+fn print_root_help() -> Result<(), Failure> {
+    let text = root_help();
+    io::stdout()
+        .lock()
+        .write_all(text.as_bytes())
+        .map_err(|_| output_failure())
 }
 
 #[derive(Subcommand)]

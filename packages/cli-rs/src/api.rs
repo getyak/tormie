@@ -1,13 +1,15 @@
 use std::env;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -218,7 +220,10 @@ impl Connection {
             notice: None,
             session: Value::Null,
         };
-        let response = api.get("/auth/session", &[]).map_err(|error| {
+        let started = Instant::now();
+        let response = api.get("/auth/session", &[]);
+        timing("auth_session", started, response.is_ok());
+        let response = response.map_err(|error| {
             if api.saved_profile && error.http_status == 401 {
                 Failure::operational("credential_revoked", 401, login_hint)
             } else {
@@ -427,19 +432,65 @@ impl Api {
     }
 
     pub fn check_scope(&self, scope: &str) -> Result<(), Failure> {
-        if self.scopes.is_none() || self.has_scope(scope) {
-            Ok(())
-        } else {
-            Err(Failure::operational(
-                "scope_denied",
-                403,
-                if self.saved_profile && scope == "records:write" {
-                    "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant."
-                } else {
-                    "Use an explicitly authorized token with the required scope."
-                },
-            ))
+        self.check_scopes(&[scope])
+    }
+
+    pub fn check_scopes(&self, scopes: &[&str]) -> Result<(), Failure> {
+        if self.scopes.is_none() {
+            return Ok(());
         }
+        let missing: Vec<String> = scopes
+            .iter()
+            .filter(|scope| !self.has_scope(scope))
+            .map(|scope| (*scope).to_owned())
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let next_action = if self.saved_profile
+            && missing.iter().any(|scope| scope == "records:write")
+        {
+            "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant.".to_owned()
+        } else {
+            "Use an explicitly authorized token or grant with the required scope.".to_owned()
+        };
+        let message = if let [scope] = missing.as_slice() {
+            format!("The current grant is missing the required scope `{scope}`.")
+        } else {
+            format!(
+                "The current grant is missing required scopes: {}.",
+                missing
+                    .iter()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let mut failure =
+            Failure::operational("scope_denied", 403, &next_action).scopes(missing, self.scopes.clone());
+        failure.message = message;
+        Err(failure)
+    }
+
+    pub fn granted_scopes(&self) -> Option<Vec<String>> {
+        self.scopes.clone()
+    }
+
+    pub fn capabilities(&self) -> Result<Value, Failure> {
+        let started = Instant::now();
+        if let Some(capabilities) = read_capability_cache(self.origin(), self.account) {
+            timing("capabilities_cache_hit", started, true);
+            return Ok(capabilities);
+        }
+        let response = self.get("/config", &[]);
+        timing("capabilities_fetch", started, response.is_ok());
+        let config = response?;
+        let capabilities = config
+            .get("capabilities")
+            .cloned()
+            .unwrap_or(Value::Null);
+        write_capability_cache(self.origin(), self.account, &capabilities);
+        Ok(capabilities)
     }
 
     pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
@@ -591,6 +642,300 @@ fn endpoint(origin: &Url, path: &str) -> Result<Url, Failure> {
     Ok(url)
 }
 
+const CAPABILITY_CACHE_SCHEMA: u64 = 1;
+const CAPABILITY_CACHE_TTL_SECONDS: u64 = 300;
+
+fn capability_cache_dir() -> Option<PathBuf> {
+    if let Some(value) = env::var_os("TORMIE_CAPABILITY_CACHE") {
+        let text = value.to_string_lossy();
+        if text == "off" || text == "0" {
+            return None;
+        }
+        if !text.is_empty() {
+            return Some(PathBuf::from(value).join("capabilities"));
+        }
+    }
+    if let Some(directory) = env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(directory).join("tormie").join("capabilities"));
+    }
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var_os("USERPROFILE").filter(|value| !value.is_empty()))?;
+    let home = PathBuf::from(home);
+    if cfg!(target_os = "macos") {
+        Some(home.join("Library/Caches/tormie/capabilities"))
+    } else if cfg!(windows) {
+        let base = env::var_os("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        Some(base.join("tormie").join("capabilities"))
+    } else {
+        Some(home.join(".cache").join("tormie").join("capabilities"))
+    }
+}
+
+fn capability_cache_file(origin: &str, account: Option<Uuid>) -> Option<PathBuf> {
+    let directory = capability_cache_dir()?;
+    let account = account.map(|id| id.to_string()).unwrap_or_default();
+    let key = format!(
+        "v{CAPABILITY_CACHE_SCHEMA}|{origin}|{account}|{}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let digest = Sha256::digest(key.as_bytes());
+    let name: String = digest
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(directory.join(format!("{name}.json")))
+}
+
+fn private_cache_directory(metadata: &fs::Metadata) -> bool {
+    if !metadata.file_type().is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.permissions().mode() & 0o077 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+#[cfg(unix)]
+fn open_private_cache_directory(directory: &std::path::Path) -> Option<File> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::FromRawFd;
+    let path = CString::new(directory.as_os_str().as_bytes()).ok()?;
+    let fd = unsafe {
+        libc::open(
+            path.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let directory = unsafe { File::from_raw_fd(fd) };
+    private_cache_directory(&directory.metadata().ok()?).then_some(directory)
+}
+
+#[cfg(unix)]
+fn open_cache_file_at(directory: &std::path::Path, name: &str) -> Option<File> {
+    use std::ffi::CString;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let directory = open_private_cache_directory(directory)?;
+    let name = CString::new(name).ok()?;
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    Some(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn write_cache_file_at(directory: &std::path::Path, name: &str, serialized: &[u8]) -> Option<()> {
+    use std::ffi::CString;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let directory = open_private_cache_directory(directory)?;
+    let stem = name.strip_suffix(".json").unwrap_or(name);
+    let temp_name = format!(".{stem}.{}.tmp", std::process::id());
+    let temp = CString::new(temp_name.as_str()).ok()?;
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            temp.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    if fd < 0 {
+        return None;
+    }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    let written = file.write_all(serialized).is_ok() && file.flush().is_ok();
+    drop(file);
+    if !written {
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0);
+        }
+        return None;
+    }
+    let target = CString::new(name).ok()?;
+    let renamed = unsafe {
+        libc::renameat(
+            directory.as_raw_fd(),
+            temp.as_ptr(),
+            directory.as_raw_fd(),
+            target.as_ptr(),
+        )
+    };
+    if renamed != 0 {
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temp.as_ptr(), 0);
+        }
+        return None;
+    }
+    Some(())
+}
+
+fn read_capability_cache(origin: &str, account: Option<Uuid>) -> Option<Value> {
+    let path = capability_cache_file(origin, account)?;
+    let directory = path.parent()?;
+    let file_name = path.file_name()?.to_str()?;
+    #[cfg(unix)]
+    let file = open_cache_file_at(directory, file_name)?;
+    #[cfg(not(unix))]
+    let file = {
+        use std::fs::OpenOptions;
+        let directory_metadata = fs::symlink_metadata(directory).ok()?;
+        if !private_cache_directory(&directory_metadata) {
+            return None;
+        }
+        let path_metadata = fs::symlink_metadata(&path).ok()?;
+        if !path_metadata.file_type().is_file() || path_metadata.len() > 256 * 1024 {
+            return None;
+        }
+        OpenOptions::new().read(true).open(&path).ok()?
+    };
+    let metadata = file.metadata().ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > 256 * 1024 {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return None;
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut limited = file.take(256 * 1024 + 1);
+    limited.read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 256 * 1024 {
+        return None;
+    }
+    let record: Value = serde_json::from_slice(&bytes).ok()?;
+    let fetched = record["fetched_at"].as_u64()?;
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let expected_account = account.map(|id| id.to_string()).unwrap_or_default();
+    if record["schema_version"].as_u64()? != CAPABILITY_CACHE_SCHEMA
+        || record["origin"].as_str()? != origin
+        || record["account"].as_str().unwrap_or_default() != expected_account
+        || now < fetched
+        || now - fetched > CAPABILITY_CACHE_TTL_SECONDS
+        || !record["capabilities"].is_object()
+    {
+        return None;
+    }
+    Some(record["capabilities"].clone())
+}
+
+fn write_capability_cache(origin: &str, account: Option<Uuid>, capabilities: &Value) {
+    if !capabilities.is_object() {
+        return;
+    }
+    let Some(path) = capability_cache_file(origin, account) else {
+        return;
+    };
+    let Some(directory) = path.parent() else {
+        return;
+    };
+    if let Some(parent) = directory.parent()
+        && !parent.exists()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    #[cfg(unix)]
+    let result = {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(directory)
+    };
+    #[cfg(not(unix))]
+    let result = fs::create_dir(directory);
+    match result {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return,
+    }
+    let Ok(metadata) = fs::symlink_metadata(directory) else {
+        return;
+    };
+    if !private_cache_directory(&metadata) {
+        return;
+    }
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let record = json!({
+        "schema_version": CAPABILITY_CACHE_SCHEMA,
+        "origin": origin,
+        "account": account.map(|id| id.to_string()).unwrap_or_default(),
+        "fetched_at": now,
+        "capabilities": capabilities,
+    });
+    let Ok(serialized) = serde_json::to_vec(&record) else {
+        return;
+    };
+    let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+        return;
+    };
+    #[cfg(unix)]
+    {
+        let _ = write_cache_file_at(directory, file_name, &serialized);
+    }
+    #[cfg(not(unix))]
+    {
+        use std::fs::OpenOptions;
+        let stem = file_name.strip_suffix(".json").unwrap_or(file_name);
+        let temp = directory.join(format!(".{stem}.{}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        if let Ok(mut file) = options.open(&temp) {
+            if file.write_all(&serialized).is_ok() && file.flush().is_ok() {
+                if fs::rename(&temp, &path).is_err() {
+                    let _ = fs::remove_file(&path);
+                    let _ = fs::rename(&temp, &path);
+                }
+            }
+        }
+        let _ = fs::remove_file(&temp);
+    }
+}
+
+pub(crate) fn timing(phase: &str, started: Instant, ok: bool) {
+    if env::var_os("TORMIE_TIMING").is_some_and(|value| value == "1") {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{}",
+            json!({"timing": {
+                "phase": phase,
+                "ms": started.elapsed().as_millis() as u64,
+                "ok": ok
+            }})
+        );
+    }
+}
+
 fn send(request: RequestBuilder) -> Result<Response, Failure> {
     request.send().map_err(|_| {
         Failure::operational(
@@ -657,7 +1002,7 @@ fn successful(response: Response) -> Result<Response, Failure> {
             401 | 403 => "Check the token, expiry, and required scope.",
             409 => "Check the expected workspace and whether the idempotency key was already used.",
             408 | 429 | 500..=599 => {
-                "Retry an unconfirmed write with the same input and idempotency key."
+                "Retry the request. For an unconfirmed write, reuse the same input and idempotency key."
             }
             _ => "Check the command schema and service requirements before retrying.",
         };
