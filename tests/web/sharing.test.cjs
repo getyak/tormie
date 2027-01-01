@@ -1109,8 +1109,10 @@ test('editions reading links require explicit creation and reveal only the curre
   await reader.goto(link.split('#')[0]);
   assert.doesNotMatch(await reader.locator('main').textContent(),/Synthetic/);
   await reader.goto('about:blank');await reader.goto(link);
-  await reader.locator('main').filter({hasText:'Synthetic'}).waitFor({timeout:6000});
-  assert.equal(await reader.locator('main').textContent(),'Synthetic ••• · <script>alert(1)</script>');
+  await reader.locator('[data-reading]').filter({hasText:'Synthetic'}).waitFor({timeout:6000});
+  assert.equal(await reader.locator('[data-reading]').textContent(),'Synthetic ••• · <script>alert(1)</script>');
+  assert.equal(await reader.locator('[data-state]').isHidden(),true);
+  assert.equal(await reader.title(),'Shared note · Tormie');
   await sheet.locator('[data-active] button').click();
   await sheet.locator('[data-created] input').waitFor({state:'hidden'});
   assert.equal((await reader.reload()).status(),404);

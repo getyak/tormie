@@ -7331,7 +7331,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsAddAPassword: return ["Add a password","添加密码","新增密碼","パスワードを追加"]
     case .prefsNewPassword: return ["New password","新密码","新密碼","新しいパスワード"]
     case .prefsConfirmPassword: return ["Confirm password","确认密码","確認密碼","パスワードの確認"]
-    case .prefsPasswordHint: return ["At least 6 characters. Passwords are never saved in local drafts.","至少 6 个字符。密码不会保存在本地草稿中。","至少 6 個字元。密碼不會儲存在本地草稿中。","6文字以上。パスワードは端末の下書きに保存されません。"]
+    case .prefsPasswordHint: return ["At least 6 characters. Passwords are never saved in local drafts. Changing your password signs out other devices; API credentials stay active.","至少 6 个字符。密码不会保存在本地草稿中。修改密码会让其他设备退出登录；API 凭据保持有效。","至少 6 個字元。密碼不會儲存在本地草稿中。修改密碼會讓其他裝置登出；API 憑證維持有效。","6文字以上。パスワードは端末の下書きに保存されません。パスワードを変更すると他のデバイスはサインアウトされます。API 資格情報は有効なままです。"]
     case .prefsSavePassword: return ["Save password","保存密码","儲存密碼","パスワードを保存"]
     case .prefsLinkedSignInMethods: return ["Linked sign-in methods","已关联的登录方式","已關聯的登入方式","連携済みのログイン方法"]
     case .prefsConnected: return ["Connected","已连接","已連線","接続済み"]

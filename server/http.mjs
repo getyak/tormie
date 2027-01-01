@@ -623,8 +623,7 @@ function assembleApplication({
       !(knowledgeCall || method === 'GET' && ['/auth/session', '/config'].includes(path)))) {
       fail(403, 'scope_denied', 'This token allows only note search and exact text reads.');
     }
-    const reading = /^\/reading\/([a-f0-9-]{36})$/.exec(path);
-    if (method==='GET' && reading) return snapshots.read(response,reading[1]);
+    if (method==='GET' && /^\/reading(?:\/|$)/.test(path)) return snapshots.read(response,path,request.headers['accept-language']);
     const noteActionPath = /^\/note-action-requests\/([0-9a-f-]{36})(?:\/(review|decision))?$/u.exec(path);
     if (method === 'GET' && noteActionPath?.[2] === 'review') return noteReviewPage(response);
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
@@ -934,7 +933,18 @@ function assembleApplication({
     if (method === 'POST' && path === '/auth/devices/sign-out-others') {sessionOnly(session);const revoked=store.transaction(()=>store.sessionDevices.revokeOthers(user,session.hash));return json(response,200,{ok:true,revoked});}
     const devicePath=path.match(/^\/auth\/devices\/([^/]+)$/);
     if (method === 'DELETE' && devicePath) {sessionOnly(session);const result=store.transaction(()=>store.sessionDevices.revoke(user,validateID(devicePath[1]),session.hash));if(result==='missing')fail(404,'device_not_found','This device is unavailable. Refresh your devices.');if(result==='current')fail(409,'current_device','Use Sign out to leave this device.');return json(response,200,{ok:true});}
-    if (method === 'POST' && path === '/auth/email/password') { sessionOnly(session); const input = await data(request); return json(response, 200, { user: store.setPassword(user, input.password) }); }
+    if (method === 'POST' && path === '/auth/email/password') {
+      sessionOnly(session);
+      const input = await data(request);
+      // A new password ends other interactive sessions. The current session
+      // stays signed in; separately managed API credentials remain active.
+      const changed = store.transaction(() => {
+        const nextUser = store.setPassword(user, input.password);
+        const sessions_revoked = store.sessionDevices.revokeOthers(user, session.hash);
+        return { user: nextUser, sessions_revoked };
+      });
+      return json(response, 200, changed);
+    }
     if (path === '/agentroom/profile' && method === 'GET' && agentRoomBinding) {
       const { profile } = agents.readSpace(user, 'tormie');
       return json(response, 200, { name: profile.name, tagline: profile.tagline,
@@ -1148,7 +1158,7 @@ function assembleApplication({
       const input=await data(request,90000);
       request.assertActive();
       if (path.endsWith('/revoke')) return json(response,200,snapshots.remove(user,input.id));
-      return json(response,201,snapshots.create(user,input));
+      return json(response,201,snapshots.create(user,input,key(request)));
     }
     if (path === '/records/share-stats' && method === 'GET') {
       sessionOnly(session);

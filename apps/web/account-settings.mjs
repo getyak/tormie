@@ -7,6 +7,7 @@ import {noteCount,syncText,accountSettingsMarkup,settingsSections} from './accou
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {deviceName,validateDevices} from './account-devices.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
+import {openProductFeedbackDialog} from './product-feedback.mjs';
 
 const DEVELOPER_SCOPE = 'knowledge:read';
 const DEVELOPER_DAYS = 90;
@@ -116,7 +117,12 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     if(visible&&!root.hidden&&section==='developer')render();
   };
   if(developerPage)window.addEventListener('pagehide',clearPageSecret);
-  function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';navigationObserver?.disconnect();navigationObserver=null;}
+  let feedbackSheet;
+  function clearTransient(){
+    feedbackSheet?.close();
+    feedbackSheet?.remove();
+    feedbackSheet = null;
+    previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();developerCreate=false;developerDraft={name:'',capability:'',days:DEVELOPER_DAYS};developerError='';navigationObserver?.disconnect();navigationObserver=null;}
   function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription||(privacyDraft.model??privacy.chat_model)!==privacy.chat_model);}
   function revealCategory(){
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
@@ -427,6 +433,10 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       if (updated.user?.id !== identity.userId) throw new Error('The linked account identity was not confirmed.');
       session = updated; status('Sign-in methods refreshed from the service.');
     }));
+    bind('[data-product-feedback]', 'click', (_,node) => {
+      const captured = options();
+      feedbackSheet = openProductFeedbackDialog({ owner: identity.userId, trigger: node, request: (path, extra = {}) => request(path, { ...extra, ...captured }) });
+    });
     bind('[data-guide-import]', 'click', () => onNavigate('onboarding',{importNotes:true}));
     bind('[data-guide-continue]', 'click', () => { onNavigate('onboarding'); });
     bind('[data-guide-restart]', 'click', () => act(token => updateGuide({ restart: true }, token)));

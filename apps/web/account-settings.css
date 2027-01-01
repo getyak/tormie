@@ -649,3 +649,25 @@ dialog.tm-agenda [data-checks]:empty {display:none}
   .account-settings.account-guide:not(.note-import) [data-guide=skip] { min-height: 44px; }
   .account-settings.account-guide.note-import .ni-head button { min-width: 44px; min-height: 44px; }
 }
+
+/* Shared account-help feedback dialog on Web and Mac desktop. */
+.product-feedback-dialog{width:min(480px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);padding:22px;border:1px solid var(--mac-line,#e3e8e3);border-radius:16px;background:var(--mac-paper,#fff);color:var(--mac-ink,#252a28);box-shadow:0 24px 110px #23332c24,0 2px 12px #23332c08;overflow:auto;color-scheme:light dark}
+.product-feedback-dialog::backdrop{background:rgb(12 16 13 / 38%)}
+.product-feedback-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+.product-feedback-heading h2{margin:0;font-size:1.25rem;line-height:1.3;font-weight:600;letter-spacing:-.01em;color:var(--mac-ink,#252a28)}
+.product-feedback-close{flex:none;min-width:44px;min-height:44px;padding:6px 10px;border:0;border-radius:8px;background:transparent;color:var(--mac-secondary,#66736b);font:inherit;font-size:.8125rem;cursor:pointer}
+.product-feedback-close:hover{background:var(--mac-hover,#f0f3ef);color:var(--mac-accent-ink,#375a4b)}
+.product-feedback-body form{display:grid;gap:6px}
+.product-feedback-body .dialog-note{margin:0 0 8px;padding:12px 14px;border-radius:10px;background:var(--mac-control,#f5f7f5);color:var(--mac-secondary,#5f6c63);font-size:.8125rem;line-height:1.65}
+dialog.product-feedback-dialog #productFeedback label{display:block;margin-top:6px;color:var(--mac-ink,#39443c);font-size:.8125rem;font-weight:600}
+dialog.product-feedback-dialog #productFeedback input,dialog.product-feedback-dialog #productFeedback select,dialog.product-feedback-dialog #productFeedback textarea{display:block;width:100%;min-height:44px;margin:0;border:1px solid var(--mac-line,#dce1d9);border-radius:9px;padding:10px 12px;background:var(--mac-paper,#fff);color:var(--mac-ink,#252a28);font:inherit;font-size:.9375rem;line-height:1.5}
+dialog.product-feedback-dialog #productFeedback textarea{min-height:92px;resize:vertical}
+dialog.product-feedback-dialog #productFeedback :is(input,select,textarea):focus-visible,dialog.product-feedback-dialog .product-feedback-close:focus-visible{outline:2px solid var(--mac-focus,#4e6d5b) !important;outline-offset:2px}
+.product-feedback-body .inline-error{margin:4px 1px 0;color:var(--mac-failed-send-action,#8c413b);font-size:.8125rem;line-height:1.5}
+dialog.product-feedback-dialog #feedbackStatus{margin:2px 1px 0;color:var(--mac-accent-ink,#375a4b);font-size:.8125rem;line-height:1.5}
+dialog.product-feedback-dialog #feedbackStatus:empty{display:none}
+dialog.product-feedback-dialog #productFeedback .dialog-actions{display:flex;justify-content:flex-end;margin-top:12px}
+dialog.product-feedback-dialog #sendProductFeedback{min-height:44px;padding:10px 20px;border:0;border-radius:10px;background:var(--mac-accent,#375a4b);color:var(--mac-paper,#fff);font:inherit;font-size:.875rem;font-weight:600;cursor:pointer}
+dialog.product-feedback-dialog #sendProductFeedback:hover{background:var(--mac-accent-ink,#2d4a3e)}
+dialog.product-feedback-dialog #sendProductFeedback:disabled{opacity:.55;cursor:default}
+@media(max-width:480px){.product-feedback-dialog{padding:18px;width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}}

@@ -35,6 +35,7 @@
   "interface-language.mjs",
   "account-settings.css",
   "account-settings.mjs",
+  "product-feedback.mjs",
   "saved-permissions.mjs",
   "agent-identity.mjs",
   "agent-markdown-panel.mjs",
