@@ -59,7 +59,9 @@ test('People pages show other mentioning notes and add one to the timeline with 
   await p.locator('.cl-mentions').filter({hasText:'阿明说周末去爬山'}).waitFor();
   await p.locator('.cl-mention',{hasText:'带了两张旧照片'}).waitFor({state:'detached'});
   assert.equal(await p.locator('.cl-mention').count(),1);
-  await p.locator('.cl-traits').filter({hasText:'带了两张旧照片'}).waitFor();
+  const observation=p.locator('.cl-event.person-observation').filter({hasText:'带了两张旧照片'});
+  await observation.locator('[data-collection=source]').waitFor();
+  assert.equal((await observation.innerText()).match(/带了两张旧照片/g).length,1);
   const read=application.library.collections.browse(user.id,{category:'person',title:'许明'},application.library.collections.types(user.id),'owner');
   const added=read.items.find(item=>item.source?.record_id===photo.id);
   assert.ok(added);

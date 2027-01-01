@@ -322,6 +322,18 @@ export class LibraryCollections {
       if(actor!=='owner'&&items.length&&bytes>22000)break;
       items.push(data);
     }
+    // Only resolve the visible page, after grouping and pagination. Reuse the
+    // Library's exact UTF-16 spans and exclusions without expanding tool access.
+    const people=items.filter(item=>item.legacy_id&&item.category==='person');
+    if(actor==='owner'&&people.length){
+      const ids=people.map(item=>item.id);
+      const rows=this.library.entryRows(user,['e.id IN ('+ids.map(()=>'?').join(',')+')'],ids,ids.length);
+      const byID=new Map(rows.map(row=>[row.id,row]));
+      for(const item of people){
+        const row=byID.get(item.id);
+        if(row)Object.assign(item,this.library.entryView(row));
+      }
+    }
     return {items,total:list.length,next_offset:offset+items.length<list.length?offset+items.length:null,
       ...(category==='film'?(title?{film:matches[0]?.film}:{film_counts:filmCounts}):{}),
       ...(!title?{categories:types.map(t=>({id:t.id,name:t.name,layout:t.layout,builtin:t.builtin,revision:t.revision,

@@ -1,6 +1,6 @@
 import { escapeHTML as esc } from './api.mjs';
 import { mountPersonalMemory } from './desktop-memory.mjs';
-import { mountCollections } from './desktop-collections.mjs';
+import { mountCollections, personDetails, personSource } from './desktop-collections.mjs';
 import { bindSpaceMenus, refreshSpacePin } from './desktop-space-view.mjs';
 import { mountWords, wordCover, wordsSpace } from './desktop-words.mjs';
 import { mountPages } from './desktop-pages.mjs';
@@ -94,7 +94,10 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   }
 
   function show(next, { remember = true, initial } = {}) {
-    if (remember && view) stack.push(view);
+    if (remember && view) {
+      if (view.kind === 'collections') view.initial = { ...pages?.snapshot(), scroll: root.scrollTop };
+      stack.push(view);
+    }
     flight?.abort();
     clearTimeout(pollTimer);
     pages?.dispose(); pages=undefined;
@@ -142,9 +145,14 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
       return;
     }
     if(view.kind==='collections'){
-      pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),initial,
-        onLegacy:item=>item?.legacy_id?show({kind:'entity',id:item.legacy_id,entity:{id:item.legacy_id,name:item.title,type:item.category}}):
-          show({kind:'browse',type:'',query:''},{remember:false})});
+      pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),initial:initial || view.initial,
+        onLegacy:item=>{
+          if (item?.type === 'person.observation' && item.legacy_id && item.entities) {
+            return show({ kind:'entry', entry:item, entities:item.entities });
+          }
+          if (item?.legacy_id) return show({kind:'entity',id:item.legacy_id,entity:{id:item.legacy_id,name:item.title,type:item.category}});
+          show({kind:'browse',type:'',query:''},{remember:false});
+        }});
       return;
     }
     if(view.kind==='browse'&&!view.query&&!view.type&&!view.data&&cache.has('browse')){
@@ -280,10 +288,25 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
     return `<button type="button" class="library-entity" data-library-action="entity" data-id="${esc(entity.id)}"><span class="library-entity-icon">${icon(kind.icon, 21)}</span><span><strong>${esc(nameFor(entity))}</strong><small>${esc(kind.singular)}</small></span>${icon('right', 14)}</button>`;
   }
 
+  function linkedEntities(entry, entities) {
+    return (entry.entities || []).map(value => entities.find(entity => entity.id === entityID(value)) || value)
+      .filter(value => typeof value === 'object' && typeof value?.name === 'string');
+  }
+
   function entryRows(entries, { heading } = {}) {
     if (!entries?.length) return '';
     return `<section class="library-entries">${heading ? '<h2>' + heading + '</h2>' : ''}<ul>${entries.map(entry => {
       const date = dateFor(entry.fields?.occurred_on || entry.occurred_at);
+      if (entry.type === 'person.observation') {
+        const data = view.data?.organization || view.data;
+        const person = linkedEntities(entry, data.entities || (data.entity ? [data.entity] : []))[0];
+        const source = sourceIsExact(entry.source) ? personSource(entry, `data-library-action="source" data-id="${esc(entry.id)}"`) : '';
+        return `<li class="person-observation">
+          <button type="button" data-library-action="entry" data-id="${esc(entry.id)}">
+            <span><small>${esc(nameFor(person) || labelFor(entry))}${date ? ' · ' + esc(date) : ''}</small>
+            <span class="person-lines">${esc(personDetails(entry).join('\n'))}</span></span>${icon('right',16)}
+          </button>${source}</li>`;
+      }
       return `<li><button type="button" data-library-action="entry" data-id="${esc(entry.id)}"><span><small>${esc(labelFor(entry))}${date ? ' · ' + esc(date) : ''}</small><strong>${esc(entry.summary)}</strong></span>${icon('right', 16)}</button></li>`;
     }).join('')}</ul></section>`;
   }
@@ -359,9 +382,28 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
   function entryMarkup() {
     const { entry, entities = [] } = view;
     const date = dateFor(entry.fields?.occurred_on || entry.occurred_at);
-    const linked = (entry.entities || []).map(value => entities.find(entity => entity.id === entityID(value)) || value)
-      .filter(value => typeof value === 'object' && typeof value?.name === 'string');
+    const linked = linkedEntities(entry, entities);
     const evidence = evidenceKinds[entry.evidence_kind] ? t(evidenceKinds[entry.evidence_kind]) : '';
+    if (entry.type === 'person.observation') {
+      const person = linked[0];
+      const name = nameFor(person);
+      const lines = personDetails(entry).filter(line => !entry.summary.includes(line));
+      const source = sourceIsExact(entry.source) ? personSource(entry, 'data-library-action="source"', [entry.summary.trim(), ...lines]) : '';
+      const timeline = entityID(person) ? button(esc(t('library.timeline')) + icon('right',14), 'entity', `data-id="${esc(entityID(person))}"`, 'person') : '';
+      return `${backButton(t('library.back'))}${title(name || labelFor(entry),timeline)}
+        <article class="library-panel library-entry-detail person-observation">
+          <p class="library-quiet">${[date,evidence].filter(Boolean).map(esc).join(' · ')}</p>
+          <p class="library-summary">${esc(entry.summary)}</p>
+          ${lines.map(line => '<p>'+esc(line)+'</p>').join('')}
+          ${source}
+          <div class="library-actions">
+            ${button(esc(t('library.shareEntry')), 'share', '', 'share')}
+            ${button(esc(t('library.correctSummary')), 'edit')}
+            ${button(esc(t('library.changeAssociation')), 'relink')}
+            ${source ? button(esc(t('library.manageSource')), 'record') : ''}
+          </div>
+        </article>`;
+    }
     return `${backButton(t('library.back'))}${title(labelFor(entry))}
       <article class="library-panel library-entry-detail">
         ${date || evidence ? `<p class="library-quiet">${[date, evidence].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
@@ -608,7 +650,8 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
         return;
       }
       case 'source': {
-        const source = originals();
+        const data = view.data?.organization || view.data;
+        const source = id ? data?.entries?.find(entry => entry.id === id)?.source : originals();
         if (sourceIsExact(source)) return onOriginal(source);
         return;
       }
@@ -650,6 +693,9 @@ export function createDesktopLibrary({ root, memoryAvailable=()=>false, customCo
           if (result.id !== view.id || result.status !== 'applied') throw new Error(t('library.changeNotConfirmedByService'));
           view.data = { ...view.data, ...result };
           stack = [{ kind: 'browse', query: '', type: '' }];
+          for (const key of cache.keys()) {
+            if (key === 'browse' || key.startsWith('collection')) cache.delete(key);
+          }
           onChanged();
         });
       case 'more': return void load({ page: true });

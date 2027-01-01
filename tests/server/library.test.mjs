@@ -90,6 +90,13 @@ test('captures atomically and relates one experience and an attributed self-repo
   const watch = organization.entries.find(entry => entry.type === 'film.watch');
   const observation = organization.entries.find(entry => entry.type === 'person.observation');
   assert.equal(observation.evidence_kind,'self_report');
+  const people = (owner, actor, title) => library.collections.browse(owner, {category:'person',title}, library.collections.types(owner), actor).items;
+  const [card] = people(user,'owner');
+  assert.deepEqual(card.source,observation.source);
+  assert.equal(card.evidence_kind,'self_report');
+  assert.deepEqual(people(user,'owner',card.title)[0].source,observation.source);
+  assert.equal(people(user,'agent')[0].source.quote,undefined);
+  assert.deepEqual(people(peer,'owner'),[]);
   assert.equal(watch.fields.occurred_on,'2026-11-19');
   assert.equal(watch.entities.find(entity => entity.role === 'participant').id,observation.entities[0].id);
   for (const entry of organization.entries) {
