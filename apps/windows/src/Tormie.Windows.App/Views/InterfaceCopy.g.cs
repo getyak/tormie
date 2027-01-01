@@ -71,6 +71,15 @@ public sealed class InterfaceCopy
     public string AuthCancelLogin => new string[] { "Cancel sign-in","取消登录","取消登入","ログインをキャンセル" }[column];
     public string AuthCancelCreate => new string[] { "Cancel account creation","取消创建账号","取消建立帳號","アカウント作成をキャンセル" }[column];
     public string AuthNotConfirmed => new string[] { "Sign-in was not confirmed.","尚未确认登录成功。","尚未確認登入成功。","ログインを確認できませんでした。" }[column];
+    public string AuthServiceUnavailable => new string[] { "Sign-in is not available on this service yet.","此服务暂时无法登录。","此服務暫時無法登入。","このサービスではまだサインインできません。" }[column];
+    public string AuthAccountChanged => new string[] { "The signed-in account changed. Sign in again before continuing. Queued originals remain with their original account.","已登录账号发生变化，请重新登录后继续。排队中的原文仍属于原账号。","已登入帳號發生變化，請重新登入後繼續。排隊中的原文仍屬於原帳號。","サインイン中のアカウントが変わりました。続行するには再度サインインしてください。送信待ちの元データは元のアカウントに残ります。" }[column];
+    public string AuthSessionEnded => new string[] { "Your session ended. Sign in to continue.","登录已结束，请重新登录后继续。","登入已結束，請重新登入後繼續。","セッションが終了しました。続けるにはサインインしてください。" }[column];
+    public string AuthAccountDeleted => new string[] { "Account deleted. All Tormie sessions and API tokens are revoked.","账号已删除。所有 Tormie 会话和 API 令牌均已撤销。","帳號已刪除。所有 Tormie 工作階段和 API 權杖均已撤銷。","アカウントを削除しました。すべての Tormie セッションと API トークンは無効になりました。" }[column];
+    public string AuthAccountDeletedCleanup => new string[] { " Original-file cleanup will retry automatically."," 原始文件清理将自动重试。"," 原始檔案清理將自動重試。"," 元ファイルのクリーンアップは自動的に再試行されます。" }[column];
+    public string AuthUnsavedWordsTitle => new string[] { "Unsaved words","未保存的文字","未儲存的文字","未保存のテキスト" }[column];
+    public string AuthUnsavedWordsBody => new string[] { "Your session ended before these words were saved. Copy them before signing in.","登录在保存这些文字前已结束。请先复制它们，再重新登录。","登入在儲存這些文字前已結束。請先複製它們，再重新登入。","これらのテキストが保存される前にセッションが終了しました。サインインする前にコピーしてください。" }[column];
+    public string AuthUnsavedRecordDraft => new string[] { "Record draft","记录草稿","記錄草稿","記録の下書き" }[column];
+    public string AuthUnsavedMessageDraft => new string[] { "Message draft","消息草稿","訊息草稿","メッセージの下書き" }[column];
     public string AuthNotCreated => new string[] { "Account creation was not confirmed.","尚未确认账号是否已创建。","尚未確認帳號是否已建立。","アカウントの作成を確認できませんでした。" }[column];
     public string AuthVerify => new string[] { "Check your email to finish creating your account.","请查收邮件以完成账号注册。","請查看電子郵件以完成註冊。","メールを確認して登録を完了してください。" }[column];
     public string AuthVerified => new string[] { "After confirming, come back here to sign in.","确认后，回到这里登录。","確認後，回到這裡登入。","確認後、この画面に戻ってログインしてください。" }[column];

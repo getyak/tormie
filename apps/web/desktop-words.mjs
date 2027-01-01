@@ -47,7 +47,7 @@ function plot(t,months){
     return `<i title="${esc(label(m))} · ${esc(count(n,'wordsNote'))}" class="height-${Math.ceil(5*n/peak)}"></i>`;
   }).join('')}</span>`;
 }
-export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel,wordPin,initialSort}) {
+export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,backLabel,wordPin,initialSort,initial={}}) {
   const tr=(key,args)=>activeTranslator()(key,args);
   const ctrl=new AbortController(), {signal}=ctrl;
   const valid=()=>!signal.aborted && current();
@@ -56,7 +56,8 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
   container.className='library-content pg word-space';
   root.replaceChildren(container);
   const get=s=>container.querySelector(s);
-  let sort=initialSort||'recurring', term='', order='newest', page, entries=[], serial=0, token;
+  let sort=(typeof initial.sort==='string'&&initial.sort)||initialSort||'recurring', term=typeof initial.term==='string'?initial.term:'', order=initial.order==='oldest'?'oldest':'newest', page, entries=[], serial=0, token;
+  let initialScroll=Number.isSafeInteger(initial.scroll)&&initial.scroll>0?initial.scroll:0;
   const heading=()=>`<button type="button" class="library-back" data-back>${icon('left',16)}${term?esc(tr('library.words')):esc(backLabel||tr('nav.library'))}</button>
     <div class="library-title"><h1 tabindex="-1">${esc(term||tr('library.words'))}</h1><div class="pg-actions"><button class="word-refresh" type="button" data-refresh>${esc(tr('library.refresh'))}</button>${term?'':spacePin(wordsSpace(wordPin.pinned))}</div></div>`;
   function paint(){
@@ -88,7 +89,7 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
     const key=term?'term:'+zone+':'+order+':'+term:'words:'+zone+':'+sort;
     const saved=!more&&!quiet&&cache.get(key);
     if(saved){
-      page=saved;entries=[...saved.items];token=saved.change_token;paint();root.scrollTop=0;
+      page=saved;entries=[...saved.items];token=saved.change_token;paint();root.scrollTop=initialScroll;initialScroll=0;
     }else if(!more && !quiet){
       entries=[];
       page=undefined;
@@ -118,7 +119,8 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
       entries.push(...page.items);
       paint();
       if(expanded && get('details'))get('details').open=true;
-      root.scrollTop=position;
+      root.scrollTop=initialScroll||position;
+      initialScroll=0;
       if(quiet && focused){
         const target='order' in focused?'[data-order]':'sort' in focused?'[data-sort][aria-pressed=true]':'h1';
         get(target)?.focus({preventScroll:true});
@@ -173,5 +175,5 @@ export function mountWords({root,call,cache=new Map(),current,onBack,onOriginal,
   const relabel=()=>{if(!valid()||!page)return;if(get('input')?.value||get('details')?.open)return;const focus=document.activeElement;const key=focus?.dataset&&('sort' in focus.dataset?focus.dataset.sort:'order' in focus.dataset?'order':null);paint();get('details')&&(get('details').open=false);if(key)get(key==='order'?'[data-order]':'[data-sort][aria-pressed=true]')?.focus({preventScroll:true});};
   if(typeof window!=='undefined')window.addEventListener('tormie-interface-change',relabel,{signal});
   void load();
-  return {dispose(){ctrl.abort();clearInterval(timer);container.remove();},canLeave:()=>true,moved(){}};
+  return {snapshot(){return {sort,term,order};},dispose(){ctrl.abort();clearInterval(timer);container.remove();},canLeave:()=>true,moved(){}};
 }

@@ -68,7 +68,7 @@ export function chatSpacePreview(page){
   return preview({content,reviewed:false})+'<style>html,body{overflow:hidden!important}*{animation:none!important;transition:none!important}</style>';
 }
 
-export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wordPin,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
+export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wordPin,sections='',newSpace=false,onView=()=>{},onChange=()=>{},initial={}}) {
   const t=(key,args)=>activeTranslator()(key,args);
   const container=document.createElement('div');
   container.className='library-content pg';
@@ -77,7 +77,10 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
   const valid=()=>!signal.aborted && current();
   const get=selector=>container.querySelector(selector);
   let originalDraft,returnCard;
-  let page, mode, trash=false, offset=0, query='', historyOffset=0, busy=false, draftKey, snapshot, checking=false;
+  let page, mode, trash=!!initial.trash, offset=Number.isSafeInteger(initial.offset)&&initial.offset>0?initial.offset:0, query=typeof initial.query==='string'?initial.query:'', historyOffset=0, busy=false, draftKey, snapshot, checking=false;
+  const startID=pageID||(typeof initial.pageID==='string'&&initial.pageID?initial.pageID:undefined);
+  let restoreScroll=Number.isSafeInteger(initial.scroll)&&initial.scroll>0?initial.scroll:0;
+  const consumeRestore=()=>{if(!restoreScroll)return;const y=restoreScroll;restoreScroll=0;root.scrollTop=y;};
   const request=async(action,body,key)=>{
     const result=await call('/library/pages/'+action,{method:'POST',body,idempotencyKey:key,signal});
     if(key&&valid()){
@@ -215,10 +218,11 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
     if(!trash)showPreviews(result.items);
     if(returnCard){
       const {id,scroll}=returnCard;
-      returnCard=undefined;
+      returnCard=undefined;restoreScroll=0;
       root.scrollTop=scroll;
       get('[data-page=open][data-id="'+CSS.escape(id)+'"]')?.closest('.space-card').querySelector('summary')?.focus({preventScroll:true});
     }
+    consumeRestore();
   }
   const back=()=>button('list',icon('left',17)+esc(trash?t('nav.trash'):t('nav.library')),'class="library-back"');
   async function open(id,track=true){
@@ -250,6 +254,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
     paint(`<div class="library-title space-toolbar">${back()}<h1 tabindex="-1">${stamp(page)}<span>${esc(page.title)}</span></h1>
       <div class="pg-actions">${onWords&&!page.deleted?button('words',esc(t('library.words')),`class="space-words" title="${esc(t('library.wordsFromNotes'))}"`):''}${spaceActions(page,page.deleted?historyOnly:pageCommands,'<small class="space-version">'+version(page)+'</small>')}</div></div>
       ${page.format==='html'?'<iframe referrerpolicy="no-referrer"></iframe>':`<article>${blockHTML(page.content)}</article>`}`,page.format==='html');
+    consumeRestore();
     const frame=get(':scope > iframe');
     if(frame){
       frame.title=page.title;
@@ -480,7 +485,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
       }
     });
   },{signal});
-  const warm=!newSpace&&!pageID&&cache.get('gallery');
+  const warm=!newSpace&&!startID&&!query&&!trash&&!offset&&cache.get('gallery');
   if(warm){
     agentGrants=cache.get('spaceAgents')||[];
     drawList(warm,cache.get('galleryMode'));
@@ -502,7 +507,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
     });
   }else{
     paint(`<header class="library-title library-heading"><h1 tabindex="-1">${esc(t('nav.library'))}</h1></header>${!newSpace&&!pageID?sections:''}`);
-    void run(()=>newSpace?edit():pageID?open(pageID):list());
+    void run(()=>newSpace?edit():startID?open(startID):list());
   }
   // Poll only the visible view, never a draft. Let readers choose when to
   // replace an iframe so a new version cannot erase in-progress interactions.
@@ -548,5 +553,5 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,wor
     const pin=get('[data-page=pin]');
     if(pin)refreshSpacePin(pin,page);
   }
-  return {moved,canLeave,dispose(){previews?.();clearInterval(poll);controller.abort();container.remove();}};
+  return {moved,canLeave,snapshot(){return {pageID:page?.id||'',query,trash,offset};},dispose(){previews?.();clearInterval(poll);controller.abort();container.remove();}};
 }

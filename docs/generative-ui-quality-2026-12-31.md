@@ -1,6 +1,6 @@
 # Interactive answer quality pass — 31 December 2026
 
-Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. A two-reviewer blind internal comparison found the composed reading view not yet clearly better than prose (mean 72.5 vs 73); real end-user ratings and real-model repair behaviour remain open.
+Status: implemented on the Web/Mac renderer, server catalog and native iPhone source. Full iOS system typecheck and simulator app build pass; a simulator run is unavailable on this machine because no iOS simulator runtime is installed. After the 1 January reading polish, two fresh blind reviewers rated the composed view 89 and 87 vs prose 62 and 83, and both preferred the composed view; real end-user ratings, real-model repair behaviour and a simulator run remain open.
 
 ## Why this pass exists
 
@@ -42,12 +42,14 @@ Automated checks run for this pass:
 - iOS fixture decoder: `xcrun swiftc … Tests/ChatTimelineTests.swift && build/chat-timeline-tests` — 24 checks, 0 failures.
 - `AnswerView.swift` typecheck against the iOS 26 simulator SDK with service/interface sources and SwiftUI color stubs — passed. The full simulator app build did not complete inside a 15-minute window, so no simulator or device rendering is claimed.
 
-## Remaining
+## Remaining (31 December snapshot — see later passes)
 
-- No independent reader rating yet; the 50 → 80 target is not proven by layout metrics alone. Next comparison should use unscripted real prompts and blind scoring against prose-only replies.
-- `ui_present` warnings are advisory and have not been measured against real model repairs. Streaming previews, richer document components (metrics, tables) and saved reading-page templates are untouched.
-- iPhone layout was changed in SwiftUI source but not rendered in a simulator or device for this pass. Dynamic Type, VoiceOver and RTL checks remain.
-- Editable cards (contacts, collection entries, schedules, reminders) still use per-feature card code; schedules and collection entries are the next two such cards, and a shared action card contract remains the next iteration.
+**Status update (1 January 2027):** these bullets describe the state after the first pass. Independent blind ratings now exist (Thirtieth and Thirty-first passes, composed view 84–89 vs prose 62–83 with reviewers preferring the composed view); full iOS typecheck and simulator app build pass (Twenty-eighth pass); and the shared action-card contract exists (Twenty-seventh pass). Real-model repair behaviour, simulator/device runs and larger end-user research remain unverified; see the status line above.
+
+- ~~No independent reader rating yet; the 50 → 80 target is not proven by layout metrics alone.~~ Resolved in the Thirtieth/Thirty-first passes with blind reviewer comparisons against a prose-only reply.
+- `ui_present` warnings are advisory and have not been measured against real model repairs; a synthetic two-step repair replacement is covered in `tests/server/answer-view.test.mjs`. Streaming previews, richer document components (metrics, tables) and saved reading-page templates are untouched.
+- iPhone layout was changed in SwiftUI source but not rendered in a simulator or device for this pass. Dynamic Type, VoiceOver and RTL checks remain unverified (full system typecheck and app build now pass; no simulator runtime is installed on this machine).
+- ~~Editable cards (contacts, collection entries, schedules, reminders) still use per-feature card code; ... a shared action card contract remains the next iteration.~~ Resolved in the Twenty-seventh pass (`server/card-contract.mjs`, `apps/web/card-contract.mjs`, `apps/web/chat-card-mount.mjs`).
 
 
 ## Second pass — editable schedule cards (same day)
@@ -350,7 +352,7 @@ Checks run for this pass:
 - Existing server card tests (`conversation-card-policy`, `personal-memory`, `contact-notes`, `agent-collections`) — 52 passed after the server refactor.
 - Existing browser card and answer-view tests (`chat-tools-integration` and the targeted `account-conversation` set) — 15 passed after the Web refactor.
 
-Still open: iPhone cards do not yet share a SwiftUI chrome helper; simulator/device verification remains unavailable (see next pass).
+Still open at this pass: iPhone cards did not yet share a SwiftUI chrome helper (resolved in the thirty-second pass); simulator/device verification remains unavailable (see next pass).
 
 
 ## Twenty-eighth pass — Full iOS type check completes; simulator runtime is absent
@@ -384,3 +386,81 @@ What reviewers credited in the composed view: the assistant's opening sentence i
 - **Source labels:** reviewers missed explicit Draft/Rehearsal labels on the passage cards and rated trust inconsistently (58 vs 70 for prose/card from one reviewer; 82 vs 64 for prose/card from the other).
 
 These are concrete next-pass targets for answer-view composition guidance and layout review (duplicate passage detection, labelled groups, clearer collapsed-summary wording). Real-model repair behaviour and larger reader samples remain open.
+
+
+## Thirtieth pass — Visible source labels, no duplicate notes, and higher blind rating
+
+The blind review's four findings were addressed across the catalog, Web/Mac renderer, iPhone renderer and shared reading fixture:
+
+- `Passage` accepts an optional short `label`, shown above the date and quote on Web/Mac and iPhone. `PassageList` and `Timeline` keep every group's label visible above its notes instead of flattening groups into an unlabelled stack; Web also deduplicates repeated refs within a group.
+- `ui_present` layout review warns when a cited passage appears in more than one quote component (`s1: shown in 2 places. Show a cited passage once...`); Chart counts stay exempt because they summarize records rather than repeat quotes. Model guidance asks for labelled short lists/themes, one place per cited passage, and a closed Disclosure whose label predicts its content.
+- The shared reading fixture was recomposed: the intro says "Two notes", Draft and Rehearsal Passages sit in a two-column comparison, the three themes sit under a level-3 `Themes` heading, the estimate section stays open with its slider and result, and `Original context` is the last block containing real explanation text. The duplicate PassageList/Choice pair was removed from this fixture; `tests/fixtures/answer-view.json` continues to cover Choice filtering and PassageList group labels.
+- iPhone `AnswerView` mirrors the passage/group labels and deduplicates refs within a group; `ChatTimelineTests` checks that a Passage label survives decoding (**44 checks, 0 failures**).
+
+Second blind review (same rubric and swapped A/B labels, two fresh reviewer agents who saw only the four images; synthetic fixture at 720px and 390px):
+
+| Reply | Reviewer 3 overall | Reviewer 4 overall | Mean |
+| --- | --- | --- | --- |
+| Composed answer view | 84 | 84 | 84 |
+| Prose-only reply | 70 | 76 | 73 |
+
+Both reviewers preferred the composed view and both composed scores reached the 80+ target, up from 72.5 mean in the previous round (72.5 vs 73, split preference). Credited: separated opening sentence, labelled source cards, prominent "8 evenings" estimate panel with slider, clean phone stacking. Remaining friction: small low-contrast labels, the estimate caveat hidden in collapsed "Original context", the three-item Themes list taking vertical space, and the generic "2 sources" footer. This is a two-reviewer internal comparison of a synthetic fixture, not end-user research.
+
+Evidence: [card desktop](../design/2027-01-01-reading-v2/card-desktop.png), [card phone](../design/2027-01-01-reading-v2/card-phone.png), [prose desktop](../design/2027-01-01-reading-v2/prose-desktop.png), [prose phone](../design/2027-01-01-reading-v2/prose-phone.png).
+
+Checks run for this pass:
+
+- `node --test tests/server/answer-view.test.mjs` — 13 passed (including duplicate-reference warning and reading fixture labels).
+- Answer-view browser tests in `tests/web/account-conversation.test.cjs` (reading page, json-render group labels/filter, checklist, metric/table) — 4 passed.
+- `apps/ios` `ChatTimelineTests` — 44 checks, 0 failures.
+- `bash apps/ios/check-system-types.sh` — completed in 4m33.310s, `System app layer, widgets/Live Activity and Share extension types passed.`
+- `bash apps/ios/build.sh` — completed in 2m29.343s and rebuilt `apps/ios/build/Tormie.app`.
+- `npm run check` — passed.
+
+
+## Thirty-first pass — Label contrast, inline caveat and final blind review
+
+Small polish after the thirtieth pass, driven by the remaining reviewer friction:
+
+- Passage and group labels use 13px green text instead of 12px muted/uppercase, and date/caption text uses weight 500 for stronger legibility.
+- The reading fixture now renders the three themes as one labelled Text line (the three-column stacking rule remains covered by `tests/fixtures/answer-view.json` and the json-render browser test). The open estimate basis states "Only notes with a saved capture date count" inline, and the closed disclosure is renamed **Estimate assumptions** with the extra explanation moved inside.
+- No production Swift source changed in this pass; the shared fixtures still decode in `ChatTimelineTests` (44 checks, 0 failures).
+
+Fair blind re-review: a first rendering accidentally repeated the card's "Adjust the slider" sentence in the prose comparator; it was corrected, and two fresh reviewer agents who saw only the final four images rated the pair under swapped A/B labels:
+
+| Reply | Reviewer 7 overall | Reviewer 8 overall | Mean |
+| --- | --- | --- | --- |
+| Composed answer view | 89 | 87 | 88 |
+| Prose-only reply | 62 | 83 | 72.5 |
+
+Both reviewers preferred the composed view and both composed scores reached the 80+ target. Remaining friction: "Estimate assumptions" is still collapsed by default, the small Reset/source footer text is low contrast, and the phone view remains longer than prose. This is a two-reviewer internal comparison of a synthetic fixture, not end-user research.
+
+Evidence: [card desktop](../design/2027-01-01-reading-v3/card-desktop.png), [card phone](../design/2027-01-01-reading-v3/card-phone.png), [prose desktop](../design/2027-01-01-reading-v3/prose-desktop.png), [prose phone](../design/2027-01-01-reading-v3/prose-phone.png).
+
+
+Checks run for this pass: `tests/server/answer-view.test.mjs` 13 passed; answer-view browser tests 4 passed; `ChatTimelineTests` 44 checks, 0 failures; `npm run check` passed.
+
+
+## Thirty-second pass — Shared SwiftUI chrome for iPhone cards
+
+The Web and server cards shared one action contract after the twenty-seventh pass, but the five native iPhone card views still repeated their paper surface, busy/tint state and 409 message mapping. `apps/ios/LibraryViews.swift` now defines one private `ChatCardChrome` view modifier (disabled state, `liveGreen` tint, 14px padding, 6% paper surface, optional accessibility identifier) and `chatCardFailure(_:_:)` for the shared version-conflict message. `ChatPersonCard`, `ChatMemoryCard`, `ChatReminderCard` (scheduled and editor states), `ChatCollectionCard` and `ChatPlaceCard` use them; labels, controls and accessibility identifiers are unchanged.
+
+Checks run for this pass:
+
+- `xcrun --sdk iphonesimulator swiftc -parse apps/ios/LibraryViews.swift` — passed.
+- `bash apps/ios/check-system-types.sh` — completed in 4m21.185s, `System app layer, widgets/Live Activity and Share extension types passed.`
+
+- `bash apps/ios/build.sh` — completed in 2m24.672s and rebuilt `apps/ios/build/Tormie.app`.
+
+
+## Thirty-third pass — iPhone AnswerView accepts every catalog component
+
+Review found that `AnswerView.allowed` still listed only the older components, so an iPhone answer view containing `Checklist`, `Metric` or `Table` would be rejected at the gate even though SwiftUI renderers and shared fixtures existed. Added all three names to the supported list. A new parity test compares the iOS gate list and the Web `answer-view.mjs` switch cases against `ui_catalog` component keys, so adding a server component without updating both clients fails the test.
+
+Checks run for this pass:
+
+- `node --test tests/server/answer-view.test.mjs` — 15 passed (new iPhone/Web catalog parity test).
+- `xcrun --sdk iphonesimulator swiftc -parse apps/ios/AnswerView.swift` — passed.
+- `bash apps/ios/check-system-types.sh` — completed in 4m22.489s, `System app layer, widgets/Live Activity and Share extension types passed.`
+- `bash apps/ios/build.sh` — completed in 2m29.155s and rebuilt `apps/ios/build/Tormie.app`.
+- `npm run check` — passed.

@@ -14,10 +14,14 @@ const checkbox=(name,title,checked=false)=>`<label class="pm-check"><input type=
 const review=row=>!['owner','stated'].includes(row.basis);
 const match=(rule,row)=>rule.id===row.id&&(rule.revision===row.revision||rule.follow&&row.basis==='owner');
 
-export function mountPersonalMemory({root,call,sections,identity,current,onOriginal}){
+export function mountPersonalMemory({root,call,sections,identity,current,onOriginal,initial}){
   const controller=new AbortController();
   const {signal}=controller;
-  let state,mode='',selected,history,merged=[],similar=[],past,query='',timer,busy=false,serial=0,error=false;
+  let state,mode='',selected,history,merged=[],similar=[],past,query=typeof initial?.query==='string'?initial.query:'',timer,busy=false,serial=0,error=false;
+  let pendingScroll=Number.isSafeInteger(initial?.scroll)&&initial.scroll>0?initial.scroll:0;
+  let pendingMode=['add','edit','controls','access','read'].includes(initial?.mode)?initial.mode:'';
+  let pendingSelectedId=typeof initial?.selectedId==='string'?initial.selectedId:null;
+  let formDraft=initial?.draft&&typeof initial.draft==='object'?{...initial.draft}:null;
   let credential;
   const live=()=>current()&&!signal.aborted;
   const textMatches=(...values)=>{
@@ -38,11 +42,13 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     </div>`;
   }
   function learning(){
-    const {settings,provider,configured,ai_allowed}=state;
+    const {provider,configured,ai_allowed}=state;
+    const settings=mode==='controls'&&formDraft?.settings?{...(state.settings||{}),...formDraft.settings}:(state.settings||{});
+    const providerName=provider&&!/^(none|off)$/i.test(provider)?provider:'AI';
     const work=(state.history?.queued||0)+(state.history?.processing||0);
     const ready=configured&&ai_allowed&&settings.notes&&!state.paused;
     const pastSection=ready?`<section class="pm-panel"><h2>${t('pastNotes')}</h2>
-      <p>${t('historyHint',{provider:provider||'AI',count:20})}</p>
+      <p>${t('historyHint',{provider:providerName,count:20})}</p>
       ${work?`<p role="status">${t('historyProgress',{count:work})}</p>
         <div class="pm-actions"><button type="button" data-mem="cancel-history">${t('historyStop')}</button></div>`:
         `<div class="pm-actions"><button type="button" data-mem="history-preview">${t('historyReview')}</button></div>`}
@@ -54,7 +60,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         <button type="button" data-mem="allow-topic" data-topic="${esc(row.topic)}">${t('allowTopic')}</button></div>`).join('')}</section>`:'';
     return `<form data-pm="settings" class="pm-panel">
       <h2>${t('controls')}</h2>
-      <p>${t('enable',{provider:provider||'AI'})}</p>
+      <p>${t('enable',{provider:providerName})}</p>
       ${!configured||!ai_allowed?`<p role="alert">${t('needAI')}</p>`:''}
       <fieldset ${configured&&ai_allowed?'':'disabled'}>
       ${checkbox('notes','learnNotes',settings.notes)}
@@ -66,14 +72,34 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     </form>${pastSection}${stoppedSection}`;
   }
   function form(){
+    const value=formDraft?.value??selected?.value??'';
+    const scope=formDraft?.scope??selected?.scope??'';
+    const section=formDraft?.section||selected?.section||'ongoing';
+    const until=formDraft?.until??(selected?.until?localTime(selected.until):'');
     return `<form class="pm-panel" data-pm="save"><label>${t('value')}
-      <textarea autofocus required rows="3" name="value" maxlength="500">${esc(selected?.value||'')}</textarea></label>
-      <label>${t('scope')}<input name="scope" maxlength="80" autocomplete="off" placeholder="${t('scopeHint')}" value="${esc(selected?.scope||'')}"></label>
+      <textarea autofocus required rows="3" name="value" maxlength="500">${esc(value)}</textarea></label>
+      <label>${t('scope')}<input name="scope" maxlength="80" autocomplete="off" placeholder="${t('scopeHint')}" value="${esc(scope)}"></label>
       <label class="pm-date"><select name="section" aria-label="${t('title')}">
-      ${['ongoing','now'].map(k=>`<option value="${k}" ${selected?.section===k?'selected':''}>${t(k)}</option>`).join('')}</select>
-      <span ${selected?.section==='now'?'':'hidden'}>${t('until')} <input type="datetime-local" name="until"
-      ${selected?.section==='now'?'required':''} value="${selected?.until?localTime(selected.until):''}" min="${localTime(Date.now())}"></span></label>
+      ${['ongoing','now'].map(k=>`<option value="${k}" ${section===k?'selected':''}>${t(k)}</option>`).join('')}</select>
+      <span ${section==='now'?'':'hidden'}>${t('until')} <input type="datetime-local" name="until"
+      ${section==='now'?'required':''} value="${esc(until)}" min="${localTime(Date.now())}"></span></label>
       <div class="pm-actions"><button class="pm-primary">${t(selected&&review(selected)?'confirm':'save')}</button>${button('cancel')}</div></form>`;
+  }
+  function draftFromForm(){
+    const form=root.querySelector('form[data-pm="save"]');
+    if(!form)return formDraft?{...formDraft}:null;
+    const field=name=>form.querySelector('[name="'+name+'"]');
+    return {value:field('value')?.value??'',scope:field('scope')?.value??'',section:field('section')?.value||'ongoing',until:field('until')?.value??''};
+  }
+  function settingsFromForm(){
+    const form=root.querySelector('form[data-pm="settings"]');
+    if(!form)return formDraft?.settings?{...formDraft.settings}:null;
+    return {notes:!!form.querySelector('[name="notes"]')?.checked,messages:!!form.querySelector('[name="messages"]')?.checked,chat:!!form.querySelector('[name="chat"]')?.checked};
+  }
+  function accessFromForm(){
+    const form=root.querySelector('form[data-pm="grant"]');
+    if(!form)return formDraft?.access?{...formDraft.access}:null;
+    return {items:[...form.querySelectorAll('input[name="item"]:checked')].map(input=>input.value),follow:[...form.querySelectorAll('input[name="follow"]:checked')].map(input=>input.value),name:form.querySelector('[name="name"]')?.value||'',days:form.querySelector('[name="days"]')?.value||'30'};
   }
   function grantPreviewHTML(view){
     const sections=['now','ongoing'].flatMap(key=>{
@@ -91,14 +117,18 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       ${rows.filter(r=>g.selection.some(a=>match(a,r))).map(r=>`<p>${esc(r.value)}${r.scope?` <span class="pm-scope">${esc(r.scope)}</span>`:''}${r.until?` · ${t('validUntil')} ${date(r.until,true)}`:''}${g.selection.some(a=>a.id===r.id&&a.follow)?' · '+t('follow'):''}</p>`).join('')}</article>`).join('');
     if(credential)return `<section class="pm-panel"><p>${t('secret')}</p><pre>${esc(identity.origin)}\n${esc(identity.userId)}</pre>
       <input type="text" autocomplete="off" readonly data-secret aria-label="Token" value="${esc(credential)}">${button('cancel','close')}</section>`;
+    const draft=mode==='access'&&formDraft?.access?formDraft.access:null;
+    const chosen=new Set(draft?.items||[]);
+    const followed=new Set(draft?.follow||[]);
+    const hasChosen=chosen.size>0;
     return `<div class="pm-panel">${grants?`<h2>${t('sharing')}</h2>${grants}`:''}
       <form data-pm="grant"><p>${t('choose')}</p>
-      ${rows.map(row=>`<div class="pm-pick"><label class="pm-check"><input type="checkbox" name="item" value="${row.id}">
+      ${rows.map(row=>{const picked=chosen.has(row.id);return `<div class="pm-pick"><label class="pm-check"><input type="checkbox" name="item" value="${row.id}" ${picked?'checked':''}>
         <span>${esc(row.value)}${row.scope?` <span class="pm-scope">${esc(row.scope)}</span>`:''}${row.until?' · '+date(row.until,true):''}</span></label>
-        <label class="pm-check pm-follow" hidden><input type="checkbox" name="follow" value="${row.id}">${t('follow')}</label></div>`).join('')}
-      ${rows.length?`<div class="pm-share-preview" data-share-preview hidden></div><div class="pm-fields"><label>${t('recipient')}<input name="name" required maxlength="100" autocomplete="off"></label>
-        <label>${t('days')}<input type="number" required min="1" max="90" value="30" name="days"></label></div>`:''}
-      <div class="pm-actions">${rows.length?`<button type="button" data-mem="preview-grant" disabled>${t('preview')}</button><button disabled class="pm-primary">${t('grant')}</button>${button('export')}`:''}${button('cancel','close')}</div>
+        <label class="pm-check pm-follow" ${picked?'':'hidden'}><input type="checkbox" name="follow" value="${row.id}" ${picked&&followed.has(row.id)?'checked':''}>${t('follow')}</label></div>`;}).join('')}
+      ${rows.length?`<div class="pm-share-preview" data-share-preview hidden></div><div class="pm-fields"><label>${t('recipient')}<input name="name" required maxlength="100" autocomplete="off" value="${esc(draft?.name||'')}"></label>
+        <label>${t('days')}<input type="number" required min="1" max="90" value="${esc(draft?.days||'30')}" name="days"></label></div>`:''}
+      <div class="pm-actions">${rows.length?`<button type="button" data-mem="preview-grant" ${hasChosen?'':'disabled'}>${t('preview')}</button><button ${hasChosen?'':'disabled'} class="pm-primary">${t('grant')}</button>${button('export')}`:''}${button('cancel','close')}</div>
       </form></div>`;
   }
   function evidence(){
@@ -202,6 +232,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
         ${!state.items.length&&!retiredAll.length&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('insight',24)}</span><h2>${t('empty')}</h2><p>${t(state.last?.status==='skipped'?'skipped':'hint')}</p></section>`:
           noMatches&&!mode?`<section class="pm-empty"><span class="pm-empty-mark" aria-hidden="true">${icon('search',24)}</span><h2>${t('searchEmpty')}</h2><p>${t('searchEmptyHint')}</p></section>`:''}
       `}</div></div>`;
+    if(pendingScroll&&state){const y=pendingScroll;pendingScroll=0;root.scrollTop=y;}
     if(error)showError();
     root.querySelector('textarea[autofocus]')?.focus();
   }
@@ -209,7 +240,7 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     const box=root.querySelector('[data-pm-error]');
     if(box)box.innerHTML=t('error')+' '+button('again');
   }
-  function reset(){selected=history=credential=undefined;merged=[];similar=[];past=undefined;mode='';error=false;serial++;}
+  function reset(){selected=history=credential=undefined;merged=[];similar=[];past=undefined;mode='';error=false;serial++;formDraft=null;pendingMode='';pendingSelectedId=null;}
   async function loadDetail(id,seq=serial){
     const result=await request(null,'/'+id);
     if(!live()||serial!==seq)return false;
@@ -233,6 +264,22 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
       if(live()&&seq===serial){
         if(error||JSON.stringify(state)!==JSON.stringify(next)){
           state=next;error=false;
+          if(pendingMode){
+            if(pendingMode==='add')mode='add';
+            else if(pendingMode==='edit'){
+              selected=state.items.find(row=>row.id===pendingSelectedId);
+              if(selected)mode='edit';else{formDraft=null;selected=undefined;}
+            }else if(pendingMode==='controls'||pendingMode==='access')mode=pendingMode;
+            else if(pendingMode==='read'){
+              selected=state.items.find(row=>row.id===pendingSelectedId);
+              if(selected){
+                mode='read';
+                const detailSeq=seq;
+                loadDetail(selected.id,detailSeq).then(ok=>{if(ok&&live()&&serial===detailSeq&&mode==='read'&&selected)render();}).catch(()=>{if(live()&&serial===detailSeq&&mode==='read'){error=true;render();}});
+              }else selected=undefined;
+            }
+            pendingMode='';pendingSelectedId=null;
+          }
           if(mode==='controls'&&!historyWork())past=undefined;
           render();
         }
@@ -402,5 +449,13 @@ export function mountPersonalMemory({root,call,sections,identity,current,onOrigi
     render();
   },{signal});
   render();void refresh();
-  return {refresh,canLeave:()=>!busy,moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
+  return {refresh,canLeave:()=>!busy,snapshot(){
+    const savedMode=mode||pendingMode;
+    let draft=null;
+    if(savedMode==='add'||savedMode==='edit')draft=draftFromForm();
+    else if(savedMode==='controls'){const settings=settingsFromForm();draft=settings?{settings}:null;}
+    else if(savedMode==='access'){const access=accessFromForm();draft=access?{access}:null;}
+    return {query,mode:['add','edit','controls','access','read'].includes(savedMode)?savedMode:'',draft,
+      ...((savedMode==='edit'||savedMode==='read')&&(selected?.id||pendingSelectedId)?{selectedId:selected?.id||pendingSelectedId}:{})};
+  },moved(){},dispose(){reset();clearTimeout(timer);controller.abort();root.replaceChildren();}};
 }

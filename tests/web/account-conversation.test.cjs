@@ -3176,6 +3176,8 @@ test('json-render conversation keeps notes quiet, filters locally and only appen
   },sample);
   const root=page.locator('.answer-view');
   await root.waitFor({timeout:5000});
+  assert.deepEqual(await root.locator('.av-passagelist .av-group-label').allTextContents(),['Draft','Rehearsal']);
+  assert.equal(await root.locator('.av-columns[data-count="3"]').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),1);
   assert.equal(await root.evaluate(el=>getComputedStyle(el).animationName),'answer-view-arrive');
   assert.equal(await root.evaluate(el=>getComputedStyle(el).borderRadius),'18px');
   assert.equal(await root.evaluate(el=>getComputedStyle(el).borderTopWidth),'1px');
@@ -3242,11 +3244,12 @@ test('answer views compose like a readable page and stack unreadable columns',as
   assert.equal(await disclosure.last().evaluate(el=>el.open),false);
   const tracks=async selector=>root.locator(selector).evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length);
   assert.equal(await tracks('.av-columns[data-count="2"]'),2);
-  assert.equal(await tracks('.av-columns[data-count="3"]'),1);
   assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth));
-  assert.equal(await root.locator('.av-passagelist .av-note').count(),2);
-  await root.getByText('Rehearsal',{exact:true}).first().click();
-  assert.equal(await root.locator('.av-passagelist .av-note').count(),1);
+  assert.equal(await root.locator('.av-note').count(),2);
+  assert.deepEqual(await root.locator('.av-passage-label').allInnerTexts(),['Draft','Rehearsal']);
+  assert.equal(await root.locator('.av-heading[data-level="3"]').first().innerText(),'Themes');
+  assert.equal(await root.getByText('Home · Cinema · On the train',{exact:true}).count(),1);
+  assert.equal(await root.locator('.av-disclosure').last().locator('summary').innerText(),'Estimate assumptions');
   assert.match(await root.locator('output').innerText(),/8 evenings/);
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
   assert.deepEqual(errors,[]);

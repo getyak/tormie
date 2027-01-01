@@ -17,6 +17,12 @@ export async function buildWebShell(root=here) {
   const add=(name,bytes)=>{assets.set(name,bytes);return '/'+name;};
   const hashed=(name,ext,bytes)=>add(name+'-'+digest(bytes)+'.'+ext,bytes);
   const opening=hashed('opening','webp',await readFile(join(root,'design/assets/tormie/opening.webp')));
+  const poses={};
+  for(const name of ['idle','wave']){
+    const bytes=await sharp(join(root,'design/assets/tormie/'+name+'.png'))
+      .resize({width:432,withoutEnlargement:true}).webp({quality:92,alphaQuality:100}).toBuffer();
+    poses[name]=hashed(name,'webp',bytes);
+  }
   const initial=[...html.matchAll(/<link [^>]*data-opening-style href="([^"]+)">/g)].map(m=>m[1].replace(/^\//,''));
   const styles=[...new Set([...initial,'record-trash.css',...workspaceStyles,...desktopStyles])];
   const bundleStyles=async styles=>build({
@@ -24,6 +30,7 @@ export async function buildWebShell(root=here) {
     bundle:true,write:false,minify:true,legalComments:'inline',plugins:[{
       name:'public-styles',setup(b){
         b.onResolve({filter:/^\/.*\.css$/},({path})=>({path:join(path.startsWith('/design/')?root:web,path)}));
+        b.onResolve({filter:/^\/design\/assets\/tormie\/wave\.png$/},()=>({path:poses.wave,external:true}));
         b.onResolve({filter:/\.webp$/},({path})=>({path:'/'+basename(path),external:true}));
       }
     }]
@@ -78,12 +85,6 @@ export async function buildWebShell(root=here) {
     }}]
   });
   const boot=bootstrap.outputFiles[0].text;
-  const poses={};
-  for(const name of ['idle','wave']){
-    const bytes=await sharp(join(root,'design/assets/tormie/'+name+'.png'))
-      .resize({width:432,withoutEnlargement:true}).webp({quality:92,alphaQuality:100}).toBuffer();
-    poses[name]=hashed(name,'webp',bytes);
-  }
   const companion=(await transform(await read('companion.js'),{minify:true,define:{TORMIE_POSES:JSON.stringify(poses)}})).code;
   const preloads=[...eager].map(path=>'<link rel="modulepreload" href="/'+basename(path)+'">').join('');
   html=html.replaceAll('/design/assets/tormie/opening.webp',opening)

@@ -33,6 +33,8 @@ test('bundled Tormie is a direct Rust executable and removes the previous launch
  await access(join(contents,'packages/knowledge/library-stats.mjs'));
  const entry=join(contents,'Resources/prototype/cli/mcp.mjs');
  await access(entry);
+ assert.deepEqual(await readFile(join(contents,'Resources/prototype/cli/LICENSE')),
+   await readFile(new URL('../../../LICENSE',import.meta.url)));
  const node=join(contents,'Resources/runtime/node');
  await mkdir(join(contents,'Resources/runtime'),{recursive:true});
  await writeFile(node,'synthetic');

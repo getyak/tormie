@@ -159,3 +159,34 @@ test('verified Notes opens without settings, chat or the rich editor and preserv
   assert.equal(await raw.isVisible(),true);
   assert.equal(requests.filter(p=>p.endsWith('/lute.min.js')).length,1);
 });
+
+test('Chinese startup localizes checking, cancellation and network recovery', async t => {
+  const { page } = await workspace(t, { signedIn: false, count: 0, viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'zh-CN' });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  await page.route('**/api/v1/auth/session', async route => { await gate; await route.abort('failed').catch(() => {}); });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('status').filter({ hasText: '正在检查登录状态…' }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-Hans');
+  const cancel = page.getByRole('button', { name: '取消打开 Tormie', exact: true });
+  await cancel.waitFor();
+  await cancel.click();
+  await page.getByRole('alert').filter({ hasText: '已停止打开 Tormie。准备好后请重试。' }).waitFor();
+  assert.equal(await page.title(), 'Tormie · 登录');
+  const retry = page.getByRole('button', { name: '重试', exact: true });
+  assert.equal(await retry.isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: '取消打开 Tormie', exact: true }).isVisible(), false);
+  release();
+  await retry.click();
+  await page.getByRole('alert').filter({ hasText: '无法连接 Tormie。登录状态已保留，准备好后请重试。' }).waitFor();
+});
+
+test('Chinese sign-in fallback localizes unavailable message and cancel label', async t => {
+  const { page, context } = await workspace(t, { signedIn: false, count: 0, viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'zh-CN' });
+  await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { mode: 'server', providers: { email: false, google: false, apple: false }, identity_policy: 'email-scoped-v1' }, capabilities: {} } }));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByRole('alert').filter({ hasText: '此服务暂时无法登录。' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '重试', exact: true }).isVisible(), true);
+  assert.equal(await page.locator('#cancelBoot').getAttribute('aria-label'), '取消打开 Tormie');
+});

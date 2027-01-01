@@ -89,6 +89,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   const {lang,t}=presentation(identity);
   root.lang=lang;
   document.documentElement.lang=lang;
+  document.title=t('workspace.documentTitle');
   function control(selector,id,child){
    const node=root.querySelector(selector);
    if(!node)return;
