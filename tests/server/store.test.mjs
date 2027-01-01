@@ -359,3 +359,33 @@ test('keyword, tag and date intersection paginates in both directions with tied 
  assert.throws(()=>store.listRecords(user.id,{...scope,cursor:oldest.next_cursor}),/cursor/i);
  assert.throws(()=>store.listRecords(user.id,{sort:'sideways'}),/order/i);
 });
+
+test('sync pages bound UTF-8 bytes and resume at the last returned event', t => {
+  const { store, user } = fixture(t);
+  const text = '文'.repeat(200000);
+  const emit = text => store.event(user.id, 'message', randomUUID(), { role: 'assistant', text });
+  const seq = Array.from({ length: 7 }, () => emit(text));
+  let cursor = '0';
+  for (const expected of [seq.slice(0, 3), seq.slice(3, 6), seq.slice(6)]) {
+    const page = store.sync(user.id, cursor, 100);
+    assert.deepEqual(page.changes.map(change => change.seq), expected);
+    assert.ok(page.changes.every(change => change.data.text === text));
+    assert.equal(page.cursor, String(expected.at(-1)));
+    assert.equal(page.has_more, expected.at(-1) !== seq.at(-1));
+    cursor = page.cursor;
+  }
+  const large = '\u0001'.repeat(400000); // JSON escaping exceeds one page.
+  const one = emit(large);
+  const two = emit('next');
+  const single = store.sync(user.id, cursor);
+  assert.deepEqual(single.changes.map(change => change.seq), [one]);
+  assert.ok(single.changes[0].data.text === large);
+  assert.equal(single.has_more, true);
+  const last = store.sync(user.id, single.cursor, 1);
+  assert.equal(last.cursor, String(two));
+  assert.equal(last.has_more, false);
+  const empty = store.sync(user.id, last.cursor);
+  assert.deepEqual(empty.changes, []);
+  assert.equal(empty.cursor, last.cursor);
+  assert.equal(empty.has_more, false);
+});
