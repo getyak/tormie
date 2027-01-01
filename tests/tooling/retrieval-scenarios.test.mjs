@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 test('scenario-derived retrieval benchmark covers realistic personal workflows with clean negatives', () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL('../../scripts/agent-eval/retrieval-scenarios.mjs', import.meta.url))],
-    { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+    { env: { ...process.env, TORMIE_EMBEDDING_URL: '', TORMIE_EMBEDDING_MODEL: '' }, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
   const result = JSON.parse(output);
   assert.equal(result.synthetic, true);
   assert.equal(result.scenarioDerived, true);
