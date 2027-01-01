@@ -94,6 +94,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     else {const menu=page.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="'+kind+'"]').click();}
     await common(page).waitFor();await page.waitForFunction(()=>document.querySelector('.desktop-workspace-dialog')?.getAttribute('aria-busy')==='false');
   }
+  async function accountPage(page){
+    // Settings restores the last section, which can be Advanced or Privacy.
+    await commonPage(page,'settings');
+    await common(page).locator('#as-nav-account').click();
+    await common(page).locator('#as-nav-account[aria-current=page]').waitFor();
+  }
   const step=async(name,work)=>{let failed;await t.test(name,async()=>{try{await work();evidence.push({name,status:'passed'});}catch(error){const status=await mac.request.get(helperURL+'/api/account/status').then(r=>r.json()).catch(()=>null);failed=error;evidence.push({name,status:'failed',message:error.message,helperAccount:status?.account?{status:status.account.status,userId:status.account.userId,generation:status.account.generation,workspaceKey:status.account.workspaceKey}:null});await Promise.allSettled([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-'+evidence.length+'-mac.png')})]);throw error;}});if(failed)throw failed;};
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
@@ -108,7 +114,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   await step('Web avatar reaches Mac and Mac removal reaches Web',async()=>{
-    await commonPage(web,'settings');
+    await accountPage(web);
     await web.locator('#ac-edit').click();
     const png=await web.evaluate(()=>{
       const canvas=document.createElement('canvas');
@@ -121,7 +127,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const image='#accountButton .account-avatar img';
     await web.locator(image).waitFor();
     await close(web);
-    await commonPage(mac,'settings');
+    await accountPage(mac);
     await mac.locator('.as-profile img').waitFor();
     assert.equal(await mac.locator(image).getAttribute('src'),await web.locator(image).getAttribute('src'));
     await mac.locator('#ac-edit').click();
@@ -365,7 +371,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(web);await close(mac);const aged=new Date(Date.now()+10*86400000).toISOString();app.store.db.prepare("UPDATE sessions SET expires_at=? WHERE user_id=? AND kind='session'").run(aged,accounts[0].user.id);
     const oldCookie=(await webContext.cookies(origin)).find(c=>c.name==='tormie_session')?.value;const before=JSON.parse(await readFile(join(directory,'fixture-session.json'),'utf8'));
     await web.reload();await web.locator('#captureForm').waitFor({state:'attached'});await close(web);const renewed=await web.request.get(origin+'/api/v1/auth/session');assert.ok(Date.parse((await renewed.json()).session.expires_at)>Date.now()+398*86400000);assert.equal((await webContext.cookies(origin)).find(c=>c.name==='tormie_session')?.value,oldCookie);
-    for(let attempt=0;attempt<3;attempt++){await stopHelper();await startHelper();await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#sidebar-more-toggle').waitFor({timeout:15000});await commonPage(mac,'settings');await common(mac).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(mac).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(mac).innerText()).includes(accounts[0].user.id));await close(mac);}await commonPage(mac,'settings');await common(mac).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(mac).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(mac).innerText()).includes(accounts[0].user.id));const after=JSON.parse(await readFile(join(directory,'fixture-session.json'),'utf8'));assert.equal(after.token,before.token);assert.ok(Date.parse(after.expiresAt)>Date.now()+398*86400000);const nativeSession=app.store.db.prepare('SELECT expires_at FROM sessions WHERE hash=?').get(createHash('sha256').update(after.token).digest('hex'));assert.ok(Date.parse(nativeSession.expires_at)>Date.now()+398*86400000);await commonPage(mac,'conversation');await common(mac).getByText('Synthetic shared chat 🪷',{exact:false}).first().waitFor();
+    for(let attempt=0;attempt<3;attempt++){await stopHelper();await startHelper();await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#sidebar-more-toggle').waitFor({timeout:15000});await accountPage(mac);await common(mac).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(mac).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(mac).innerText()).includes(accounts[0].user.id));await close(mac);}await accountPage(mac);await common(mac).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(mac).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(mac).innerText()).includes(accounts[0].user.id));const after=JSON.parse(await readFile(join(directory,'fixture-session.json'),'utf8'));assert.equal(after.token,before.token);assert.ok(Date.parse(after.expiresAt)>Date.now()+398*86400000);const nativeSession=app.store.db.prepare('SELECT expires_at FROM sessions WHERE hash=?').get(createHash('sha256').update(after.token).digest('hex'));assert.ok(Date.parse(nativeSession.expires_at)>Date.now()+398*86400000);await commonPage(mac,'conversation');await common(mac).getByText('Synthetic shared chat 🪷',{exact:false}).first().waitFor();
   });
   if(!(await mac.locator('[data-action="nav"][data-page="conversation"]').count())){await mac.reload();await mac.locator('#sidebar-more-toggle').waitFor();}
   await step('Mac helper restart retains exact unsent text and Blob; common Mac capture appears in Web Notes',async()=>{
@@ -416,6 +422,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('A film logged on Mac keeps its rating on Web',async()=>{
     for(const page of [mac,web]){
       await page.locator('#sidebar-nav-library').click();
+      // Leave the restored entry and its parent entity after reopening Library.
+      const back=page.locator('.desktop-library [data-library-action=back]');
+      await back.click();
+      await page.locator('.desktop-library [data-library-action="entry"]').first().waitFor();
+      await back.click();
+      await page.locator('[data-collection=category][data-key=film]').waitFor();
       await page.getByRole('button',{name:'Collections',exact:true}).click();
       await page.locator('[data-collection=category][data-key=film]').click();
       if(page===mac){
@@ -522,8 +534,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Web and Mac keep display names local while sharing Library Spaces',async()=>{
     for(const [page,name] of [[web,'Synthetic Web'],[mac,'Synthetic Mac']]){
-      await commonPage(page,'settings');
-      await page.locator('#as-nav-account[aria-current=page]').waitFor();
+      await accountPage(page);
       assert.notEqual(await page.locator('.as-profile h3').textContent(),'Synthetic Web');
       await page.locator('#ac-edit').click();
       await page.locator('.ac-name input').fill(name);
@@ -532,6 +543,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await close(page);
       assert.equal(await page.locator('#accountButton strong').textContent(),name);
       await page.locator('#sidebar-nav-library').click();
+      await page.locator('.library-sections [data-library-action=pages]').click();
       await page.locator('.spaces-heading [data-page=new]').waitFor();
       assert.equal(await page.locator('[data-library-action=projects],.desktop-panels').count(),0);
       if(page===web){
@@ -549,7 +561,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await page.locator('#sidebar-nav-records').click();
     }
     await web.locator('#sidebar-nav-library').click();
-    await web.locator('.space-card [data-page=open]').filter({hasText:'Synthetic checklist'}).click();
+    // Returning to Library now reopens the last Space directly.
+    await web.locator('.space-toolbar').filter({hasText:'Synthetic checklist'}).waitFor();
+    await web.locator('.pg .space-version').filter({hasText:/^v2\b/}).waitFor({state:'attached'});
     assert.ok(await web.locator('.pg [data-check]').isChecked());
     await web.locator('#sidebar-nav-records').click();
   });
