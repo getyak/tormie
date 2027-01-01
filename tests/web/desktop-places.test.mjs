@@ -234,6 +234,11 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
   if (await sidebarToggle.getAttribute('aria-expanded') === 'false') await sidebarToggle.click();
   await web.locator('#sidebar-more-toggle').click();
   await web.getByRole('menuitem', { name: 'Places', exact: true }).click();
+  // Returning to Places restores the station and the previous query.
+  await web.locator('.places-panel').getByRole('heading', { name: 'Kyoto Station', exact: true }).waitFor();
+  const restoredSearch = web.getByRole('searchbox', { name: 'Search saved places' });
+  assert.equal(await restoredSearch.inputValue(), '京都車站');
+  await restoredSearch.fill('');
   const place = web.locator('.places-panel').getByRole('button', { name: /Observation Deck/ });
   await place.click();
   await web.locator('.places-panel').getByRole('heading', { name: 'Observation Deck' }).waitFor();
