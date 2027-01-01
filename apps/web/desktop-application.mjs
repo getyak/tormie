@@ -687,6 +687,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    layout.revealRail();
   }else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:detail);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){
+   if(next!=='notes'&&next!=='tags')tags.close();
    renderPage();renderNavigation();
    if(next!=='tags')layout.dismiss();
   }

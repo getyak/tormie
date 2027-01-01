@@ -12,7 +12,7 @@ export function segmentNoteQuery(value) {
   return [...new Set(terms)];
 }
 
-const SNIPPET_BEFORE=36,SNIPPET_AFTER=104;
+const SNIPPET_BEFORE=28,SNIPPET_AFTER=80;
 // Search results keep the exact original text, but show only the matched lines
 // until the reader asks to see the full note. Long notes otherwise bury every
 // following candidate below the fold.

@@ -1175,6 +1175,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(!wasAwaiting)menu.close();
    list.inert=true;
    list.setAttribute('data-pending-scope','');
+   list.toggleAttribute('data-search-awaiting',!!state.query);
    updateSearchContext(state);
    scopeLabel.textContent=state.tag?t('notes.tagged',{tag:state.tag}):'';
    root.querySelector('[data-note-cache]').textContent=t(host.source==='web'?'notes.cacheWeb':'notes.cacheMac');root.querySelector('[data-note-cache]').hidden=!state.cached;
@@ -1188,6 +1189,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
   list.inert=false;
   list.removeAttribute('data-pending-scope');
+  list.removeAttribute('data-search-awaiting');
   const restore=changed?(positions.get(scope)||{top:0}):position;
   const showAtTop=state.sort==='newest'&&!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
   renderedScope=scope;

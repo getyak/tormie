@@ -1350,8 +1350,12 @@
 @media (pointer:coarse), (max-width:480px) {
   .search-result-meta .text-button { min-height:44px; }
 }
+/* A new search never shows unrelated old notes under "Searching notes…". */
+:is(#app,#application).common-desktop-root .records-list[data-pending-scope][data-search-awaiting] > * { display:none; }
 /* Narrow Web windows keep phone-width layouts even with a fine pointer. */
 @media (max-width:480px) {
+  :root :is(#app,#application).common-desktop-root .desktop-writing-ai { min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .notes-ask-actions :is(button,[data-ask-options]) { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root #sidebar-toggle { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .desktop-note-sync { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }

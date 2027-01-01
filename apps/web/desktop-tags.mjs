@@ -43,6 +43,7 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
   function clear(){refreshPending=false;failedLoad=null;pageRequest++;state.scope=null;state.records=[];state.total=0;state.cursor=null;state.loading=false;state.error='';}
   function queryChanged(){refreshPending=false;failedLoad=null;pageRequest++;state.records=[];state.cursor=null;state.total=0;state.error='';state.loading=true;}
   function toggle(){state.open=!state.open;onChange();if(state.open)void catalog();}
+  function close(){if(!state.open)return;state.open=false;onChange();}
   function setFilter(value){state.filter=value;onChange();}
   function branch(path){state.expanded.has(path)?state.expanded.delete(path):state.expanded.add(path);onChange();}
   function recordDeleted(id){
@@ -71,5 +72,5 @@ export function createTagNavigation({request,getOwner,getQuery,onChange,icon,esc
   }
   function scopeMarkup(){const t=menuTranslator();return state.scope?`<div class="tag-scope"><span class="tag-scope-name">${icon('hash',13)}<span>${esc(state.scope.slice(1))}</span></span><span class="tag-scope-count" role="status">${state.loading?esc(t('tags.loadingShort')):esc(noteCount(t,state.total))}${state.pageSource==='local'&&!state.pageComplete?esc(t('tags.stillLoading')):''}</span><button id="clear-tag-filter" data-action="clear-tag-filter" aria-label="${esc(t('tags.clearFilter'))}" title="${esc(t('tags.back'))}">${icon('close',14)}</button></div>`:'';}
   function resultMarkup(){const t=menuTranslator();return state.error?`<div class="tag-result-state" role="status"><p>${esc(state.error)}</p><button data-action="retry-tagged" aria-label="${esc(t('tags.retryTagged'))}">${esc(t('tags.retry'))}</button></div>`:state.loading&&!state.records.length?'<p class="tag-result-state" role="status">'+esc(t('tags.finding'))+'</p>':'';}
-  return {state,reset,catalog,load,recordDeleted,retry:()=>load(failedLoad?.more||false,failedLoad?.refresh||false),select,clear,queryChanged,toggle,setFilter,branch,dirty,markup,scopeMarkup,resultMarkup};
+  return {state,reset,catalog,load,recordDeleted,retry:()=>load(failedLoad?.more||false,failedLoad?.refresh||false),select,clear,queryChanged,toggle,close,setFilter,branch,dirty,markup,scopeMarkup,resultMarkup};
 }
