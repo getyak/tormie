@@ -1355,7 +1355,14 @@
   :root :is(#app,#application).common-desktop-root #sidebar-toggle { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .desktop-note-sync { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > button { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .note-card .record-actions > :is(.record-share,[data-note-map]) { display:none; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root :is([data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row) { min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .mac-composer-close,
+  :root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; min-width:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
+  :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
+  :root :is(#app,#application).common-desktop-root .desktop-search-field:focus-within { outline:2px solid var(--mac-focus,#53755a); outline-offset:2px; }
 }
 :is(#app.common-desktop-root,#application.common-desktop-root,.agent-note-surface) .record-tag {
   background:var(--accent-light);

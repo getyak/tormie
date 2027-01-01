@@ -944,21 +944,25 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const actions=outbox?pendingEditAction:insight+connections+desktopShareButton(note.id,{tabIndex:-1})+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="${esc(t('card.actions'))}" title="${esc(t('card.actions'))}">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
-  const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
-  const photoCopyLength=!editing&&notePhotos(preview).length?noteCopyLength(preview.text):'';
+  const appliedQuery=editing?'':feed.summary().query||'';
+  const searchableText=readableNoteText(preview);
+  const snippet=appliedQuery?searchSnippet(searchableText,appliedQuery):null;
+  const hasSearchMedia=!!appliedQuery&&(note.assets||[]).some(asset=>/^(?:audio|video|image)\//i.test(asset.mime_type||''));
+  const searchCompact=!editing&&!!snippet&&(snippet.truncated||hasSearchMedia);
+  const expanded=searchCompact&&expandedSearch.has(note.id+'|'+appliedQuery);
+  const collapsed=searchCompact&&!expanded;
+  const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):collapsed?'':readingMediaMarkup(preview);
+  const photoCopyLength=!editing&&!collapsed&&notePhotos(preview).length?noteCopyLength(preview.text):'';
   const photoFirst=photoCopyLength==='short'||photoCopyLength==='none';
   const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
   if(finalTranscript)voicePreviews.delete(note.id);
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const appliedQuery=editing?'':feed.summary().query||'';
-  const snippet=appliedQuery?searchSnippet(readableNoteText(preview),appliedQuery):null;
-  const expanded=!!snippet?.truncated&&expandedSearch.has(note.id+'|'+appliedQuery);
-  const collapsed=!!snippet?.truncated&&!expanded;
-  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery)}</p>`:(!link||editing)?desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
-  const writing=editing?'':`${bodyMarkup}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
-  const searchControls=snippet?.truncated?`<div class="search-result-meta"><span>${esc(t(snippet.count===1?'notes.searchHitOne':'notes.searchHits',{count:snippet.count}))}</span><button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></div>`:'';
+  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery)}</p>`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
+  const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(t(snippet.count===1?'notes.searchHitOne':'notes.searchHits',{count:snippet.count})+mediaHint)}</span><button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></div>`:'';
   // A folded snippet no longer shows inline tags at the end of a long note.
   // Keep the note's own personal tags reachable without expanding the original.
   const resultTags=collapsed?[...new Set((note.tags||[]).filter(tag=>typeof tag==='string'&&tag.startsWith('#')&&!isInternalSourceTag(tag)))].map(tag=>`<button type="button" class="record-tag" data-action="record-tag" data-record-tag="${esc(tag)}" data-tag-record="${id}">${esc(tag)}</button>`).join(''):'';

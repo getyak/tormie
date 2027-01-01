@@ -499,6 +499,7 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchHitOne
   case notesSearchResultCount
   case notesSearchResultOne
+  case notesOriginalRecording
   case notesLoading
   case notesLoadingMore
   case notesEmpty
@@ -6750,6 +6751,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
+    case .notesOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
     case .notesLoading: return ["Loading notes…","正在加载笔记…","正在載入筆記…","ノートを読み込み中…"]
     case .notesLoadingMore: return ["Loading more notes…","正在加载更多笔记…","正在載入更多筆記…","さらに読み込み中…"]
     case .notesEmpty: return ["No matching notes.","没有符合条件的笔记。","沒有符合條件的筆記。","該当するノートはありません。"]
