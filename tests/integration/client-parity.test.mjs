@@ -416,6 +416,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await page.getByRole('button',{name:'Open original · version 1',exact:true}).click();
       assert.equal(await common(page).locator('[data-record-text]').textContent(),original);
       await close(page);
+      // Leave the restored entry and its parent entity before switching views.
+      const back=page.locator('.desktop-library [data-library-action=back]');
+      await back.click();
+      await page.locator('[data-library-action="entry"]').filter({hasText:organization.entries[0].summary}).waitFor();
+      await back.click();
+      await page.locator('[data-collection=category][data-key=film]').waitFor();
       await page.locator('#sidebar-nav-records').click();
     }
   });
@@ -557,6 +563,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await web.locator('#sidebar-nav-library').click();
     // Returning to Library now reopens the last Space directly.
     await web.locator('.space-toolbar').filter({hasText:'Synthetic checklist'}).waitFor();
+    await web.locator('.pg .space-version').filter({hasText:/^v2\b/}).waitFor({state:'attached'});
     assert.ok(await web.locator('.pg [data-check]').isChecked());
     await web.locator('#sidebar-nav-records').click();
   });
