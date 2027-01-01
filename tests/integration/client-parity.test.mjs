@@ -416,18 +416,18 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await page.getByRole('button',{name:'Open original · version 1',exact:true}).click();
       assert.equal(await common(page).locator('[data-record-text]').textContent(),original);
       await close(page);
-      // Leave the restored entry and its parent entity before switching views.
-      const back=page.locator('.desktop-library [data-library-action=back]');
-      await back.click();
-      await page.locator('[data-library-action="entry"]').filter({hasText:organization.entries[0].summary}).waitFor();
-      await back.click();
-      await page.locator('[data-collection=category][data-key=film]').waitFor();
       await page.locator('#sidebar-nav-records').click();
     }
   });
   await step('A film logged on Mac keeps its rating on Web',async()=>{
     for(const page of [mac,web]){
       await page.locator('#sidebar-nav-library').click();
+      // Leave the restored entry and its parent entity after reopening Library.
+      const back=page.locator('.desktop-library [data-library-action=back]');
+      await back.click();
+      await page.locator('.desktop-library [data-library-action="entry"]').first().waitFor();
+      await back.click();
+      await page.locator('[data-collection=category][data-key=film]').waitFor();
       await page.getByRole('button',{name:'Collections',exact:true}).click();
       await page.locator('[data-collection=category][data-key=film]').click();
       if(page===mac){
