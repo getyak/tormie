@@ -546,4 +546,5 @@
   .agent-workspace .proactive-mode > label { min-height: 44px; }
   .agent-workspace .aw-header-actions button,
   .agent-workspace header nav button { min-width: 44px; }
+  .agent-workspace .aw-scheduled .aw-actions button { min-height: 44px; min-width: 44px; }
 }

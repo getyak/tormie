@@ -64,7 +64,7 @@
   :is(.sidebar,.desktop-tag-holder) .tag-row .tag-path { min-height: 44px; }
   :is(.sidebar,.desktop-tag-holder) .tag-row .tag-branch,
   :is(.sidebar,.desktop-tag-holder) .tag-leaf { width: 44px; min-width: 44px; height: 44px; }
-  :is(.sidebar,.desktop-tag-holder) .tag-recent button { min-height: 44px; }
+  :is(.sidebar,.desktop-tag-holder) .tag-recent button { min-height: 44px; min-width: 44px; }
   :is(.sidebar,.desktop-tag-holder) .tag-retry { min-height: 44px; }
   .tag-scope button { width: 44px; height: 44px; }
   .tag-result-state button { min-height: 44px; }
