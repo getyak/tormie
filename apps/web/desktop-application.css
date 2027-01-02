@@ -1972,3 +1972,4 @@
   :root :is(#app,#application).common-desktop-root .capture-tools .capture-format-panel .capture-format-tools { display:grid; grid-template-columns:repeat(4,var(--note-tool-size)); gap:4px; }
 }
 :root :is(#app,#application).common-desktop-root .desktop-filter-bar { position:sticky; top:0; z-index:6; background:var(--mac-paper,#fff); padding:4px 0; }
+:is(#app,#application).common-desktop-root .records-list:has(.search-result-title) { row-gap:5px; }
