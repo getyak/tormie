@@ -35,14 +35,14 @@ pub(super) const COMMANDS: &[Spec] = &[
         name: "help",
         aliases: &["commands"],
         arguments: "",
-        description: "Show all chat commands",
+        description: "Show all chat commands and help",
     },
     Spec {
         command: Guide,
         name: "library",
-        aliases: &["cli"],
+        aliases: &["cli", "guide"],
         arguments: "[filter]",
-        description: "F1 · Find CLI examples for Notes, Memory, Spaces and Agents",
+        description: "F1 · Find questions, chat modes and notes read examples",
     },
     Spec {
         command: Hotkeys,
@@ -82,9 +82,9 @@ pub(super) const COMMANDS: &[Spec] = &[
     Spec {
         command: Status,
         name: "status",
-        aliases: &["session"],
+        aliases: &["session", "sources", "mode"],
         arguments: "",
-        description: "Inspect this workspace, conversation and run",
+        description: "Check mode, readable sources and latest answer basis",
     },
     Spec {
         command: Answer,
@@ -212,5 +212,26 @@ mod tests {
         }
         assert!(matches!(parse("  //exit"), Input::Message(text) if text == "  /exit"));
         assert_eq!(suggestions("/qu")[0].command, Exit);
+    }
+
+    #[test]
+    fn guide_and_status_are_reachable_from_the_command_menu() {
+        for input in ["/status", "/session", "/sources", "/mode"] {
+            assert!(
+                matches!(parse(input), Input::Command(spec, "") if spec.command == Status),
+                "{input}"
+            );
+        }
+        for input in ["/library", "/cli", "/guide"] {
+            assert!(
+                matches!(parse(input), Input::Command(spec, "") if spec.command == Guide),
+                "{input}"
+            );
+        }
+        let status = COMMANDS.iter().find(|spec| spec.command == Status).unwrap();
+        assert!(status.description.contains("mode"), "{}", status.description);
+        assert!(status.description.contains("answer"), "{}", status.description);
+        let guide = COMMANDS.iter().find(|spec| spec.command == Guide).unwrap();
+        assert!(guide.description.contains("questions"), "{}", guide.description);
     }
 }
