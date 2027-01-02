@@ -235,12 +235,12 @@ function replyFailure(run){
     case 'context_budget': case 'context_too_large': return tx('chat.failContext');
     case 'ai_queue_full': return tx('chat.failQueueFull');
     case 'ai_consent_required': case 'privacy_request_expired': return tx('chat.failConsent');
+    case 'capability_permission_changed': return tx('chat.failPermissionChanged');
     case 'restart_interrupted': return tx('chat.failRestart');
     case 'remote_agent_failed':
       if(run.error.message && run.error.message!=='The delegated Agent could not finish this task.')return run.error.message;
       return tx('chat.failRemoteAgent');
-    default: return tx('chat.failInterrupted')+
-      (typeof code==='string' && /^[a-z][a-z0-9_]{1,60}$/.test(code)?' ('+code+')':'');
+    default: return tx('chat.failInterrupted');
   }
 }
 
@@ -2671,6 +2671,15 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey,...(approved?{permission:permission||'once'}:{}),...(confirmation?{noteText:confirmation.text}:{})};const key=composer.toolDecisions[intentID].key;
         await saveDraft();if(!valid())throw problem('conversation_identity',translateUI('chat.toolDecisionNotRetained'));return key;
       },
+      onRetryUncertain:run=>runAction(async()=>{
+        if(!valid())return;
+        if(hasDraftWords(composer)){ui.input?.focus();throw new Error(translateUI('chat.retryToolDraftKept'));}
+        const prompt=messages.find(message=>message.role==='user'&&message.id===run.trigger_message_id);
+        const text=prompt?textOf(prompt).trim():'';
+        if(!text)return;
+        composer.text=text;ui.input.value=text;resizeInput();updateSendAvailability();await saveDraft();
+        await send(false);
+      })(),
       onOriginal:async (source,opener)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener);},
       onRun:async run=>{
         if(!valid())return;

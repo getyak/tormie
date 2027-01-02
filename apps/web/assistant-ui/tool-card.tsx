@@ -4,7 +4,7 @@ import { Check, ChevronDown, CircleAlert, LoaderCircle, ShieldCheck, Wrench, X }
 import type { Host, Snapshot } from './types';
 
 export const ConversationContext = createContext<{ host: Host; snapshot: Snapshot }>(null!);
-const labels: Record<string, string> = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', running: 'Running on connected service…', approved: 'Allowed · waiting for service', complete: 'External result', denied: 'Declined · no tool was run', cancelled: 'Cancelled · no further tool will run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
+const labels: Record<string, string> = { pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', running: 'Running on connected service…', approved: 'Allowed · waiting for service', complete: 'External result', denied: 'Declined · no tool was run', cancelled: 'Cancelled · no further tool will run', failed: 'Tool failed', uncertain: 'Not confirmed · not retried' };
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 function Result({ value }: { value: unknown }) {
   const [open, setOpen] = useState(false);

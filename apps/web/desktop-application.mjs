@@ -119,9 +119,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    </button>
    <button type="button" data-capture-voice data-interface-label="capture.recordVoice" aria-label="${esc(shellT('capture.recordVoice'))}" title="${esc(shellT('capture.recordVoice'))}">${icon('mic',17)}</button>
   </div><section id="mac-note-composer" class="mac-note-composer" data-interface-label="notes.new" aria-label="${esc(shellT('notes.new'))}" inert>
-   ${mac?`<button type="button" class="mac-draft-chat icon-button" data-draft-chat hidden aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}</button>`:''}
-   ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" data-interface-label="desktop.floatDraft" data-interface-title="desktop.floatDraftHint" aria-label="${esc(shellT('desktop.floatDraft'))}" title="${esc(shellT('desktop.floatDraftHint'))}">${icon('floating',17)}</button>`:''}
-   <button type="button" class="mac-composer-close icon-button" data-interface-label="desktop.closeEditor" aria-label="${esc(shellT('desktop.closeEditor'))}" data-interface-title="app.keepDraftClose" title="${esc(shellT('app.keepDraftClose'))}">${icon('down',17)}</button>
+   <div class="mac-composer-actions">
+    ${mac?`<button type="button" class="mac-draft-chat icon-button" data-draft-chat hidden aria-label="${esc(shellT('writing.draft'))}" title="${esc(shellT('writing.draft'))}" aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}</button>`:''}
+    ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" data-interface-label="desktop.floatDraft" data-interface-title="desktop.floatDraftHint" aria-label="${esc(shellT('desktop.floatDraft'))}" title="${esc(shellT('desktop.floatDraftHint'))}">${icon('floating',17)}</button>`:''}
+    <button type="button" class="mac-composer-close icon-button" data-interface-label="desktop.closeEditor" aria-label="${esc(shellT('desktop.closeEditor'))}" data-interface-title="app.keepDraftClose" title="${esc(shellT('app.keepDraftClose'))}">${icon('down',17)}</button>
+   </div>
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>
  </div>
@@ -155,7 +157,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
   browse:date=>navigate('calendar-page',{date}).catch(report),
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
- const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
+ let collapsedForSearch=false;
+ const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onSearchActive:active=>{
+  if(active&&notesPane.hasAttribute('data-composer-open')){collapsedForSearch=true;void closeComposer({discardRecording:false}).catch(report);}
+  else if(!active&&collapsedForSearch){collapsedForSearch=false;if(!notesPane.hasAttribute('data-composer-open')&&current()&&!notesPane.hidden)openComposer();}
+ },onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
   await open('conversation',{card:source,explore,transcriptReview,onDiscussionRead:()=>notes.markWritingUnread(source.record_id,false)});
  },onAskAI:query=>open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
@@ -214,7 +220,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   closeButton.title=shellT(key);
   closeButton.innerHTML=recording?icon('close',14):icon('down',17);
  }
- const capture=createDesktopCapture({onRecordingChange,onWritingEdit:event=>companion?.edit(event),onWritingSave:()=>companion?.saving(),capturePreferences,docked:true,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host:{...host,placeRecords},onEmptySave:()=>{if(!quickNote)return closeComposer();},onRecovered:()=>void focusCapture().catch(report),onPending,onSaved:onCaptureSaved,onDraftReplaced:(id,unread)=>{
+ const capture=createDesktopCapture({onRecordingChange,onWritingEdit:event=>companion?.edit(event),onWritingSave:()=>companion?.saving(),capturePreferences,docked:true,dockActions:notesPane.querySelector('.mac-composer-actions'),root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host:{...host,placeRecords},onEmptySave:()=>{if(!quickNote)return closeComposer();},onRecovered:()=>void focusCapture().catch(report),onPending,onSaved:onCaptureSaved,onDraftReplaced:(id,unread)=>{
   if(id&&unread)notes.markWritingUnread(id,true);
   companion?.reset();
   writingSession=null;
@@ -251,10 +257,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   restButton.setAttribute('aria-label',hasDraft?shellT('desktop.resumeDraft'):shellT('nav.capture'));
   restButton.toggleAttribute('data-has-draft',hasDraft);
   const preview=text.split('\n',1)[0]||(attachmentCount?(attachmentCount===1?shellT('desktop.oneAttachment'):shellT('desktop.nAttachment',{count:attachmentCount})):hasLocation?shellT('desktop.locationDraft'):'');
-  const status=pending?shellT('desktop.pendingSave'):shellT('ios.noteDraft');
+  const status=pending?shellT('desktop.pendingSave'):shellT('desktop.draftKept');
   restState.hidden=!hasDraft||!preview;
   restState.textContent=restState.hidden?'':status;
-  restLabel.textContent=preview||(hasDraft?status:writeHint);
+  restLabel.textContent=hasDraft&&preview?'「'+preview+'」':(preview||(hasDraft?status:writeHint));
  }
  function setComposerOpen(open){
   if(!open)showRestDraft();
@@ -270,8 +276,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   setComposerOpen(false);
   if(restoreFocus)restButton.focus({preventScroll:true});
  }
- async function closeComposer(){
-  await capture.prepareClose({discardRecording:true});
+ async function closeComposer({discardRecording=true}={}){
+  await capture.prepareClose({discardRecording});
   if(!current()||!notesPane.hasAttribute('data-composer-open'))return;
   await capture.setCollapsed(true);
   if(current())hideComposer();
@@ -291,7 +297,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   openComposer();
  }
  {
-  restButton.addEventListener('click',()=>void focusCapture().catch(report),eventOptions);
+  restButton.addEventListener('click',()=>{collapsedForSearch=false;void focusCapture().catch(report);},eventOptions);
   // Keep the next note one thought away: typing on the focused compact
   // writer opens it and keeps every character typed while it expands.
   let typed='',openingTyped=false,captureReady=false;
@@ -1070,6 +1076,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   labeled('#sidebar-toggle','desktop.toggleSidebar');labeled('#sidebar-resize','desktop.resizeSidebar');labeled('#sidebar-scrim','desktop.closeNavigation');
   labeled('.records-pane','nav.notes');labeled('.desktop-notes-search','nav.notes');labeled('[data-writing-ai]','notes.ask');
   labeled('[data-capture-voice]','capture.recordVoice');labeled('.mac-note-composer','notes.new');labeled('.mac-composer-close','desktop.closeEditor');
+  labeled('[data-draft-chat]',draftButton?.hasAttribute('data-unread')?'writing.unread':'writing.draft');
   labeled('.mac-composer-float','desktop.floatDraft');
   const float=root.querySelector('.mac-composer-float');if(float)float.title=t('desktop.floatDraftHint');
   if(!browserHost){const account=root.querySelector('#accountButton');account?.setAttribute('aria-label',t('nav.open'));}

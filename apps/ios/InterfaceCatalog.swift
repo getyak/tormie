@@ -496,9 +496,20 @@ enum InterfaceMessage: CaseIterable {
   case notesExpandOriginal
   case notesCollapseOriginal
   case notesSearchHits
+  case notesHitCountShort
   case notesSearchHitOne
   case notesSearchResultCount
   case notesSearchResultOne
+  case notesSearchResultMore
+  case notesSearchResultProgress
+  case notesSearchShownMore
+  case notesSearchShownMoreTotal
+  case notesLoadMore
+  case notesSearchResultMoreFull
+  case notesRefineLabel
+  case notesRefineAll
+  case notesRefineAudio
+  case notesRefineImage
   case notesOriginalRecording
   case notesHitPosition
   case notesPreviousHit
@@ -729,6 +740,29 @@ enum InterfaceMessage: CaseIterable {
   case chatToolCancelled
   case chatToolDeclined
   case chatToolUncertain
+  case chatRetryTool
+  case chatRetryToolDraftKept
+  case chatToolCheckAccount
+  case chatToolCheckedAccount
+  case chatToolCheckingAccount
+  case chatToolSearchService
+  case chatToolSearchedService
+  case chatToolSearchingService
+  case chatToolListService
+  case chatToolListedService
+  case chatToolListingService
+  case chatToolReadService
+  case chatToolReadServiceDone
+  case chatToolReadingService
+  case chatToolCreateService
+  case chatToolCreatedService
+  case chatToolCreatingService
+  case chatToolUpdateService
+  case chatToolUpdatedService
+  case chatToolUpdatingService
+  case chatToolDeleteService
+  case chatToolDeletedService
+  case chatToolDeletingService
   case chatStatusUnavailable
   case chatReturnedCount
   case chatOneMatch
@@ -736,6 +770,7 @@ enum InterfaceMessage: CaseIterable {
   case chatApprovalNeeded
   case iosMenu
   case iosNoteDraft
+  case desktopDraftKept
   case iosNoteReview
   case iosNoteEdit
   case iosNoteDiscard
@@ -1942,6 +1977,7 @@ enum InterfaceMessage: CaseIterable {
   case chatFailEmpty
   case chatFailEvidenceChanged
   case chatFailInterrupted
+  case chatFailPermissionChanged
   case chatFailNetwork
   case chatFailOutputLimit
   case chatFailQueueFull
@@ -6755,9 +6791,20 @@ enum InterfaceMessage: CaseIterable {
     case .notesExpandOriginal: return ["Show full note","展开原文","展開原文","全文を表示"]
     case .notesCollapseOriginal: return ["Collapse note","收起原文","收起原文","折りたたむ"]
     case .notesSearchHits: return ["{count} matches","命中 {count} 处","命中 {count} 處","{count} 件一致"]
+    case .notesHitCountShort: return ["{count} hits","{count} 处","{count} 處","{count} 件"]
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
+    case .notesSearchResultMore: return ["“{query}” · {count} shown","“{query}” · 已显示 {count} 条","「{query}」 · 已顯示 {count} 條","「{query}」 · {count} 件表示済み"]
+    case .notesSearchResultProgress: return ["“{query}” · {loaded}/{total} shown","“{query}” · 已显示 {loaded}/{total} 条","「{query}」 · 已顯示 {loaded}/{total} 條","「{query}」 · {loaded}/{total} 件表示済み"]
+    case .notesSearchShownMore: return ["{count} shown","已显示 {count} 条","已顯示 {count} 條","{count} 件表示済み"]
+    case .notesSearchShownMoreTotal: return ["{loaded} of {total} shown","已显示 {loaded} / {total} 条","已顯示 {loaded} / {total} 條","{loaded} / {total} 件表示済み"]
+    case .notesLoadMore: return ["Load more","继续加载","繼續載入","さらに読み込む"]
+    case .notesSearchResultMoreFull: return ["Search “{query}” · {loaded} of {total} shown","搜索“{query}” · 已显示 {loaded} / {total} 条","搜尋「{query}」 · 已顯示 {loaded} / {total} 條","「{query}」の検索結果 · {loaded} / {total} 件表示済み"]
+    case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
+    case .notesRefineAll: return ["All","全部","全部","すべて"]
+    case .notesRefineAudio: return ["With audio","有录音","有錄音","録音あり"]
+    case .notesRefineImage: return ["With photo","有图片","有圖片","写真あり"]
     case .notesOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
     case .notesHitPosition: return ["Match {index} of {count}","第 {index}/{count} 处","第 {index}/{count} 處","{count} 件中 {index} 件目"]
     case .notesPreviousHit: return ["Previous match","上一处","上一處","前の一致"]
@@ -6987,7 +7034,30 @@ enum InterfaceMessage: CaseIterable {
     case .chatToolFailed: return ["Failed","失败","失敗","失敗しました"]
     case .chatToolCancelled: return ["Cancelled","已取消","已取消","キャンセルしました"]
     case .chatToolDeclined: return ["Declined","已拒绝","已拒絕","拒否しました"]
-    case .chatToolUncertain: return ["Outcome unconfirmed","结果未确认","結果未確認","結果を確認できません"]
+    case .chatToolUncertain: return ["Not confirmed · not retried","未确认 · 未自动重试","未確認 · 未自動重試","未確認 · 自動再試行なし"]
+    case .chatRetryTool: return ["Try again","再查一次","再查一次","もう一度確認"]
+    case .chatRetryToolDraftKept: return ["Send or clear the current draft first, then try again.","请先发送或清空当前草稿，再重试。","請先傳送或清空目前草稿，再重試。","先に現在の下書きを送信または消去してから再試行してください。"]
+    case .chatToolCheckAccount: return ["Check {service} account","查询 {service} 账号信息","查詢 {service} 帳號資訊","{service} のアカウント情報を確認"]
+    case .chatToolCheckedAccount: return ["Checked {service} account","已查询 {service} 账号信息","已查詢 {service} 帳號資訊","{service} のアカウント情報を確認しました"]
+    case .chatToolCheckingAccount: return ["Checking {service} account","正在查询 {service} 账号信息","正在查詢 {service} 帳號資訊","{service} のアカウント情報を確認中"]
+    case .chatToolSearchService: return ["search {service}","搜索 {service}","搜尋 {service}","{service} 内を検索"]
+    case .chatToolSearchedService: return ["Search {service}","已搜索 {service}","已搜尋 {service}","{service} 内を検索しました"]
+    case .chatToolSearchingService: return ["Searching {service}","正在搜索 {service}","正在搜尋 {service}","{service} 内を検索中"]
+    case .chatToolListService: return ["list {service}","列出 {service} 内容","列出 {service} 內容","{service} の内容を一覧表示"]
+    case .chatToolListedService: return ["Listed {service}","已列出 {service} 内容","已列出 {service} 內容","{service} の内容を一覧表示しました"]
+    case .chatToolListingService: return ["Listing {service}","正在列出 {service} 内容","正在列出 {service} 內容","{service} の内容を一覧表示中"]
+    case .chatToolReadService: return ["read {service}","读取 {service} 内容","讀取 {service} 內容","{service} の内容を読み取り"]
+    case .chatToolReadServiceDone: return ["Read {service}","已读取 {service} 内容","已讀取 {service} 內容","{service} の内容を読み取りました"]
+    case .chatToolReadingService: return ["Reading {service}","正在读取 {service} 内容","正在讀取 {service} 內容","{service} の内容を読み取り中"]
+    case .chatToolCreateService: return ["create in {service}","在 {service} 中创建","在 {service} 中建立","{service} で作成"]
+    case .chatToolCreatedService: return ["Created in {service}","已在 {service} 中创建","已在 {service} 中建立","{service} で作成しました"]
+    case .chatToolCreatingService: return ["Creating in {service}","正在 {service} 中创建","正在 {service} 中建立","{service} で作成中"]
+    case .chatToolUpdateService: return ["update in {service}","更新 {service} 内容","更新 {service} 內容","{service} の内容を更新"]
+    case .chatToolUpdatedService: return ["Updated in {service}","已更新 {service} 内容","已更新 {service} 內容","{service} の内容を更新しました"]
+    case .chatToolUpdatingService: return ["Updating in {service}","正在更新 {service} 内容","正在更新 {service} 內容","{service} の内容を更新中"]
+    case .chatToolDeleteService: return ["delete from {service}","删除 {service} 内容","刪除 {service} 內容","{service} の内容を削除"]
+    case .chatToolDeletedService: return ["Deleted from {service}","已删除 {service} 内容","已刪除 {service} 內容","{service} 的内容を削除しました"]
+    case .chatToolDeletingService: return ["Deleting from {service}","正在删除 {service} 内容","正在刪除 {service} 內容","{service} の内容を削除中"]
     case .chatStatusUnavailable: return ["Status unavailable","无法获取状态","無法取得狀態","状態を取得できません"]
     case .chatReturnedCount: return ["{n} returned","返回 {n} 条","傳回 {n} 則","{n} 件を返しました"]
     case .chatOneMatch: return ["1 match","1 个匹配","1 個符合","1 件一致"]
@@ -6995,6 +7065,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatApprovalNeeded: return ["Approval needed","需要批准","需要核准","承認が必要"]
     case .iosMenu: return ["Menu","菜单","選單","メニュー"]
     case .iosNoteDraft: return ["Note draft","笔记草稿","筆記草稿","ノートの下書き"]
+    case .desktopDraftKept: return ["Draft kept · not written yet","草稿还在 · 尚未写入","草稿還在 · 尚未寫入","下書きは保持中・まだ未保存"]
     case .iosNoteReview: return ["Review new note","查看并编辑笔记","查看並編輯筆記","新しいノートを確認"]
     case .iosNoteEdit: return ["Tap to edit","轻点编辑","點一下編輯","タップして編集"]
     case .iosNoteDiscard: return ["Discard draft","放弃草稿","捨棄草稿","下書きを破棄"]
@@ -8201,6 +8272,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatFailEmpty: return ["The model returned an empty reply. Your message is saved.","模型返回了空回复，消息已保存。","模型回傳了空白回覆，訊息已儲存。","モデルは空の返信を返しました。メッセージは保存されています。"]
     case .chatFailEvidenceChanged: return ["A source changed while the reply was being written. Review the sources before trying again.","回复生成期间有来源发生变化，请先检查来源再重试。","回覆產生期間有來源發生變化，請先檢查來源再重試。","返信の作成中に参照元が変更されました。再試行する前に参照元を確認してください。"]
     case .chatFailInterrupted: return ["Reply interrupted. Your message is saved.","回复已中断，消息已保存。","回覆已中斷，訊息已儲存。","返信が中断されました。メッセージは保存されています。"]
+    case .chatFailPermissionChanged: return ["Permission changed before this reply finished. Your message is saved; review access and ask again.","权限在回复完成前发生变化，消息已保存；请检查权限后重新提问。","權限在回覆完成前發生變化，訊息已儲存；請檢查權限後重新提問。","返信の完了前に権限が変わりました。メッセージは保存済みです。権限を確認して再度質問してください。"]
     case .chatFailNetwork: return ["Lost the connection to the model. Your message is saved.","与模型的连接中断，消息已保存。","與模型的連線中斷，訊息已儲存。","モデルとの接続が切れました。メッセージは保存されています。"]
     case .chatFailOutputLimit: return ["The reply exceeded the output limit. Try a narrower question.","回复超出输出上限，请缩小问题范围。","回覆超出輸出上限，請縮小問題範圍。","返信が出力上限を超えました。質問を絞ってください。"]
     case .chatFailQueueFull: return ["The reply queue is full. Try again later.","回复队列已满，请稍后再试。","回覆佇列已滿，請稍後再試。","返信キューがいっぱいです。後でもう一度お試しください。"]
@@ -8212,7 +8284,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatFailToolDenied: return ["Allow Tormie to search and read notes in Agent settings.","请在智能体设置中允许 Tormie 搜索和读取笔记。","請在智慧體設定中允許 Tormie 搜尋和讀取筆記。","エージェント設定で Tormie にノートの検索と読み取りを許可してください。"]
     case .chatFailToolLimit: return ["The task reached its tool limit before it could finish.","任务在完成前达到了工具调用上限。","任務在完成前達到了工具呼叫上限。","タスクは完了前にツールの上限に達しました。"]
     case .chatFailToolNoProgress: return ["Repeated steps produced no new results. The task stopped.","重复步骤没有产生新结果，任务已停止。","重複步驟沒有產生新結果，任務已停止。","同じ手順を繰り返しても新しい結果が出ないため、タスクを停止しました。"]
-    case .chatFailToolUncertain: return ["The tool did not confirm the result. Check what changed before trying again.","工具未能确认结果，请先检查变化再重试。","工具未能確認結果，請先檢查變化再重試。","ツールが結果を確認できませんでした。再試行する前に変更内容を確認してください。"]
+    case .chatFailToolUncertain: return ["This earlier tool call didn’t confirm a result. It won’t retry automatically.","这次较早的工具调用未能确认结果，不会自动重试。","這次較早的工具調用未能確認結果，不會自動重試。","この以前のツール呼び出しは結果を確認できず、自動再試行されません。"]
     case .chatFailToolWithheld: return ["Access to the tool result changed. The result cannot be shown.","工具结果的访问权限已变更，无法显示结果。","工具結果的存取權限已變更，無法顯示結果。","ツール結果へのアクセス権が変更されました。結果を表示できません。"]
     case .chatFailUnavailable: return ["The model is unavailable. Your message is saved.","模型暂不可用，消息已保存。","模型暫時無法使用，訊息已儲存。","モデルは利用できません。メッセージは保存されています。"]
     case .chatFinishDraftBeforeNote: return ["Finish or clear the conversation draft before resuming a note update.","请先完成或清除对话草稿，再恢复笔记更新。","請先完成或清除對話草稿，再復原筆記更新。","ノート更新を再開する前に、会話の下書きを完了するかクリアしてください。"]
@@ -12475,7 +12547,7 @@ enum InterfaceMessage: CaseIterable {
     case .chattoolRequest: return ["Request","请求","請求","リクエスト"]
     case .chattoolExactArguments: return ["Exact arguments","确切参数","確切參數","正確な引数"]
     case .chattoolRawResult: return ["Raw result","原始结果","原始結果","生の結果"]
-    case .chattoolCheckService: return ["Check the connected service before trying again.","重试前请检查已连接的服务。","重試前請檢查已連接的服務。","再試行する前に接続済みのサービスを確認してください。"]
+    case .chattoolCheckService: return ["Ask again if you still need it.","如仍需要，请重新提问。","如仍需要，請重新提問。","必要なら再度質問してください。"]
     case .chattoolSaveNoteAllow: return ["Save this note and allow this agent to create future notes","保存此笔记，并允许此 Agent 以后创建笔记","儲存此筆記，並允許此 Agent 以後建立筆記","このノートを保存し、この Agent が今後ノートを作成することを許可する"]
     case .chattoolSendEmail: return ["Send email","发送邮件","傳送郵件","メールを送信"]
     case .chattoolSendEmailOnce: return ["Send this exact email once. Changing its content requires a new review.","此邮件将按当前内容发送一次。修改内容需要重新审核。","此郵件將按目前內容寄送一次。修改內容需要重新審核。","このメールをこの内容のまま 1 回送信します。内容を変更するには再度確認が必要です。"]

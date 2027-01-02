@@ -31,7 +31,7 @@ const attachmentIntent = item => [item.id,item.transcriptionRequested===true,ite
 const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDraftReplaced=()=>{},onWritingEdit,onWritingSave,onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave,onRecordingChange}){
+export function createDesktopCapture({root,docked=false,dockActions,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDraftReplaced=()=>{},onWritingEdit,onWritingSave,onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave,onRecordingChange}){
  let t=translator('en'),receiptKey=null;
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
@@ -60,7 +60,12 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   const documentBody=document.createElement('div');
   documentBody.className='capture-document';
   const form=root.querySelector('.capture');
-  form.prepend(documentBody);
+  // Keep window actions outside the scrolling draft, but in the same layout.
+  const row=document.createElement('div');
+  row.className='capture-writing-row';
+  if(dockActions)row.append(dockActions);
+  row.append(documentBody);
+  form.prepend(row);
   // Keep incoming words above the recorder even with a long scrollable draft.
   form.querySelector('.capture-footer').before(form.querySelector('[data-capture-live-words]'));
   for(const part of form.querySelectorAll(':scope > [data-capture-editor], :scope > [data-capture-link], :scope > [data-capture-place], :scope > [data-capture-media]')){

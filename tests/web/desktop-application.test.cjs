@@ -306,8 +306,19 @@ test('desktop capture exposes writing and primary tools before secondary actions
  assert.equal(await input.getAttribute('aria-placeholder'),'Write a note…');
  assert.equal(await composer.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
  assert.equal(await composer.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
- for(const name of ['Markdown source','Add a tag','Bold','Bulleted list','Numbered list','Code block','Photo','Record video','Add location']){
+ for(const name of ['Markdown source','Add a tag','Bold','Bulleted list','Numbered list','Code block']){
+  assert.equal(await composer.getByRole('button',{name,exact:true}).isVisible(),false,name+' stays behind Formatting');
+ }
+ for(const name of ['Photo','Record video','Add location']){
   assert.ok(await composer.getByRole('button',{name,exact:true}).isVisible(),name);
+ }
+ await composer.getByRole('button',{name:'Formatting',exact:true}).click();
+ for(const name of ['Markdown source','Add a tag','Bold','Bulleted list','Numbered list','Code block']){
+  assert.ok(await composer.getByRole('button',{name,exact:true}).isVisible(),name);
+ }
+ await composer.getByRole('button',{name:'Formatting',exact:true}).click();
+ for(const name of ['Bold','Bulleted list']){
+  assert.equal(await composer.getByRole('button',{name,exact:true}).isVisible(),false,name+' collapses again');
  }
  await input.click();
  await input.pressSequentially('First characters');
@@ -578,7 +589,7 @@ test('Notes keyboard results reveal a deep match and return through the query to
  assert.ok(await editor.evaluate(n=>n===document.activeElement));
  assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
  await page.locator('.mac-composer-close').click();
- await page.locator('[data-capture-rest-state]').getByText('Note draft',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest-state]').getByText('Draft kept · not written yet',{exact:true}).waitFor();
  await page.locator('[data-capture-rest]').click();
  assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
  assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);

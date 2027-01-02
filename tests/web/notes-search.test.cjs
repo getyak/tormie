@@ -64,8 +64,10 @@ for (const width of [1440, 390, 375]) {
     await find.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 3);
     await writing.waitFor({ state: 'hidden' });
-    assert.deepEqual(await editor.boundingBox(), editorBefore);
-    assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
+    const rest = page.locator('[data-capture-rest]');
+    await rest.waitFor();
+    assert.match(await rest.innerText(), /Synthetic draft still being written/);
+    assert.equal(await editor.isVisible(), false);
     const first = feed.locator('[data-record="' + records[0].id + '"]');
     await first.locator('[data-record-tag]').click();
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 2);
@@ -99,7 +101,7 @@ for (const width of [1440, 390, 375]) {
       captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z', sort: 'newest',
     });
     if (width === 1440) {
-      const [note, ai] = await Promise.all([editor.boundingBox(), assistant.boundingBox()]);
+      const [note, ai] = await Promise.all([rest.boundingBox(), assistant.boundingBox()]);
       assert.ok(ai.x >= note.x + note.width, 'Ask AI is to the right of Notes');
     }
     if (process.env.TORMIE_SEARCH_SCREENSHOTS) await page.screenshot({ path: join(process.env.TORMIE_SEARCH_SCREENSHOTS, `notes-ask-ai-${width}.png`) });
@@ -225,7 +227,7 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await card(written).getByRole('textbox', { name: 'Edit note', exact: true }).fill(revision);
   await card(written).getByRole('button', { name: 'Save changes', exact: true }).click();
   await page.waitForFunction(({ id, text }) => document.querySelector('[data-record="' + id + '"] .record-body')?.textContent.includes(text),
-    { id: written.id, text: 'coastal field notes revised' });
+    { id: written.id, text: 'field notes revised' });
   assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + written.id).length, 1);
   await card(written).hover();
   await card(written).getByRole('button', { name: 'Share card', exact: true }).click();
@@ -453,7 +455,8 @@ test('Web capture shows recent locations before a remote response and can remove
   await page.locator('[data-record]').first().waitFor({timeout:8000});
   await page.locator('[data-capture-rest]').click();
   await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic location check');
-  await page.locator('#captureForm').getByLabel('More tools',{exact:true}).click();
+  const moreTools=page.locator('#captureForm').getByLabel('More tools',{exact:true});
+  if(await moreTools.count()&&await moreTools.isVisible())await moreTools.click();
   await page.getByRole('button',{name:'Add location',exact:true}).click({timeout:5000});
   const panel=page.getByRole('dialog',{name:'Choose a place'});
   const input=panel.locator('input');
