@@ -501,6 +501,8 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchResultCount
   case notesSearchResultOne
   case notesSearchResultMore
+  case notesSearchShownMore
+  case notesLoadMore
   case notesSearchResultMoreFull
   case notesRefineLabel
   case notesRefineAll
@@ -6789,7 +6791,9 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
-    case .notesSearchResultMore: return ["“{query}” · {count}+ · more available","“{query}” · {count} 条+ · 还有更多","「{query}」 · {count} 則+ · 還有更多","「{query}」 · {count}+ · 続きあり"]
+    case .notesSearchResultMore: return ["“{query}” · {count} shown, more below","“{query}” · 已显示 {count} 条，后面还有","「{query}」 · 已顯示 {count} 條，後面還有","「{query}」 · {count} 件表示済み、続きあり"]
+    case .notesSearchShownMore: return ["{count} shown, more below","已显示 {count} 条，后面还有","已顯示 {count} 條，後面還有","{count} 件表示済み、続きあり"]
+    case .notesLoadMore: return ["Load more","继续加载","繼續載入","さらに読み込む"]
     case .notesSearchResultMoreFull: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
     case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
     case .notesRefineAll: return ["All","全部","全部","すべて"]

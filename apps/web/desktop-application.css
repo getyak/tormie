@@ -968,7 +968,7 @@
 :is(#app,#application).common-desktop-root .desktop-search-context strong { flex-shrink:0; max-width:100%; }
 :is(#app,#application).common-desktop-root .search-refine { display:inline-flex; align-items:center; gap:4px; margin-inline-start:auto; }
 :is(#app,#application).common-desktop-root .search-refine button {
-  min-height:26px; padding:0 9px; border:1px solid var(--mac-line,#e3e8e3); border-radius:999px;
+  min-height:44px; min-width:44px; padding:0 9px; border:1px solid var(--mac-line,#e3e8e3); border-radius:999px;
   background:transparent; color:var(--mac-secondary,#59655b); font:inherit; font-size:12px; cursor:pointer;
 }
 :is(#app,#application).common-desktop-root .search-refine button[aria-pressed="true"] {
@@ -1191,6 +1191,9 @@
   background:var(--accent-light);
 }
 :is(#app,#application).common-desktop-root [data-continuation] { padding:12px; font-size:12px; color:var(--secondary); }
+:is(#app,#application).common-desktop-root [data-continuation] [data-search-more] {
+  min-height:44px; min-width:44px; margin-inline-start:8px; padding:0 12px; border-radius:8px; border:1px solid var(--mac-line,#e3e8e3);
+}
 .desktop-account-page { flex:1; min-width:0; }
 .desktop-app-status {
   position:fixed;
@@ -1361,7 +1364,7 @@
 }
 /* Search results show the matched passage first; the full original stays one
    explicit action away. */
-.search-result-headline { display:flex; align-items:baseline; gap:6px; min-width:0; margin:0 0 3px; }
+.search-result-headline { display:flex; align-items:baseline; gap:6px; min-width:0; margin:0 0 2px; }
 .search-result-title {
   flex:1; min-width:0; margin:0; color:var(--mac-ink,#252a28);
   font-size:14.5px; line-height:1.45; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
@@ -1403,7 +1406,7 @@
 .search-snippet-text {
   margin:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
-:is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) { padding:6px clamp(12px,3cqi,18px) 4px; }
+:is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) { padding:4px clamp(12px,3cqi,18px) 2px; }
 .search-result-meta {
   display:flex; align-items:center; justify-content:space-between; gap:12px;
   margin:3px 0 0; color:var(--mac-secondary,#66736b); font-size:12px;
@@ -1413,7 +1416,7 @@
 .search-result-actions { display:inline-flex; align-items:center; gap:4px; }
 .search-result-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 @media (pointer:coarse), (max-width:480px) {
-  .search-result-meta { margin-top:2px; }
+  .search-result-meta { margin-top:0; }
   :is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) .record-actions > button { margin-block:-10px; }
   :root :is(#app,#application).common-desktop-root .mac-draft-chat { width:44px; height:44px; min-width:44px; min-height:44px; }
 }

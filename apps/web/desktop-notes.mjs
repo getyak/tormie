@@ -305,6 +305,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  feedRegion.setAttribute('aria-label',t('notes.savedNotes'));
  feedRegion.tabIndex=0;
  const scroller=feedRegion,list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
+continuation.addEventListener('click',event=>{const more=event.target.closest('[data-search-more]');if(!more||!current()||more.disabled)return;more.disabled=true;void feed.next();});
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  let searchOpener;
  searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
@@ -1005,18 +1006,27 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
   const excerpt=collapsed?searchHitExcerpt(searchableText,snippet.hitStart):null;
-  const searchTitle=collapsed?(excerpt?.title||searchResultTitle(searchableText)):'';
+  const identityTitle=collapsed?searchResultTitle(searchableText):'';
+  const identityPlain=identityTitle.replace(/…$/,'');
+  const hitInTitle=!!(excerpt&&excerpt.start===0&&excerpt.hitOffset<identityPlain.length);
+  const searchTitle=identityTitle;
   const hitBadge=collapsed&&snippet.count>1?`<span class="search-hit-badge" aria-label="${esc(t('notes.searchHits',{count:snippet.count}))}" title="${esc(t('notes.searchHits',{count:snippet.count}))}">${esc(t('notes.hitCountShort',{count:snippet.count}))}</span>`:'';
-  const titleMarkup=searchTitle?`<div class="search-result-headline"><strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,excerpt?excerpt.hitOffset:-1)}</strong>${hitBadge}</div>`:'';
-  const continuation=excerpt?.continuation||'';
-  const continuationMarkup=continuation?`<p class="search-snippet-more">…${esc(continuation)}</p>`:'';
+  const titleMarkup=searchTitle?`<div class="search-result-headline"><strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,hitInTitle&&excerpt?excerpt.hitOffset:-1)}</strong>${hitBadge}</div>`:'';
+  let continuationMarkup='';
+  if(collapsed&&excerpt){
+    if(hitInTitle){
+      if(excerpt.continuation)continuationMarkup=`<p class="search-snippet-more">…${esc(excerpt.continuation)}</p>`;
+    }else{
+      continuationMarkup=`<p class="search-snippet-more">${excerpt.start>0&&!excerpt.title.startsWith('…')?'…':''}${snippetHTML(excerpt.title,appliedQuery,excerpt.hitOffset)}${excerpt.continuation?' '+esc(excerpt.continuation):''}</p>`;
+    }
+  }
   const fallbackSnippet=collapsed&&snippet&&!excerpt?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:'';
   const bodyMarkup=collapsed?`${titleMarkup}${continuationMarkup}${fallbackSnippet}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
-  const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
+  const hitLabel=!searchCompact?'':snippet.count>1?(snippet.truncated?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHits',{count:snippet.count})):t('notes.searchHitOne');
   const hitNav=searchCompact&&snippet.truncated&&snippet.count>1?`<span class="search-hit-nav"><button type="button" class="text-button" data-search-hit="prev" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.previousHit'))}" title="${esc(t('notes.previousHit'))}">‹</button><button type="button" class="text-button" data-search-hit="next" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.nextHit'))}" title="${esc(t('notes.nextHit'))}">›</button></span>`:'';
-  const canExpand=searchCompact&&(snippet.truncated||hasSearchMedia||excerpt?.full===false);
+  const canExpand=searchCompact&&(snippet.truncated||hasSearchMedia||excerpt?.full===false||(excerpt?.start||0)>0||searchTitle.endsWith('…'));
   const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(hitLabel+mediaHint)}</span><span class="search-result-actions">${hitNav}${canExpand?`<button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button>`:''}</span></div>`:'';
   // A folded snippet no longer shows inline tags at the end of a long note.
   // Keep the note's own personal tags reachable without expanding the original.
@@ -1320,8 +1330,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const retry=document.createElement('button');
    retry.textContent=t('notes.tryAgain');
    retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
+   continuation._moreMarkup='';
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
+  }else if(state.query&&state.pages&&state.hasMore&&!state.loading){
+   const count=(state.loadedCount??state.records?.length??0).toLocaleString();
+   const markup=`<span>${esc(t('notes.searchShownMore',{count}))}</span> <button type="button" class="text-button" data-search-more>${esc(t('notes.loadMore'))}</button>`;
+   if(continuation._moreMarkup!==markup){continuation._moreMarkup=markup;continuation.innerHTML=markup;}
   }else{
+   continuation._moreMarkup='';
    const label=state.requestKind==='initial'&&showInitialLoading?t('notes.loading'):state.requestKind==='append'?t('notes.loadingMore'):'';
    if(continuation.textContent!==label)continuation.textContent=label;
   }
