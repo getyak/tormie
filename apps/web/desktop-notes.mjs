@@ -1022,7 +1022,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   // Keep the note's own personal tags reachable without expanding the original.
   const resultTags=collapsed?[...new Set((note.tags||[]).filter(tag=>typeof tag==='string'&&tag.startsWith('#')&&!isInternalSourceTag(tag)))].map(tag=>`<button type="button" class="record-tag" data-action="record-tag" data-record-tag="${esc(tag)}" data-tag-record="${id}">${esc(tag)}</button>`).join(''):'';
   const searchTagRow=resultTags?`<div class="search-result-tags">${resultTags}</div>`:'';
-  const details=editing?'':`${searchControls}${searchTagRow}${hasDraft&&!appliedQuery?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${appliedQuery?'':followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
+  const details=editing?'':`${searchControls}${searchTagRow}${hasDraft&&!appliedQuery?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${appliedQuery?'':followUpMarkup(note)+libraryMarkup(note)+workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';

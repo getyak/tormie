@@ -53,7 +53,7 @@ function externalAction(tool) {
 // Known external tools read as user actions in the trace summary. The raw
 // service and tool name stay one disclosure lower for diagnosis.
 function externalKind(tool) {
-  const name = String(tool || '').toLowerCase();
+  const name = String(tool || '').toLowerCase().replace(/[\s-]+/g, '_');
   if (/(?:^|_)(?:get_self|whoami|get_me|account|profile)(?:$|_)/.test(name)) return ['chat.toolCheckAccount', 'chat.toolCheckedAccount', 'chat.toolCheckingAccount'];
   if (/(?:^|_)search(?:$|_)/.test(name)) return ['chat.toolSearchService', 'chat.toolSearchedService', 'chat.toolSearchingService'];
   if (/(?:^|_)list(?:$|_)/.test(name)) return ['chat.toolListService', 'chat.toolListedService', 'chat.toolListingService'];
