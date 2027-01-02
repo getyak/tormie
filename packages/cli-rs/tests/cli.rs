@@ -1411,3 +1411,25 @@ fn explicit_token_requires_its_intended_service() {
     assert!(message.contains("TORMIE_API_URL"), "{message}");
     assert!(!message.contains(TOKEN));
 }
+
+#[test]
+fn grouped_stats_forward_filters_and_never_fall_back_to_an_unfiltered_total() {
+    let input = json!({"group_by":"month","top":1,"timezone":"Europe/Oslo","filters":{"media":"audio"}});
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (200, json!({"result":{"count":3,"groups":[{"key":"2024-05","count":2}]}})),
+    ]);
+    let result = invoke(&origin, &["stats", "--input-stdin"], &input.to_string());
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(fixture.join().unwrap()[2].body["arguments"], input);
+    let (origin, fixture) = server::start(vec![
+        (200, session(ACCOUNT, &["records:read"])),
+        (200, json!({"capabilities":{"card_tools":true}})),
+        (400, json!({"error":{"code":"invalid_card_tool"}})),
+    ]);
+    let old = invoke(&origin, &["stats", "--input-stdin"], r#"{"group_by":"week"}"#);
+    assert!(!old.status.success());
+    assert!(String::from_utf8_lossy(&old.stderr).contains("invalid_card_tool"));
+    assert_eq!(fixture.join().unwrap().len(), 3);
+}

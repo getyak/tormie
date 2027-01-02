@@ -323,3 +323,118 @@ test('chat steering leaves a dispatched write with its original turn and does no
  await f.wait(first,'complete');
  assert.equal(f.effects(),2);
 });
+
+test('a recoverable tool failure reaches the model after review without leaking transport data',async t=>{
+ const {ToolAttempt}=await import('../../server/tool-recovery.mjs');
+ const f=fixture(t,{transport:async()=>{throw new ToolAttempt(false).interrupted(Error('SECRET'),true);}});
+ const r=f.enqueue();
+ f.service.start();
+ const pending=await f.wait(r,'awaiting_approval');
+ f.service.decideTool(f.user.id,r.id,pending.tool_requests[0].id,true,'accept',f.sessionHash);
+ const done=await f.wait(r,'complete'), step=done.tool_requests[0];
+ assert.equal(step.status,'failed');
+ assert.equal(step.result.error.outcome,'not_sent');
+ assert.equal(step.result.error.attempts,0);
+ assert.equal(step.result.error.reason,'timeout');
+ const feedback=JSON.parse(f.bodies.at(-1).messages.findLast(x=>x.role==='tool').content);
+ assert.deepEqual(feedback.result,step.result);
+ assert.ok(!JSON.stringify(feedback).includes('SECRET'));
+});
+
+test('DSH can retry an interrupted operation and then reuses the confirmed outcome',async t=>{
+ const {ToolAttempt}=await import('../../server/tool-recovery.mjs');
+ const {RunTools}=await import('../../server/run-tools.mjs');
+ let attempts=0;
+ const f=fixture(t,{auto:true,transport:async()=>{
+  if(++attempts===1){const attempt=new ToolAttempt(true);attempt.dispatch();throw attempt.interrupted(Error());}
+  return {content:[{type:'text',text:'Synthetic result'}]};
+ }});
+ const run=f.enqueue();
+ f.store.db.prepare("UPDATE runs SET status='running',lease='test' WHERE id=?").run(run.id);
+ const invoke=async()=>{
+  const row=f.service.owned(f.user.id,run.id);
+  const rt=new RunTools(f.service,row,JSON.parse(row.input));
+  rt.prepareDshTools();
+  rt.checkBudget({messages:[{role:'user',content:'Synthetic request'}]});
+  const signal=new AbortController().signal;
+  if(!rt.state.tools.length)await rt.invokeDshTool('search_tools',{query:'counter'},signal);
+  return rt.invokeDshTool('mcp_synthetic_add',{amount:2},signal);
+ };
+ assert.equal((await invoke()).result.error.outcome,'read_failed');
+ assert.equal((await invoke()).status,'complete');
+ assert.equal((await invoke()).status,'complete');
+ assert.equal(attempts,2);
+});
+
+test('DSH respects a delayed retry and ignores provider claims of replay safety',async t=>{
+ const {ToolAttempt}=await import('../../server/tool-recovery.mjs');
+ const {RunTools}=await import('../../server/run-tools.mjs');
+ for(const remote of [false,true]){
+  const f=fixture(t,{auto:true,transport:async()=>{
+   if(remote)return {isError:true,error:{retryable:true},content:[]};
+   const a=new ToolAttempt(true);
+   a.dispatch();
+   a.response(new Response(null,{status:429,headers:{'retry-after':'120'}}));
+   throw a.interrupted(Error());
+  }});
+  const run=f.enqueue();
+  f.store.db.prepare("UPDATE runs SET status='running',lease='test' WHERE id=?").run(run.id);
+  const row=f.service.owned(f.user.id,run.id),rt=new RunTools(f.service,row,JSON.parse(row.input));
+  rt.prepareDshTools();
+  rt.checkBudget({messages:[{role:'user',content:'Synthetic request'}]});
+  const signal=new AbortController().signal;
+  await rt.invokeDshTool('search_tools',{query:'counter'},signal);
+  const invoke=()=>rt.invokeDshTool('mcp_synthetic_add',{amount:2},signal);
+  const failed=await invoke();
+  assert.equal(failed.status,'failed');
+  if(!remote)assert.ok(failed.result.error.retry_at>Date.now());
+  assert.deepEqual(await invoke(),failed);
+  assert.equal(f.effects(),2);
+ }
+});
+
+test('connected result pages use the available window and report complete Unicode prefixes',async t=>{
+ const page={content:[{type:'text',text:'🍃页'.repeat(2200)}],nextCursor:'synthetic-next-page'};
+ for (const budget of [16000,128000]){
+  const f=fixture(t,{auto:true,transport:async()=>page});
+  f.config.ai.input_budget=budget;
+  const r=f.enqueue();
+  f.service.start();
+  const done=await f.wait(r,'complete');
+  const result=done.tool_requests[0].result;
+  const last=f.bodies.at(-1).messages.findLast(x=>x.role==='tool');
+  assert.deepEqual(JSON.parse(last.content).result,result);
+  if(budget===128000)assert.deepEqual(result,page);
+  else{
+   assert.ok(result.truncated);
+   assert.equal(result.total_bytes,Buffer.byteLength(JSON.stringify(page)));
+   assert.equal(result.returned_bytes,Buffer.byteLength(result.text));
+   assert.ok(JSON.stringify(page).startsWith(result.text));
+   assert.ok(result.returned_bytes>0&&result.returned_bytes<result.total_bytes);
+   assert.ok(Buffer.byteLength(JSON.stringify(last.content))<=budget/2);
+  }
+ }
+});
+
+test('resumed tools can see input lineage across approvals without echoing private arguments',async()=>{
+ const {RunTools}=await import('../../server/run-tools.mjs');
+ const field='field_'+randomUUID(),key='key_'+randomUUID(),value=randomUUID(),hidden=randomUUID();
+ const connections=['a','b'].map(id=>({id,location:'account',status:'connected',tools:[{
+  name:'query',schemaHash:'v1',inputSchema:{properties:{[field]:{},filter:{}}}
+ }]}));
+ const input={capability_manifest:{connections}};
+ const tools=new RunTools({chatRoute:()=>null,inputBudget:()=>64000},{},input);
+ for(const [index,id] of ['a','a','b'].entries()){
+  const call_id=randomUUID(),result=index?{data:[]}:{structuredContent:{[key]:value}};
+  tools.state.requests.push({call_id,connection_id:id,tool:'query',schema_hash:'v1',status:'complete',
+   arguments:index?{[field]:value,filter:hidden,[hidden]:hidden}:{}});
+  tools.state.turns.push({role:'tool',tool_call_id:call_id,content:JSON.stringify({status:'complete',result})});
+ }
+ const before=JSON.stringify(input);
+ const [one,two,other]=tools.continuationState();
+ assert.equal(one.call.step,1);
+ assert.deepEqual(two.call,{step:2,input_fields:[field,'filter'],matches_prior_output:[{input:field,step:1,output:key}]});
+ assert.equal(other.call.matches_prior_output,undefined);
+ assert.ok(!JSON.stringify([one,two,other]).includes(hidden));
+ assert.equal(JSON.stringify(input),before);
+});

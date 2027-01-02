@@ -21,7 +21,7 @@ import { WorkspaceDelivery, discussionReceiptKey } from './workspace-delivery.mj
 import { chatAttachment } from './chat-attachment.mjs';
 import { createCaptureMedia } from './capture-media.mjs';
 import { chatReplyMarkdown, markdown } from './workspace-markdown.mjs';
-import { createChatTools, isStopReplyCommand } from './workspace-chat-tools.mjs';
+import { chatDiagnosticLog, createChatTools, isStopReplyCommand } from './workspace-chat-tools.mjs';
 import {chatSpacePreview} from './desktop-pages.mjs';
 import {desktopCard,desktopMarkdown} from './desktop-view.mjs';
 import { createCardCitations } from './card-citations.mjs';
@@ -847,14 +847,18 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         ((savedIDs.has(item.id) || confirmedDeliveryIDs.has(item.id)) &&
           item.error.code!=='message_delivery_unconfirmed')) continue;
       checkingDeliveryID = item.id;
-      let message;
+      let message, inspectionError;
       try {
         ({ message } = await call('/messages/' + item.id + '/inspection', { signal: AbortSignal.timeout(4000) }, owner, token));
-      } catch { /* Keep the retry available if the saved original cannot be verified. */ }
+      } catch (error) { inspectionError=error; }
       if (!current(owner, token) || checkingDeliveryID !== item.id) return;
       checkingDeliveryID = null;
       if (conversationID !== conversation) return;
-      if (message?.id === item.id && message.user_id === owner.userId &&
+      if (inspectionError && item.error.code==='message_delivery_unconfirmed' &&
+          !savedIDs.has(item.id) && !confirmedDeliveryIDs.has(item.id)) {
+        try { await delivery.retainMissing(item, items, inspectionError); }
+        catch (error) { if(current(owner,token))announce(error.message,true); }
+      } else if (message?.id === item.id && message.user_id === owner.userId &&
         message.conversation_id === conversation && message.role === 'user' && message.text === queuedWords(item)) {
         confirmedDeliveryIDs.add(item.id);
         if(item.error.code==='message_delivery_unconfirmed'){
@@ -1450,6 +1454,29 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     if(source.quote)open.append(node('span',source.quote,'sent-source-excerpt'));
     return open;
   }
+  function renderMatchedImages(row,message,sources) {
+    if(!assetURL || !capability('image_previews') || message.role!=='assistant' ||
+        message.status!=='complete' || message.source_scope!=='reply')return;
+    const gallery=node('div',undefined,'chat-matched-images'), seen=new Set();
+    for(const ref of sources){
+      if(!['image','attachment'].includes(ref.matched_media) || !ref.source_hash || !citationKey(ref))continue;
+      for(const asset of ref.assets||[]){
+        if(!UUID.test(asset.id) || seen.has(asset.id) ||
+            !(supportsImagePreview(asset.mime_type) || /^image\/hei[cf]$/i.test(asset.mime_type)))continue;
+        const preview=imagePreviewURL(assetURL(asset,{id:ref.record_id,version:ref.version}),480);
+        if(!preview)continue;
+        seen.add(asset.id);
+        const open=button('',runAction(()=>onOriginal({...copy(ref),identity:copy(bound)},open)));
+        open.setAttribute('aria-label',translateUI('chat.openOriginalAsset',{name:asset.filename||translateUI('chat.originalAttachment')}));
+        const image=node('img');
+        image.loading='lazy';image.alt='';image.decoding='async';
+        image.onerror=()=>{open.remove();if(!gallery.childElementCount)gallery.remove();};
+        image.src=preview;
+        open.append(image);gallery.append(open);
+      }
+    }
+    if(gallery.childElementCount)row.append(gallery);
+  }
   function renderSources(container, sources, memory = false) {
     const trigger = citations.sourceTrigger(sources, {
       ...(memory ? { heading: translateUI('chat.memoryEvidence'), label: translateUI('chat.memoryEvidence') } : {}),
@@ -2017,7 +2044,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       // Match the saved run, never the localized wording a person might also type.
       const reflection=message.role==='user' && reflections.has(message.id) &&
         (message.sources||message.references)?.find(ref=>ref.record_id===notePreview.record_id&&citationKey(ref));
-      const signature=JSON.stringify([message,trustedSources,reflection?citationKey(notePreview):null,run?.goal,run?.activity,run?.commentary,run?.note_import_guide,run?.connection_reviews,run?.tool_requests?.length]),retained=messageRows.get(message.id);
+      const signature=JSON.stringify([message,trustedSources,reflection?citationKey(notePreview):null,run?.id,run?.goal,run?.activity,run?.commentary,run?.note_import_guide,run?.connection_reviews,run?.tool_requests?.length]),retained=messageRows.get(message.id);
       const statusSlot = inlineTurns && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
       const appendRow = row => {
         if(message.role==='assistant'&&agentID==='tormie'&&run?.note_import_guide&&onNavigate&&
@@ -2176,6 +2203,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
       const links=[...body.querySelectorAll('a.card-citation')].map(link=>citationFromHref(link.getAttribute('href'),trustedSources));
       const sources=replySources(message,run,links);
       const cited=reflection?sources.filter(ref=>ref!==reflection):sources;
+      renderMatchedImages(row,message,cited);
       renderSources(row,message.role==='user'?cited.filter(source=>!isVoiceAttachment(source)):cited);
       renderSources(row,message.memory_sources,true);
       if(message.role==='assistant')appendActivity(row,run);
@@ -2225,10 +2253,11 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           await saveDraft();if(current()){renderContexts();ui.input.focus();}
         }))
       );
-      actions.append(
-        menuButton(translateUI('chat.copy'),'copy',perform(()=>copyMessages([message]))),
-        menuButton(translateUI('chat.share'),'share',perform(()=>shareMessages([message])))
-      );
+      actions.append(menuButton(translateUI('chat.copy'),'copy',perform(()=>copyMessages([message]))));
+      if(message.role==='assistant' && UUID.test(run?.id)){
+        actions.append(diagnosticActions(run.id, undefined, {closeMenu, more}));
+      }
+      actions.append(menuButton(translateUI('chat.share'),'share',perform(()=>shareMessages([message]))));
       const reactButton=menuButton(translateUI('chat.react'),'smile',()=>{
         if(!current())return;
         palette.hidden=!palette.hidden;
@@ -2282,6 +2311,44 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     else announce(translateUI('chat.wordsCopied'));
   }
   const selectedMessages=()=>messages.filter(message=>selected.has(message.id));
+  function diagnosticActions(runID, toolID, menu) {
+    const owner=bound, token=epoch;
+    const group=menu ? document.createDocumentFragment() : node('div',undefined,'chat-diagnostic-actions');
+    const add=(label,symbol,value,copied)=>{
+      const control=button('',runAction(async()=>{
+        if(!current(owner,token)||!control.isConnected)return;
+        // Re-read the receipt: a poll may have updated a retained row.
+        const receipt=citationRuns.get(runID) ?? runs.get(runID);
+        if(!receipt || (toolID && !receipt.tool_requests?.some(item=>item.id===toolID)))return;
+        menu?.closeMenu();
+        const text=value(receipt);
+        try { await navigator.clipboard.writeText(text); }
+        catch {
+          if(current(owner,token))announce(translateUI('chat.diagnosticCopyFailed'),true);
+          return;
+        }
+        if(!current(owner,token))return;
+        ui.activityAnnouncement.textContent=translateUI(copied);
+        const target=menu?.more || control;
+        const check=target.querySelector('svg');
+        if(check){
+          check.outerHTML=icon('check',menu?15:14);
+          const shown=target.querySelector('svg');
+          setTimeout(()=>{if(shown?.isConnected)shown.outerHTML=icon(menu?'more':symbol,menu?15:14);},1600);
+        }
+      }),menu?'conversation-message-action':'quiet-button');
+      control.innerHTML=icon(symbol,menu?16:14);
+      control.append(translateUI(label));
+      group.append(control);
+      return control;
+    };
+    add('chat.copyRequestID','hash',()=>runID,'chat.requestIDCopied');
+    if(toolID)add('chat.copyToolID','code',()=>toolID,'chat.toolIDCopied');
+    const log=add('chat.copyDiagnosticLog','records',receipt=>chatDiagnosticLog(receipt,toolID),'chat.logCopied');
+    log.classList.add('chat-copy-log');
+    log.title=translateUI('chat.diagnosticLogHint');
+    return group;
+  }
   const copySelected=()=>copyMessages(selectedMessages());
   async function shareMessages(items){if(!current())return;if(!sharing.shareMessages)throw problem('conversation_share',translateUI('chat.shareUnavailable'));const only=items.map(message=>Object.fromEntries(['id','role','text','created_at','agent_id','agent_name'].filter(key=>message[key]!==undefined).map(key=>[key,key==='text'?textOf(message):copy(message[key])])));await sharing.shareMessages(only,new Set(only.map(message=>message.id)));}
   const shareSelected=()=>shareMessages(selectedMessages());
@@ -2581,7 +2648,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         button(translateUI('chat.copyRetained'),runAction(()=>copyMessages([{role:'user',text:queuedWords(item)}]))));
       return row;
     }
-    if (checkingDeliveryID === item.id && item.status === 'failed') {
+    if (checkingDeliveryID === item.id && item.status === 'failed' && item.error?.code!=='message_delivery_unconfirmed') {
       row.setAttribute('aria-busy', 'true');
       row.append(node('small', translateUI('chat.checkingDelivery')));
       return row;
@@ -2657,7 +2724,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     tools?.dispose();
     const owner=bound,token=epoch,conversation=conversationID;
     const valid=()=>current(owner,token)&&conversationID===conversation;
-    tools=createChatTools({root:ui.tools,translate:(key,args)=>translateUI(key,args),isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity,readOnly:target?.researchHistory===true,
+    tools=createChatTools({root:ui.tools,translate:(key,args)=>translateUI(key,args),isCurrent:valid,diagnosticActions,compactNoteReads:Boolean(contextBar),inlineActivity,readOnly:target?.researchHistory===true,
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope',translateUI('chat.toolDecisionOtherConversation'));return result;},
       getRetainedNote:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.noteText,
       getRetainedScope:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.permission,
@@ -2917,6 +2984,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         }else row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
+      if(run.status==='failed' && !retrying && UUID.test(run.id))row.append(diagnosticActions(run.id));
       appendActivity(row,run);
       if(run.todos?.length && run.status==='running'){
         const plan=node('details',undefined,'dsh-plan');

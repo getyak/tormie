@@ -623,6 +623,38 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     await scheduleMessageRetry(bound);
     return true;
   }
+  // Inspection can race with a retry, a new send, or a different tab. Keep
+  // the exact missing original and only its already blocked text followers
+  // as resumable local copies. Never turn an absence into a receipt.
+  async function retainMissing(item, snapshot, error) {
+    const bound=identity(); ensure(bound);
+    if(error?.status!==404 || error.code!=='not_found' || ownerKey(item.owner)!==ownerKey(bound))return false;
+    const plainText=value=>value.kind==='message' && value.automaticRetry && value.body.conversation_id &&
+      !value.restrictedMessage && !value.body.card_context && !value.body.writing_draft &&
+      !value.body.start_note_research && !value.body.note_research && !value.body.reply_to_message_id &&
+      !value.body.sources?.length && !value.media.length;
+    const same=(a,b)=>a && a.id===b.id && a.key===b.key && a.fingerprint===b.fingerprint &&
+      a.sequence===b.sequence && a.status===b.status && a.retryCount===b.retryCount;
+    const before=new Map(snapshot.map(value=>[value.id,value]));
+    const retained=await change(bound,state=>{
+      ensure(bound);
+      const head=state.items.find(value=>value.id===item.id);
+      if(!same(head,item) || !plainText(head) || head.status!=='failed' || !head.manualRetry ||
+          head.error?.code!=='message_delivery_unconfirmed')return;
+      const withdrawnAt=new Date().toISOString();
+      for(const value of state.items){
+        if(value.sequence<head.sequence || deliveryLane(value)!==deliveryLane(head))continue;
+        if(value!==head && !(plainText(value) && value.status==='queued' && !value.retryCount &&
+            same(before.get(value.id),value)))continue;
+        Object.assign(value,{status:'withdrawn',withdrawnAt,error:null,retryAt:null,manualRetry:false});
+      }
+      return head;
+    });
+    if(!retained || !current(bound))return false;
+    notify(bound,{type:'withdrawn',item:retained});
+    await scheduleMessageRetry(bound);
+    return true;
+  }
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
@@ -814,6 +846,6 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     disposed = true;
     for(const ticket of checks.keys())releaseMessagePermission(ticket);
     clearTimeout(pollTimer);clearTimeout(messageRetryTimer);clearTimeout(recordRetryTimer);globalThis.document?.removeEventListener('visibilitychange',resume);globalThis.removeEventListener?.('online',resume);for(const flight of flights)flight.controller.abort(); }
-  return { correctPendingVoice, enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), checkSearchSupport, checkMessagePermission, releaseMessagePermission, flushMessages: (id,ticket) => flush('message', id, false, ticket), scheduleMessageRetry, confirmSaved, withdraw, retry, dispose };
+  return { correctPendingVoice, enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), checkSearchSupport, checkMessagePermission, releaseMessagePermission, flushMessages: (id,ticket) => flush('message', id, false, ticket), scheduleMessageRetry, confirmSaved, retainMissing, withdraw, retry, dispose };
 
 }

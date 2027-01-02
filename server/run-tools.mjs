@@ -2,6 +2,7 @@ import {helpAvailable,helpTool,productHelp} from './product-help.mjs';
 import {exposure,webNames,localCategory,localMatches} from './tool-exposure.mjs';
 import {agentSearch,researchTools,broadNotesQuestion,researchTopic,researchReceipts} from './notes-research.mjs';
 import {observeStep} from './run-progress.mjs';
+import {ToolAttempt,ToolInterruption} from './tool-recovery.mjs';
 import {operation} from './action-permissions.mjs';
 import { IMAGE_TOOL, imageTool, turnImages, readTurnImages } from './vision.mjs';
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
@@ -167,10 +168,24 @@ function equalToolArguments(a, b) {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && equalToolArguments(a[key], b[key]));
 }
-function boundedResult(value) {
-  const text = JSON.stringify(value ?? null);
-  if (Buffer.byteLength(text) <= 6000) return value ?? null;
-  return { truncated: true, text: Buffer.from(text).subarray(0, 4000).toString('utf8') };
+function boundedResult(value, request, budget) {
+  // Size the actual quoted receipt. A JSON string nested in a tool payload
+  // can expand substantially on the wire. Preserve structured pages and
+  // provider cursors whenever they fit the current model window.
+  const fits=result=>bytes(quotedResult({...request,status:'complete',result}).content)<=budget;
+  if(fits(value ?? null))return value ?? null;
+  const raw=Buffer.from(JSON.stringify(value ?? null));
+  const prefix=end=>{
+    const text=new TextDecoder().decode(raw.subarray(0,end),{stream:true});
+    return {truncated:true,total_bytes:raw.length,returned_bytes:Buffer.byteLength(text),text};
+  };
+  let start=0,end=Math.min(raw.length,budget);
+  while(start<end){
+    const mid=Math.ceil((start+end)/2);
+    if(fits(prefix(mid)))start=mid;
+    else end=mid-1;
+  }
+  return prefix(start);
 }
 const CARD_ARGUMENT_ERRORS = new Set([
   'invalid_card_arguments', 'invalid_card_date', 'invalid_card_filter', 'invalid_card_timezone',
@@ -450,12 +465,38 @@ export class RunTools {
       return (action!=='monthly'||input.agent_id==='tormie')&&service.library?.pages?.allows(row.user_id,input,action);
     });
   }
+  // A failed connection may withdraw its own catalog. Never refresh the
+  // whole manifest from live permissions, even if a new grant is broader.
+  withdrawConnection(id, status) {
+    const manifest=this.input.capability_manifest;
+    if (!manifest || !this.service.capabilities) return;
+    const prior=manifest.connections.find(c=>c.id===id && c.status==='connected' && c.location==='account');
+    if (!prior || this.state.requests.some(r=>r.connection_id===id && r.status==='complete')) return;
+    const {user_id:user}=this.row, agent=this.input.agent_id;
+    const live=this.service.capabilities.resolve(user,agent).connections.find(c=>c.id===id);
+    if (live?.status!==status || !['authorization_required','unavailable'].includes(status)) return;
+    const withdrawn={...prior,status,tools:live.tools.length ? prior.tools : []};
+    const next={...manifest,connections:manifest.connections.map(c=>c===prior ? withdrawn : c)};
+    // The original generation, grant, schema pins and every other capability
+    // must still match. Concurrent revocation or new evidence fails closed.
+    this.service.capabilities.assertCurrent(user,agent,next);
+    this.input.capability_manifest=next;
+  }
+  unavailableStatus(tool) {
+    if(!tool)return;
+    const status=this.input.capability_manifest?.connections.find(c=>c.id===tool.connection_id)?.status;
+    if(status==='authorization_required'||status==='unavailable')return status;
+  }
+  unavailableTool(tool) {
+    const status=this.unavailableStatus(tool);
+    if(status)return new ToolAttempt(false).interrupted(null,false,status).receipt;
+  }
   definitions() {
     if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
     if(this.input.capability_manifest?.mode==='none')return [];
     const workspaceTools = (!this.input.proactive || this.automaticCard()) && (this.input.interactive_search || !this.input.note_research_scope && !this.input.note_research_session) && this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
-    const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
+    const loaded=this.state.tools.filter(tool=>!this.unavailableStatus(tool)).map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const images = !this.readsOnly() && !this.imageRead && turnImages(this.input).length ? [imageTool] : [];
     const discovery=[...images,...workspaceTools,this.discovery??searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
@@ -817,19 +858,55 @@ export class RunTools {
   researchOutcomes(){
     return researchReceipts(this.workspaceTurns().filter(turn=>turn.role==='tool').map(turn=>JSON.parse(turn.content)));
   }
+  continuationBudget() {
+    return Math.floor((this.service.chatRoute(this.input)?.maxInput || this.service.inputBudget(this.input))/2);
+  }
   continuationState() {
     if(agentSearch(this.input)){
       const outcomes=this.researchOutcomes();
       if(bytes(JSON.stringify(outcomes))<=this.service.inputBudget(this.input)/2)return outcomes;
     }
     const results=this.workspaceTurns().filter(turn=>turn.role==='tool');
-    const budget=Math.floor((this.service.chatRoute(this.input)?.maxInput || this.service.inputBudget(this.input))/2);
+    const budget=this.continuationBudget();
     let remaining=budget;
     const recent=[];
     for(let i=results.length-1;i>=0;i--){
-      remaining-=bytes(results[i].content);
-      if(remaining<0)break;
+      const size=bytes(results[i].content);
+      if(size>remaining)break;
+      remaining-=size;
       recent.push(JSON.parse(results[i].content));
+    }
+    // On resumption the original assistant calls are absent. Preserve which
+    // declared inputs were used and exact matches to earlier structured
+    // outputs. Never echo arguments or infer a provider's paging semantics.
+    const requests=new Map(this.state.requests.map(r=>[r.call_id,r]));
+    const outputs=new Map();
+    for(let i=recent.length-1;i>=0;i--){
+      const step=results.length-i;
+      const request=requests.get(results[step-1].tool_call_id);
+      if(!request)continue;
+      const connection=this.input.capability_manifest?.connections?.find(c=>c.id===request.connection_id);
+      if(connection?.location!=='account'||connection.status!=='connected')continue;
+      const schema=connection.tools.find(t=>t.name===request.tool&&t.schemaHash===request.schema_hash)?.inputSchema;
+      if(!schema?.properties)continue;
+      const previous=outputs.get(connection.id)??new Map();
+      const fields=Object.keys(request.arguments).filter(key=>Object.hasOwn(schema.properties,key));
+      const matches=fields.flatMap(input=>{
+        const match=previous.get(request.arguments[input]);
+        return match ? [{input,...match}] : [];
+      });
+      const trace={step,input_fields:fields,...(matches.length?{matches_prior_output:matches}:{})};
+      const cost=bytes(JSON.stringify({call:trace}))+1;
+      if(cost>remaining)continue;
+      remaining-=cost;
+      recent[i].call=trace;
+      if(request.status!=='complete'||request.evidence_withheld)continue;
+      const data=recent[i].result?.structuredContent??recent[i].result;
+      if(!data||typeof data!=='object'||Array.isArray(data))continue;
+      for(const [output,value] of Object.entries(data)){
+        if(typeof value==='string'&&value)previous.set(value,{step,output});
+      }
+      outputs.set(connection.id,previous);
     }
     if(recent.length<results.length)recent.push({omitted_earlier_results:results.length-recent.length,
       notice:'Earlier receipts remain saved. Recheck missing read evidence. Never repeat a prior write.'});
@@ -868,6 +945,13 @@ export class RunTools {
   async invokeDshTool(name, args, signal) {
     this.authorize();
     const native=this.nativeTools?.get(name);
+    const target = name === 'tormie_call_tool' ? args.name : name;
+    const unavailable=this.unavailableTool(native || this.state.tools.find(t=>t.function_name===target));
+    if(unavailable){
+      const result={status:'failed',result:{error:unavailable}};
+      observeStep(this.state,[target,unavailable.code]);
+      return result;
+    }
     if(native&&!this.state.tools.some(tool=>tool.function_name===name)){
       this.policy({...native,tool:native.name});
       this.state.tools.push(native);
@@ -875,7 +959,6 @@ export class RunTools {
         schema_hash:native.schema_hash,generation:native.generation,grant_revision:native.grant_revision}]});
     }
     const viaGateway = name === 'tormie_call_tool';
-    const target = viaGateway ? args.name : name;
     const definition = this.definitions().find(tool => tool.function.name === target)?.function;
     if(this.deferredLocal?.has(target) && !this.state.discovered_local?.includes(target))
       fail(403,'tool_not_loaded','Discover this tool before calling it.');
@@ -888,10 +971,12 @@ export class RunTools {
     const selected = this.state.tools.find(tool => tool.function_name === target);
     const reviewed = selected && !this.terminalReadAllowed(selected.connection_id, selected.name);
     if (reviewed) {
-      const prior = this.state.requests.find(request => request.connection_id === selected.connection_id &&
+      const prior = this.state.requests.findLast(request => request.connection_id === selected.connection_id &&
         request.tool === selected.name && ['complete', 'denied', 'failed'].includes(request.status) &&
         equalToolArguments(request.arguments, normalized));
-      if (prior) {
+      // Only the host's transport receipt may release a failed call. A remote
+      // tool result containing {retryable:true} is never sufficient.
+      if (prior && !(prior.status==='failed' && prior.interruption?.retryable)) {
         this.policy(prior);
         const result=JSON.parse(quotedResult(prior).content);
         observeStep(this.state,[target,normalized,result]);
@@ -1052,13 +1137,21 @@ export class RunTools {
     if (typeof args?.cursor !== 'string') return args;
     const cursors = this.state.card_cursors;
     if (!cursors?.handles) return args;
-    if (args.cursor === 'next') {
-      const handle = cursors.by_args?.[cardCursorKey(tool, args)] ?? cursors.latest?.[tool];
-      const raw = handle === undefined ? undefined : cursors.handles[handle];
-      return raw === undefined ? args : { ...args, cursor: raw };
+    const handle = args.cursor === 'next'
+      ? cursors.by_args?.[cardCursorKey(tool, args)] ?? cursors.latest?.[tool]
+      : args.cursor;
+    if (!Object.hasOwn(cursors.handles, handle)) return args;
+    const resolved = { ...args, cursor: cursors.handles[handle] };
+    // A continuation may omit sort. Recover only the order of the page that
+    // issued this handle. The search still validates the entire cursor, and
+    // the public receipt retains the arguments the model actually supplied.
+    if (tool === 'tormie_notes_search' && args.sort === undefined) {
+      const page = this.state.requests.findLast(item => item.connection_id === CARD_CONNECTION_ID &&
+        item.tool === tool && item.status === 'complete' && item.result?.next_cursor === handle);
+      const sort = page?.result.query_info?.sort;
+      if (sort) resolved.sort = sort;
     }
-    const raw = cursors.handles[args.cursor];
-    return raw === undefined ? args : { ...args, cursor: raw };
+    return resolved;
   }
   repeatedFailureCount(request) {
     let count = 0;
@@ -1107,7 +1200,10 @@ export class RunTools {
     if(accepted && this.service.current(this.row)){
       const steps=calls.map(call=>{
         const result=this.state.turns.findLast(turn=>turn.role==='tool' && turn.tool_call_id===call.id);
-        return [call.function.name,argsObject(call.function.arguments),result?.content];
+        // Time spent in backoff is not evidence of forward progress.
+        const fault=this.state.requests.findLast(r=>r.call_id===call.id)?.interruption;
+        return [call.function.name,argsObject(call.function.arguments),fault ?
+          [fault.code,fault.outcome,fault.reason,fault.http_status] : result?.content];
       });
       observeStep(this.state,steps);
     }
@@ -1551,9 +1647,23 @@ export class RunTools {
       tool = {connection_id:WEB_CONNECTION_ID,service:'DeepSeek web',name:'web_fetch',generation:web.generation,schema_hash:web.schema_hash};
     }
     if (!tool) fail(403, 'tool_not_loaded', 'Search for this connected tool before requesting its execution.');
+    const unavailable=this.unavailableTool(tool);
+    if(unavailable){
+      this.state.turns.push(assistantToolTurn(calls,text),quotedResult({call_id:call.id,service:tool.service,
+        tool:tool.name,status:'failed',result:{error:unavailable}}));
+      this.checkBudget();this.persist();return true;
+    }
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
+    const cooling = this.state.requests.findLast(r => r.connection_id === request.connection_id &&
+      r.tool === request.tool && r.status === 'failed' && r.interruption?.retry_at > Date.now() &&
+      equalToolArguments(r.arguments, request.arguments));
+    if (cooling) {
+      this.policy(cooling);
+      this.state.turns.push(assistantToolTurn(calls,text),quotedResult({...cooling,call_id:call.id}));
+      this.checkBudget();this.persist();return true;
+    }
     if (this.context?.expanded_note_edit && request.connection_id === CARD_CONNECTION_ID) {
       const budget = this.noteResultBudget(calls,text);
       if (budget < 512) fail(413, 'context_too_large', 'The complete note and earlier evidence leave no room for another note result. Ask a narrower question.');
@@ -1638,8 +1748,10 @@ export class RunTools {
         invocation.arguments.mode = 'hybrid';
       }
       const adapter = this.adapter(request.connection_id);
+      const externalResult=value=>boundedResult(value,request,
+        Math.min(this.remainingInputBytes ?? Infinity,this.continuationBudget()));
       if(!firstParty&&!adapter)invocation.on_confirmed=value=>{
-        request.confirmed_result=boundedResult(value);request.status='complete';request.evidence_withheld=true;
+        request.confirmed_result=externalResult(value);request.status='complete';request.evidence_withheld=true;
         if(this.service.current(this.row))this.persist();
       };
       if(request.connection_id===CARD_CONNECTION_ID){
@@ -1696,7 +1808,7 @@ export class RunTools {
         this.input.card_record_sources=unique([...(this.input.card_record_sources||[]),...sources]);
       }
       delete request.confirmed_result;delete request.evidence_withheld;
-      request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
+      request.result = firstParty ? result : externalResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       mergeCapabilityEvidence(this.input,{tools:[{connection_id:request.connection_id,name:request.tool,schema_hash:request.schema_hash,generation:request.generation,...(request.grant_revision===undefined?{}:{grant_revision:request.grant_revision})}]});
       if(agentSearch(this.input) && request.status==='complete' && researchTools.has(request.tool))
@@ -1743,6 +1855,22 @@ export class RunTools {
         if(['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code))throw error;
         fail(409,'tool_evidence_withheld','The reviewed collection was saved. Its result is no longer eligible for this reply.');
       }
+      if (error instanceof ToolInterruption) {
+        request.interruption = error.receipt;
+        if (error.receipt.outcome !== 'unknown') {
+          request.status = 'failed';
+          request.error = error.message;
+          request.result = {error: error.receipt};
+          if(error.unavailable)this.withdrawConnection(request.connection_id,error.unavailable);
+          this.state.turns.push(quotedResult(request));
+          this.persist();
+          // An interruption carries no provider evidence. Access must still
+          // be current before the model can use any earlier receipts.
+          this.authorize();
+          if(!error.unavailable)this.policy(request);
+          return;
+        }
+      }
       if([CONVERSATION_CONNECTION_ID,CARD_CONNECTION_ID].includes(request.connection_id) &&
         ['context_revision_conflict','context_evidence_excluded','source_unavailable'].includes(error.code)){
         request.status='failed';request.error=error.message;this.persist();throw error;
@@ -1767,7 +1895,7 @@ export class RunTools {
             ...(repeated >= 1 ? { repeated_failures: repeated + 1 } : {})
           } };
         } else {
-          request.error = 'The card tool could not complete under its current source and access limits.';
+          request.error = 'The tool could not complete under its current source and access limits.';
           request.result = { error: { code: error.code, message: request.error,
             ...(repeated >= 1 ? { repeated_failures: repeated + 1, hint: repeatHint.trim() } : {}) } };
         }

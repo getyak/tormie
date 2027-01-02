@@ -790,6 +790,74 @@ test('a saved reply replaces its partial while the run endpoint catches up', asy
   assert.equal(await page.locator('.partial-reply').count(), 0);
 });
 
+test('request ID and diagnostic log follow the saved answer and the selected tool without copying private content', async t => {
+  const {page}=await fixture(t);
+  const ids=await page.evaluate(async()=>{
+    document.body.dataset.chatPage='';
+    window.copies=[];
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>copies.push(value)}});
+    const prompt={id:crypto.randomUUID(),role:'user',text:'Synthetic private question'};
+    const answer={id:ids.message,role:'assistant',text:'Synthetic private answer'};
+    syntheticMessages=[prompt,answer,{id:crypto.randomUUID(),role:'assistant',text:'Earlier service without a receipt'}];
+    const search={connection_id:'tormie_cards',tool:'tormie_notes_search',service:'Private service'};
+    const failed=crypto.randomUUID();
+    window.syntheticRuns=[{id:ids.run,kind:'conversation',status:'complete',message_id:answer.id,trigger_message_id:prompt.id,
+      created_at:'2026-12-31T05:45:00.000Z',tool_requests:[
+        {...search,id:crypto.randomUUID(),status:'complete',arguments:{query:'Private place',sort:'captured_asc'},
+          result:{items:[{preview:'Private text'}],query_info:{sort:'captured_asc'},coverage:{matched_revisions:2},next_cursor:'page_5'}},
+        {...search,id:failed,status:'failed',arguments:{query:'Private place',cursor:'page_5'},
+          error:'The page cursor does not match this query.',result:{error:{code:'invalid_card_cursor',hint:'Private hint'}}},
+        {id:crypto.randomUUID(),connection_id:'other',service:'Private account',tool:'private_tool',status:'failed',
+          arguments:{token:'Secret'},result:{error:{code:'private_code'}},error:'Private error'}
+      ]}];
+    await makeChat({chatPage:true,source:'macos'}).open();
+    return {...window.ids,failed};
+  });
+  const menu=page.locator('[data-message-id="'+ids.message+'"] .conversation-message-menu');
+  const trigger=menu.locator('summary');
+  const copy=async name=>{
+    await trigger.press('Enter');
+    await menu.getByRole('button',{name,exact:true}).click();
+    assert.equal(await menu.getAttribute('open'),null);
+    return page.evaluate(()=>copies.at(-1));
+  };
+  assert.equal(await page.locator('.conversation-message-actions .chat-copy-log').count(),1);
+  assert.equal(await copy('Copy request ID'),ids.run);
+  const log=await copy('Copy diagnostic log');
+  assert.doesNotMatch(log,/private|secret|page_5|cursor does not match/i);
+  const receipt=JSON.parse(log);
+  assert.equal(receipt.run_id,ids.run);
+  assert.equal(receipt.steps[0].effective_sort,'captured_asc');
+  assert.equal(receipt.steps[0].matched,2);
+  assert.equal(receipt.steps[0].has_next_page,true);
+  assert.equal(receipt.steps[0].returned,1);
+  assert.deepEqual(receipt.steps[1],{step:2,tool_request_id:ids.failed,tool:'tormie_notes_search',
+    status:'failed',error_code:'invalid_card_cursor',continues_step:1,requested_sort:'omitted'});
+  assert.match(await copy('Copy'),/Synthetic private answer/);
+  const card=page.locator('[data-chat-tool="'+ids.run+':'+ids.failed+'"]');
+  assert.match(await card.innerText(),/Couldn’t load the next page/);
+  await card.locator('.chat-trace-heading').click();
+  assert.match(await card.innerText(),/Earlier results are unchanged/);
+  await card.getByRole('button',{name:'Copy request ID'}).click();
+  assert.equal(await page.evaluate(()=>copies.at(-1)),ids.run);
+  await card.getByRole('button',{name:'Copy tool call ID'}).click();
+  assert.equal(await page.evaluate(()=>copies.at(-1)),ids.failed);
+  await page.evaluate(async()=>{
+    syntheticRuns[0].tool_requests[2].status='cancelled';
+    await chat.refresh();
+  });
+  await card.getByRole('button',{name:'Copy diagnostic log'}).click();
+  const focused=JSON.parse(await page.evaluate(()=>copies.at(-1)));
+  assert.equal(focused.selected_tool_request_id,ids.failed);
+  assert.equal(focused.steps[2].status,'cancelled');
+  assert.equal(focused.run_id,ids.run);
+  assert.equal(await page.evaluate(()=>shared.length||calls.some(call=>call.body)),false);
+  await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('Private clipboard failure');};});
+  await copy('Copy request ID');
+  assert.match(await page.locator('.conversation-status').textContent(),/clipboard access/);
+  assert.equal(await page.evaluate(()=>copies.length),6);
+});
+
 test('desktop tool activity and a late reply stay with their earlier turn when sending a follow-up', async t => {
   const { page } = await fixture(t);
   await page.evaluate(async () => {
@@ -2528,6 +2596,7 @@ for(const mismatch of [false,true]) test(`verified lost receipt releases three q
 test('failed goal explains the timeout in its turn without leaking provider output or offering an unsafe retry',async t=>{
   const {page}=await fixture(t);
   await page.evaluate(async()=>{
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
     window.syntheticMessages=[{id:ids.message,role:'user',text:'Synthetic long goal',status:'complete'}];
     window.syntheticRuns=[{id:ids.run,kind:'conversation',trigger_message_id:ids.message,status:'failed',attempt:2,
       goal:{state:'failed',events:[]},error:{code:'provider_timeout',message:'synthetic-private-diagnostic'},can_retry:false}];
@@ -2537,6 +2606,13 @@ test('failed goal explains the timeout in its turn without leaking provider outp
   await reply.waitFor({timeout:3000});
   assert.equal(await reply.innerText(),'The goal timed out after 2 attempts. Your message is saved.');
   assert.doesNotMatch(await page.locator('body').innerText(),/synthetic-private-diagnostic|Retry reply|Sending…/);
+  const requestID=await page.evaluate(()=>ids.run);
+  await page.getByRole('button',{name:'Copy request ID'}).click();
+  assert.equal(await page.evaluate(()=>copied),requestID);
+  await page.getByRole('button',{name:'Copy diagnostic log'}).click();
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(copied)),{
+    run_id:requestID,status:'failed',error_code:'provider_timeout',steps:[]
+  });
 });
 
 test('expired reply polling shows an inline explanation without resending',async t=>{
@@ -3735,4 +3811,86 @@ test('GPT-Live permission denial offers a fresh retry without sending or losing 
   assert.equal(await input.inputValue(),'Unsent');
   assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
   assert.deepEqual(errors,[]);
+});
+
+test('missing delivery keeps an old backlog resumable without replay and releases new messages in the same chat',async t=>{
+  const {page}=await fixture(t);
+  const originals=await page.evaluate(async()=>{
+    window.syntheticMessages=[];
+    for(let i=0;i<5;i++)await delivery.enqueueMessage({automaticRetry:true,backgroundText:true,
+      body:{text:'Synthetic retained '+i,agent_id:'tormie',conversation_id:ids.conversation,context_revision:1}});
+    const queue=await drafts.read('workspace-delivery-v1');
+    Object.assign(queue.items[0],{status:'failed',manualRetry:true,retryCount:4,retryAt:null,
+      error:{code:'message_delivery_unconfirmed',message:'Synthetic missing',permanent:false}});
+    await drafts.save('workspace-delivery-v1',queue);
+    window.sent=[];
+    await makeChat({source:'macos',chatPage:true,request:async(path,options)=>{
+      if(path.endsWith('/inspection'))throw Object.assign(new Error('Synthetic missing'),{status:404,code:'not_found'});
+      if(path!=='/messages')return request(path,options);
+      const message={...options.body,role:'user',user_id:ids.owner,status:'complete'};
+      sent.push([message.id,options.idempotencyKey,message.text]);
+      syntheticMessages.push(message);
+      return {message,run:{status:'not_requested'}};
+    }}).open();
+    return queue.items.map(i=>[i.id,i.key,i.body.text]);
+  });
+  await page.waitForFunction(async()=> (await delivery.list()).filter(i=>i.status==='withdrawn').length===5,null,{timeout:5000});
+  await page.evaluate(async()=>{await delivery.flush();await chat.refresh();});
+  assert.deepEqual(await page.evaluate(()=>sent),[]);
+  assert.equal(await page.getByText('Checking delivery…',{exact:true}).count(),0);
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await input.fill('Synthetic new question');
+  await input.press('Enter');
+  await page.waitForFunction(()=>sent.length>0,null,{timeout:4000});
+  assert.deepEqual(await page.evaluate(()=>sent.map(x=>x[2])),['Synthetic new question']);
+  const resume=page.getByRole('button',{name:'Resume unchanged delivery',exact:true});
+  assert.equal(await resume.count(),5);
+  await resume.nth(1).click({timeout:3000});
+  await page.waitForFunction(()=>sent.length===2,null,{timeout:4000});
+  await resume.nth(4).waitFor({state:'detached',timeout:4000});
+  assert.deepEqual(await page.evaluate(()=>sent[1]),originals[1]);
+  assert.deepEqual(await page.evaluate(async()=> (await delivery.list()).map(i=>[i.id,i.key,i.body.text])),originals.filter((_,i)=>i!==1));
+});
+
+test('only exact missing receipts release a snapshot and never withdraw a later send, other chat or concurrent retry',async t=>{
+  const {page}=await fixture(t);
+  const statuses=await page.evaluate(async()=>{
+    const enqueue=(id,text)=>delivery.enqueueMessage({automaticRetry:true,body:{text,conversation_id:id}});
+    await enqueue(ids.conversation,'Synthetic earlier');
+    await enqueue(crypto.randomUUID(),'Synthetic other');
+    const queue=await drafts.read('workspace-delivery-v1');
+    Object.assign(queue.items[0],{status:'failed',manualRetry:true,retryCount:4,error:{code:'message_delivery_unconfirmed'}});
+    await drafts.save('workspace-delivery-v1',queue);
+    const snapshot=await delivery.list(),item=snapshot[0],missing={status:404,code:'not_found'};
+    const checks=[];
+    for(const error of [{status:404},{code:'not_found',status:503},{status:404,code:'invalid_response'}])
+      checks.push(await delivery.retainMissing(item,snapshot,error));
+    checks.push(await delivery.retainMissing({...item,key:crypto.randomUUID()},snapshot,missing));
+    await enqueue(ids.conversation,'Synthetic later');
+    checks.push(await delivery.retainMissing(item,snapshot,missing));
+    const state=(await delivery.list()).map(i=>i.status);
+    await delivery.retry(item.id);
+    checks.push(await delivery.retainMissing(item,snapshot,missing));
+    return {checks,state};
+  });
+  assert.deepEqual(statuses,{checks:[false,false,false,false,true,false],state:['withdrawn','queued','queued']});
+});
+
+test('chat only previews matched images on verified answers and opens the owned version',async t=>{
+  const {page}=await fixture(t);
+  await page.route('**/assets/*/preview?**',route=>route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLzWQAAAABJRU5ErkJggg==','base64')}));
+  await page.evaluate(async()=>{
+    const photo={id:ids.asset,mime_type:'image/png',filename:'Synthetic photo',url:'https://example.invalid/image'};
+    const ref={record_id:ids.record,version:2,coordinate:'original_text',source_hash:'version2',matched_media:'image',assets:[photo]};
+    window.syntheticMessages=[{id:ids.message,role:'assistant',text:'Synthetic photos',source_scope:'reply',status:'complete',
+      sources:[ref,ref,{...ref,matched_media:undefined,assets:[{...photo,id:crypto.randomUUID()}]},
+        {...ref,source_hash:'',assets:[{...photo,id:crypto.randomUUID()}]}]}];
+    await makeChat({chatPage:true,capabilities:{ai:true,image_previews:true},assetURL:asset=>'/api/v1/assets/'+asset.id+'?owner='+ids.owner}).open();
+  });
+  const thumbs=page.locator('.chat-matched-images img');
+  await thumbs.first().waitFor({timeout:4000});
+  assert.equal(await thumbs.count(),1);
+  assert.match(await thumbs.getAttribute('src'),/\/api\/v1\/assets\/50000000-0000-4000-8000-000000000001\/preview\?owner=.*&size=480$/);
+  await page.getByRole('button',{name:'Open original Synthetic photo'}).click({timeout:3000});
+  assert.deepEqual(await page.evaluate(()=>originals.map(([ref])=>[ref.record_id===ids.record,ref.version,ref.identity.userId===ids.owner])),[[true,2,true]]);
 });

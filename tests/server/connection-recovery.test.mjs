@@ -118,3 +118,23 @@ test('a failed shared refresh is released and another owner can renew independen
  await assert.rejects(failure,/expired/);
  assert.equal(await once('first',async()=>true),true);
 });
+
+test('read recovery requires an exact trusted endpoint and never turns approval into replay permission',async()=>{
+ const {replayableRead,withReadRecovery}=await import('../../server/tool-recovery.mjs');
+ const {connectionPresets}=await import('../../server/connection-catalog.mjs');
+ const {Fault}=await import('../../server/store.mjs');
+ const p=connectionPresets().find(p=>p.flow==='public');
+ const row={account_library:1,preset_id:p.id,url:p.url};
+ const tool={name:'synthetic_lookup',annotations:{readOnlyHint:true,idempotentHint:false}};
+ assert.ok(replayableRead(row,tool));
+ for(const untrusted of [{...row,url:'https://untrusted.invalid/'},{...row,preset_id:null},{...row,account_library:0}])
+  assert.equal(replayableRead(untrusted,tool),false);
+ for(const annotations of [{},{readOnlyHint:false,idempotentHint:true},{readOnlyHint:true,destructiveHint:true}])
+  assert.equal(replayableRead(row,{...tool,annotations}),false);
+ for(const read of [true,false]){
+  const fetchImpl=async()=>new Response('private',{status:503});
+  const call=async send=>{await send('https://synthetic.invalid',{method:read?'GET':'POST'});throw new Fault(502,'adapter_error','private');};
+  await assert.rejects(withReadRecovery(call,{read,fetchImpl}),e=>read?
+    e.receipt?.outcome==='read_failed'&&e.receipt.http_status===503&&!JSON.stringify(e).includes('private'):e.code==='adapter_error');
+ }
+});

@@ -500,3 +500,71 @@ test('official public setup proposals complete with default document reads',asyn
  const after=await f.request('GET','/connection-requests/'+id);
  assert.equal(after.body.request.status,'complete');
 });
+
+test('a newly discovered read uses its trusted contract, independently of automatic approval',async t=>{
+ let attempts=0,failSetup=false;
+ const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>{
+  const rpc=init.body&&JSON.parse(init.body);
+  if(rpc?.method==='initialize'&&failSetup)return new Response(null,{status:503,headers:{'retry-after':'120'}});
+  if(rpc?.method==='tools/call'&&++attempts===1)return new Response(null,{status:503,headers:{'retry-after':'0'}});
+  return fetch(f.remoteOrigin+'/mcp',init);
+ }});
+ attachLibrary(f);
+ const name='synthetic_'+randomUUID().slice(0,8);
+ f.state.docs={[name]:{inputSchema:{},annotations:{readOnlyHint:true,destructiveHint:false}}};
+ const c=(await f.request('POST','/connections',{preset_id:'deepwiki'})).body.connection;
+ const policy=()=>f.routes.toolPolicy(f.owner,'tormie',c.id,name,{});
+ assert.ok(policy().enabled&&!policy().auto_approved);
+ const invoke=()=>f.routes.invokeTool({user:f.owner,agent:'tormie',connection_id:c.id,name,arguments:{},
+   origin:f.base,key:randomUUID(),session_hash:f.store.authenticate(f.token).hash});
+ failSetup=true;
+ await assert.rejects(invoke(),e=>e.receipt?.outcome==='not_sent'&&e.receipt.phase==='initialize'&&e.receipt.attempts===0);
+ assert.equal(attempts,0);
+ failSetup=false;
+ assert.equal((await invoke()).content[0].text,'Synthetic docs');
+ assert.equal(attempts,2);
+ assert.ok(policy().enabled&&!policy().auto_approved);
+});
+
+test('an expired connection returns a non-retryable result without admitting a new grant',async t=>{
+ const {RunService}=await import('../../server/runs.mjs');
+ const {RunTools}=await import('../../server/run-tools.mjs');
+ const f=await fixture(t,{auth:'bearer'});
+ const capabilities=attachLibrary(f);
+ const c=(await f.request('POST','/connections',{name:'Synthetic',url:f.remoteOrigin+'/mcp',auth:{type:'bearer',token:secret}})).body.connection;
+ const policy=await f.request('PUT',`/agents/tormie/connections/${c.id}/policy`,
+   {enabled:true,tools:['echo'],auto_approved_tools:['echo'],expected_generation:c.generation});
+ assert.equal(policy.status,200);
+ const runs=new RunService({store:f.store,agents:f.agents,connections:f.routes,capabilities,
+   config:{ai:{enabled:true,model:'synthetic',input_budget:48000,output_tokens:128,timeout_ms:5000}}});
+ try{
+  const message=f.store.createMessage(f.owner,{text:'Inspect synthetic echo.'},randomUUID());
+  const r=runs.insert(f.owner,{kind:'conversation',message_id:message.id,tools_authorized:true,
+    tool_session_hash:f.store.authenticate(f.token).hash,tool_origin:f.base});
+  f.store.db.prepare("UPDATE runs SET status='running',lease='test' WHERE id=?").run(r.id);
+  const row=runs.owned(f.owner,r.id), input=JSON.parse(row.input);
+  const rt=new RunTools(runs,row,input);
+  rt.prepareDshTools();
+  rt.checkBudget({messages:[{role:'user',content:'Inspect synthetic echo.'}]});
+  const signal=new AbortController().signal;
+  await rt.invokeDshTool('search_tools',{query:'echo'},signal);
+  const name=rt.state.tools.find(t=>t.connection_id===c.id).function_name;
+  f.state.revoke=true;
+  const result=await rt.invokeDshTool(name,{value:'synthetic'},signal);
+  assert.equal(result.result.error.code,'authorization_required');
+  assert.equal(result.result.error.outcome,'not_sent');
+  assert.equal(result.result.error.retryable,false);
+  assert.equal(result.result.error.http_status,401);
+  const count=f.state.requests;
+  rt.recordDshModelTurn();
+  assert.equal((await rt.invokeDshTool(name,{value:'other'},signal)).result.error.retryable,false);
+  assert.equal(f.state.requests,count);
+  assert.equal(f.state.calls,0);
+  assert.equal(rt.definitions().some(t=>t.function.name===name),false);
+  const before=JSON.parse(row.input).capability_manifest;
+  f.store.db.prepare("UPDATE connection_grants SET revision=revision+1 WHERE connection_id=?").run(c.id);
+  input.capability_manifest=before;
+  assert.throws(()=>rt.withdrawConnection(c.id,'authorization_required'),{code:'capability_permission_changed'});
+  assert.equal(input.capability_manifest,before);
+ }finally{await runs.close();}
+});

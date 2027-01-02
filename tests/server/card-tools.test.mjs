@@ -631,3 +631,71 @@ test('note search matches text attachment content but excludes it when attachmen
   const excluded=tools.execute(user.id,'tormie_notes_search',{query:'蓝莓'},{scope:{kind:'library',includeAttachments:false}});
   assert.equal(excluded.items.some(entry=>entry.ref.record_id===note.id),false);
 });
+
+test('grouped counts use civil dates across DST, include ties, and compose with exact scope and tags',t=>{
+  const {add,other,run}=fixture(t);
+  const stamps=['2024-03-10T04:58:00Z','2024-03-10T05:00:00Z','2024-03-11T03:59:59Z','2024-03-11T04:00:00Z','2024-03-11T05:00:00Z'];
+  const rows=stamps.map((captured_at,i)=>add('Synthetic '+i,{captured_at,tags:['#Trips/East']}));
+  add('Other account',{captured_at:stamps[1],tags:['#Trips']},other.id);
+  add('No matching tag',{captured_at:stamps[0]});
+  const stats=(args={},opts={})=>run('tormie_notes_stats',{filters:{tags:['#Trips']},...args},{contextTimeZone:'America/New_York',...opts});
+  const ranked=stats({group_by:'day',top:1});
+  assert.equal(ranked.count,5);
+  assert.equal(ranked.total_groups,3);
+  assert.equal(ranked.selected_groups,2);
+  assert.equal(ranked.timezone,'America/New_York');
+  assert.deepEqual(ranked.groups,[{key:'2024-03-10',count:2},{key:'2024-03-11',count:2}]);
+  assert.equal(stats({group_by:'day',top:1,include_ties:false}).groups.length,1);
+  assert.deepEqual(stats({group_by:'weekday',order_by:'count_asc',top:1}).groups,[{key:'6',count:1}]);
+  assert.deepEqual(stats({group_by:'week',order_by:'key_asc'}).groups,[{key:'2024-03-04',count:3},{key:'2024-03-11',count:2}]);
+  assert.deepEqual(stats({group_by:'quarter'},{scope:{kind:'selected',refs:rows.slice(0,3).map(ref)},excludedSources:[ref(rows[1])]}).groups,[{key:'2024-Q1',count:2}]);
+  assert.equal(stats({group_by:'month',timezone:'UTC'}).groups[0].key,'2024-03');
+  assert.equal(stats({group_by:'year',field:'created_at'}).count,5);
+  assert.deepEqual(stats({group_by:'kind'}).groups,[{key:'text',count:5}]);
+  assert.equal(stats().count,5);
+  assert.equal(stats().groups,undefined);
+  assert.equal(JSON.stringify(ranked).includes('Synthetic'),false);
+  for(const args of [{top:1},{group_by:'bad'},{group_by:'day',field:'unsupported'},{group_by:'day',top:0},
+    {group_by:'day',order_by:'bad'},{group_by:'day',timezone:'UTC',filters:{timezone:'Asia/Tokyo'}}])
+    assert.throws(()=>stats(args),error=>error.code.startsWith('invalid_card_'));
+});
+
+test('rank pages preserve all tied groups, enforce the byte budget and detect changed aggregates',t=>{
+  const {add,run}=fixture(t);
+  for(let i=1;i<=28;i++)add('Synthetic '+i,{captured_at:new Date(Date.UTC(2024,1,i)).toISOString()});
+  const page=args=>run('tormie_notes_stats',{group_by:'day',top:1,...args},{budget:620});
+  const first=page({});
+  assert.ok(first.next_offset>0);
+  const groups=[];
+  for(let result=first;result;){
+    assert.ok(size(result)<=620);
+    groups.push(...result.groups);
+    result=result.next_offset===null?null:page({offset:result.next_offset,revision:result.revision});
+  }
+  assert.equal(new Set(groups.map(g=>g.key)).size,28);
+  assert.equal(groups.length,28);
+  add('Synthetic change',{captured_at:'2024-02-08T12:00:00Z'});
+  assert.throws(()=>page({offset:first.next_offset,revision:first.revision}),{code:'stats_revision_changed'});
+});
+
+test('media filters test actual attachments in mixed notes, preserve grants and work with calendar ranges',t=>{
+  const {store,user,run,add}=fixture(t);
+  const image=store.createAsset(user.id,{filename:'sample.png',mimeType:'image/png',bytes:Buffer.from('synthetic')});
+  const doc=store.createAsset(user.id,{filename:'doc.txt',mimeType:'text/plain',bytes:Buffer.from('synthetic docs')});
+  const captured_at='2024-02-29T16:01:00Z';
+  const note=add('Synthetic coast',{captured_at,kind:'text',assets:[image,doc]});
+  add('No attachment',{captured_at,kind:'text'});
+  add('Other attachment',{captured_at,kind:'file',assets:[doc]});
+  const filters={media:'image',kinds:['text']};
+  const query={date:'2024-03-01',timezone:'Asia/Shanghai',filters};
+  assert.deepEqual(run('tormie_notes_on_date',query).items.map(i=>i.ref.record_id),[note.id]);
+  assert.equal(run('tormie_notes_on_date',{...query,timezone:'UTC'}).items.length,0);
+  assert.equal(run('tormie_notes_search',{query:'coast',filters}).items[0].metadata.attachments_read,false);
+  assert.deepEqual(run('tormie_notes_list',{filters}).items.map(i=>i.ref.record_id),[note.id]);
+  assert.deepEqual(run('tormie_notes_stats',{group_by:'kind',filters}).groups,[{key:'text',count:1}]);
+  for(const [media,count] of Object.entries({attachment:2,file:2,video:0,audio:0,image:1}))
+    assert.equal(run('tormie_notes_stats',{filters:{media}}).count,count);
+  for(const name of ['tormie_notes_stats','tormie_notes_search','tormie_notes_list'])
+    assert.throws(()=>run(name,{filters},{scope:{...library,includeAttachments:false}}),{code:'invalid_card_filter'});
+  assert.throws(()=>run('tormie_notes_stats',{filters:{media:'other'}}),{code:'invalid_card_filter'});
+});

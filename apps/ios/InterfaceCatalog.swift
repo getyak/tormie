@@ -1954,6 +1954,16 @@ enum InterfaceMessage: CaseIterable {
   case chatConversationMessages
   case chatConversationUnavailable
   case chatCopy
+  case chatNextPageFailed
+  case chatPageMismatch
+  case chatCopyRequestID
+  case chatCopyToolID
+  case chatCopyDiagnosticLog
+  case chatDiagnosticLogHint
+  case chatRequestIDCopied
+  case chatToolIDCopied
+  case chatLogCopied
+  case chatDiagnosticCopyFailed
   case chatCopyFailed
   case chatCopyMessage
   case chatCopyRetained
@@ -8249,6 +8259,16 @@ enum InterfaceMessage: CaseIterable {
     case .chatConversationMessages: return ["Conversation messages","对话消息","對話訊息","会話のメッセージ"]
     case .chatConversationUnavailable: return ["This conversation is unavailable. Check your account and reopen Chat.","这段对话不可用，请检查账号并重新打开对话。","這段對話無法使用，請檢查帳號並重新開啟對話。","この会話は利用できません。アカウントを確認してチャットを開き直してください。"]
     case .chatCopy: return ["Copy","复制","複製","コピー"]
+    case .chatNextPageFailed: return ["Couldn’t load the next page","未能加载下一页","無法載入下一頁","次のページを読み込めませんでした"]
+    case .chatPageMismatch: return ["The page marker no longer matches this search. Earlier results are unchanged.","翻页标记与当前搜索不匹配，已返回的结果不受影响。","分頁標記與目前的搜尋不符，先前的結果不受影響。","ページの位置情報が現在の検索と一致しません。取得済みの結果に影響はありません。"]
+    case .chatCopyRequestID: return ["Copy request ID","复制请求 ID","複製請求 ID","リクエスト ID をコピー"]
+    case .chatCopyToolID: return ["Copy tool call ID","复制工具调用 ID","複製工具呼叫 ID","ツール呼び出し ID をコピー"]
+    case .chatCopyDiagnosticLog: return ["Copy diagnostic log","复制诊断日志","複製診斷記錄","診断ログをコピー"]
+    case .chatDiagnosticLogHint: return ["Includes IDs, timing and step status. Excludes messages, search terms and note text.","包含 ID、时间和步骤状态，不含消息、搜索词和笔记正文。","包含 ID、時間和步驟狀態，不含訊息、搜尋詞和筆記內文。","ID、時刻、ステップの状態を含みます。メッセージ、検索語、ノート本文は含みません。"]
+    case .chatRequestIDCopied: return ["Request ID copied.","已复制请求 ID。","已複製請求 ID。","リクエスト ID をコピーしました。"]
+    case .chatToolIDCopied: return ["Tool call ID copied.","已复制工具调用 ID。","已複製工具呼叫 ID。","ツール呼び出し ID をコピーしました。"]
+    case .chatLogCopied: return ["Diagnostic log copied.","已复制诊断日志。","已複製診斷記錄。","診断ログをコピーしました。"]
+    case .chatDiagnosticCopyFailed: return ["Couldn’t copy. Check clipboard access and try again.","复制失败，请检查剪贴板权限后重试。","複製失敗，請檢查剪貼簿權限後再試。","コピーできませんでした。クリップボードの権限を確認して再試行してください。"]
     case .chatCopyFailed: return ["Copy did not finish. Select the visible message text and copy it.","复制未完成，请选中可见的消息文字后手动复制。","複製未完成，請選取可見的訊息文字後手動複製。","コピーを完了できませんでした。表示されているメッセージのテキストを選択してコピーしてください。"]
     case .chatCopyMessage: return ["Copy message","复制消息","複製訊息","メッセージをコピー"]
     case .chatCopyRetained: return ["Copy retained words","复制保留的文字","複製保留的文字","保持された文章をコピー"]
