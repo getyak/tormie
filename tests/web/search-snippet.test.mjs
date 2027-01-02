@@ -15,7 +15,7 @@ test('search snippets center the matched passage and preserve the full-text coun
 
 test('short notes keep their complete text and need no expand action', () => {
   const snippet = searchSnippet('今天在咖啡馆写了一下想法 #想法', '咖啡');
-  assert.deepEqual(snippet, { text: '今天在咖啡馆写了一下想法 #想法', count: 1, index: 0, currentOffset: 3, truncated: false });
+  assert.deepEqual(snippet, { text: '今天在咖啡馆写了一下想法 #想法', count: 1, index: 0, currentOffset: 3, hitStart: 3, fromStart: true, truncated: false });
 });
 
 test('multiple query terms count matches and prefer the earliest mention', () => {

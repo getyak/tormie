@@ -317,7 +317,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  };
 }
 
-const formatLabelKeys={'Add a tag':'desktop.addTag','Bold':'capture.bold','Bulleted list':'desktop.bulletedList','Numbered list':'desktop.numberedList','Code block':'desktop.codeBlock','Markdown source':'notes.markdown'};
+const formatLabelKeys={'Add a tag':'desktop.addTag','Bold':'capture.bold','Italic':'desktop.italic','Strikethrough':'desktop.strikethrough','Bulleted list':'desktop.bulletedList','Numbered list':'desktop.numberedList','Quote':'capture.quote','Code block':'desktop.codeBlock','Markdown source':'notes.markdown'};
 export function mountNoteFormatting(formatting,getEditor,{inline=false,iconButton=false,sourceToggle=false}={}){
  const tools=sourceToggle?[...noteFormattingTools,['Markdown source','markdown','source']]:noteFormattingTools;
  const tr=activeTranslator();

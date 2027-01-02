@@ -12,7 +12,14 @@ export function segmentNoteQuery(value) {
   return [...new Set(terms)];
 }
 
-const SNIPPET_BEFORE=28,SNIPPET_AFTER=80;
+const SNIPPET_BEFORE=15,SNIPPET_AFTER=35;
+export function searchResultTitle(text,limit=26){
+  const raw=String(text||'');
+  const first=raw.split(/\r?\n/).map(line=>line.replace(/^[#>*+\-\s]+/,'').trim()).find(Boolean)||raw.replace(/\s+/g,' ').trim();
+  const plain=first.replace(/\[([^\]]+)\]\([^)]*\)/gu,'$1').replace(/[*_`~]/g,'');
+  if(plain.length<=limit)return plain;
+  return plain.slice(0,limit).trimEnd()+'…';
+}
 // Search results keep the exact original text, but show only the matched lines
 // until the reader asks to see the full note. Long notes otherwise bury every
 // following candidate below the fold.
@@ -24,14 +31,14 @@ export function searchSnippet(text,query,{before=SNIPPET_BEFORE,after=SNIPPET_AF
   if (!hits.length) return null;
   const count = hits.length, index = ((Number(hitIndex) || 0) % count + count) % count;
   const hit = hits[index], first = hit.index, length = hit[0].length;
-  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count, index, currentOffset: first, truncated: false };
+  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count, index, currentOffset: first, hitStart: first, fromStart: true, truncated: false };
   let start = Math.max(0, first - before), end = Math.min(raw.length, first + length + after);
   if (start > 0 && /[\uDC00-\uDFFF]/.test(raw[start])) start--;
   if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end++;
   const rawPrefix = raw.slice(start, first).replace(/\s+/g, ' ');
   const leading = rawPrefix.length - rawPrefix.trimStart().length;
   const snippetText = (start > 0 ? '…' : '') + raw.slice(start, end).replace(/\s+/g, ' ').trim() + (end < raw.length ? '…' : '');
-  return { text: snippetText, count, index, currentOffset: (start > 0 ? 1 : 0) + rawPrefix.length - leading, truncated: true };
+  return { text: snippetText, count, index, currentOffset: (start > 0 ? 1 : 0) + rawPrefix.length - leading, hitStart: first, fromStart: start === 0, truncated: true };
 }
 
 export function noteFilterTerms(value) {

@@ -14,7 +14,7 @@ import {icon} from './desktop-icons.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
-import {noteFilterTerms,searchSnippet} from './note-filter-terms.mjs';
+import {noteFilterTerms,searchSnippet,searchResultTitle} from './note-filter-terms.mjs';
 import {isInternalSourceTag} from './record-tags.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
@@ -271,7 +271,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div class="record-scroll">
    ${host.nativeShortcuts?'<div data-mac-notes-guide></div>':''}
-   <div class="records-list" data-note-card-list></div><div data-continuation role="status"></div>
+   <div class="records-list" data-note-card-list></div><div class="notes-search-skeleton" aria-hidden="true"><div class="search-skeleton-card"><i></i><i></i><i></i><i></i></div><div class="search-skeleton-card"><i></i><i></i><i></i><i></i></div><div class="search-skeleton-card"><i></i><i></i><i></i><i></i></div></div><div data-continuation role="status"></div>
   </div>
   ${host.source==='macos'&&host.syncNotes?'</div>':''}
  </section>`;
@@ -927,6 +927,16 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(searchHits.size>80)searchHits.delete(searchHits.keys().next().value);
    render();
    list.querySelector('[data-record="'+CSS.escape(id)+'"] [data-search-hit="'+hitButton.dataset.searchHit+'"]')?.focus({preventScroll:true});
+   requestAnimationFrame(()=>{
+    const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+    if(!card)return;
+    const frame=scroller.getBoundingClientRect(),box=card.getBoundingClientRect();
+    const header=card.querySelector('.card-record-header'),inset=header&&getComputedStyle(header).position==='sticky'?header.offsetHeight:0;
+    const hit=firstHit?.get(card.querySelector('.record-body'))?.getBoundingClientRect();
+    const anchor=hit?.height?hit:{top:box.top};
+    const shift=anchor.top-frame.top-inset-24;
+    if(Math.abs(shift)>4)scroller.scrollTop+=shift;
+   });
    return;
   }
   const toggle=event.target.closest('[data-search-expand]');
@@ -980,7 +990,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const bodyMarkup=collapsed?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const searchTitle=collapsed?searchResultTitle(searchableText):'';
+  const titleHit=!!(collapsed&&snippet&&searchTitle&&snippet.hitStart<=searchTitle.replace(/…$/,'').length);
+  const titleMarkup=searchTitle?`<strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,titleHit?snippet.currentOffset:-1)}</strong>`:'';
+  const bodyMarkup=collapsed?`${titleMarkup}${titleHit?'':`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
   const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');

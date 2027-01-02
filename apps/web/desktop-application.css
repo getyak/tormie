@@ -1346,6 +1346,28 @@
 }
 /* Search results show the matched passage first; the full original stays one
    explicit action away. */
+.search-result-title {
+  display:block; margin:0 0 4px; color:var(--mac-ink,#252a28);
+  font-size:14.5px; line-height:1.5; font-weight:600; overflow-wrap:anywhere;
+}
+.search-result-title:last-child { margin-bottom:0; }
+.notes-search-skeleton { display:none; flex-direction:column; gap:12px; }
+[data-desktop-feed][data-search-pending] .notes-search-skeleton,
+.records-list[data-search-awaiting] + .notes-search-skeleton { display:flex; }
+.search-skeleton-card {
+  display:grid; gap:10px; padding:14px 16px; border-radius:14px;
+  border:1px solid var(--mac-line,#e3e8e3); background:var(--mac-paper,#fff);
+}
+.search-skeleton-card i {
+  display:block; height:12px; border-radius:6px; background:#eef1ea;
+  animation:tormie-skeleton 1.4s ease-in-out infinite;
+}
+.search-skeleton-card i:nth-child(1) { width:32%; height:9px; }
+.search-skeleton-card i:nth-child(2) { width:88%; }
+.search-skeleton-card i:nth-child(3) { width:72%; }
+.search-skeleton-card i:nth-child(4) { width:48%; }
+@keyframes tormie-skeleton { 50% { opacity:.55; } }
+@media (prefers-reduced-motion:reduce) { .search-skeleton-card i { animation:none; } }
 .search-hit {
   background-color:#f1f3e7; color:#303a25; border-radius:2px; padding:0 .06em;
   font:inherit; box-decoration-break:clone; -webkit-box-decoration-break:clone;
@@ -1355,9 +1377,10 @@
   box-shadow:inset 0 -2px 0 #7f9a4f;
 }
 .search-snippet-text { margin:0; }
+:is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) { padding:9px clamp(12px,3cqi,18px) 8px; }
 .search-result-meta {
   display:flex; align-items:center; justify-content:space-between; gap:12px;
-  margin:10px 0 2px; color:var(--mac-secondary,#66736b); font-size:12px;
+  margin:3px 0 0; color:var(--mac-secondary,#66736b); font-size:12px;
   line-height:1.5; font-variant-numeric:tabular-nums;
 }
 .search-result-meta .text-button { min-height:32px; min-width:32px; padding:0 2px; font-size:12px; }

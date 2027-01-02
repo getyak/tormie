@@ -221,7 +221,7 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
   return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
     traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
     '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
-    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+say('chattool.checkService')+'</p>' : '');
+    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+esc(say('chat.failToolUncertain')+' '+say('chattool.checkService'))+'</p>' : '');
 }
 
 // External events are separate from messages and record sources. No secrets or
@@ -463,7 +463,9 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         const label=excerpt ? esc([...excerpt].slice(0,70).join(''))+' · v'+source.version : say('chattool.inspectSourceVersion',{version:source.version});
         return `<button type="button" class="quiet-button" data-tool-source="${index}">${label}</button>`;
       }).join('')}</div>`:'';
-      const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || say('chattool.resultUnconfirmed'))}</p>` : '') +
+      const errorText = item.status === 'uncertain' ? say('chat.failToolUncertain')
+        : typeof item.error === 'string' ? item.error : item.error?.message || say('chattool.resultUnconfirmed');
+      const error = (item.error ? `<p class="inline-error">${esc(errorText)}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
       const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item, t), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">${esc(say('chattool.connectedService'))} · ${esc(item.service)}</p><h3>${esc(mail?say('chattool.reviewEmail'):item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?t('chat.waitingForMac'):labels[item.status] || t('chat.statusUnavailable'))}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
