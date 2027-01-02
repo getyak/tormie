@@ -505,7 +505,7 @@ export default {
   "notes.searchShownMore": ["{count} shown", "已显示 {count} 条", "已顯示 {count} 條", "{count} 件表示済み"],
   "notes.searchShownMoreTotal": ["{loaded} of {total} shown", "已显示 {loaded} / {total} 条", "已顯示 {loaded} / {total} 條", "{loaded} / {total} 件表示済み"],
   "notes.loadMore": ["Load more", "继续加载", "繼續載入", "さらに読み込む"],
-  "notes.searchResultMoreFull": ["Search “{query}” · {count} of {total} shown", "搜索“{query}” · 已显示 {count} / {total} 条", "搜尋「{query}」 · 已顯示 {count} / {total} 條", "「{query}」の検索結果 · {count} / {total} 件表示済み"],
+  "notes.searchResultMoreFull": ["Search “{query}” · {loaded} of {total} shown", "搜索“{query}” · 已显示 {loaded} / {total} 条", "搜尋「{query}」 · 已顯示 {loaded} / {total} 條", "「{query}」の検索結果 · {loaded} / {total} 件表示済み"],
   "notes.refineLabel": ["Refine search", "缩小搜索范围", "縮小搜尋範圍", "検索を絞り込む"],
   "notes.refineAll": ["All", "全部", "全部", "すべて"],
   "notes.refineAudio": ["With audio", "有录音", "有錄音", "録音あり"],
