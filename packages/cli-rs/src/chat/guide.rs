@@ -12,6 +12,11 @@ pub(super) struct Recipe {
 
 const RECIPES: &[Recipe] = &[
     Recipe {
+        topic: "Start here",
+        shell: "tormie chat --tools",
+        purpose: "Try a question: \"What did I write about my walks?\" /status shows reads and sources.",
+    },
+    Recipe {
         topic: "Notes",
         shell: "tormie notes list --limit 5",
         purpose: "Read five recent notes in the verified workspace.",
@@ -81,6 +86,36 @@ const RECIPES: &[Recipe] = &[
         shell: "tormie doctor --json",
         purpose: "Check the selected CLI version and PATH offline.",
     },
+    Recipe {
+        topic: "Normal chat",
+        shell: "tormie chat",
+        purpose: "Standard conversation with saved history. Tools stay off unless you reopen with --tools.",
+    },
+    Recipe {
+        topic: "Scoped reads",
+        shell: "tormie chat --tools",
+        purpose: "Scoped --tools: permitted Tormie reads only. Notion out; use signed-in Web/Mac.",
+    },
+    Recipe {
+        topic: "Interactive session",
+        shell: "tormie chat --tools",
+        purpose: "Signed-in --tools: reviewed tools. Approve actions and Notion/others in Web/Mac.",
+    },
+    Recipe {
+        topic: "Message only",
+        shell: "tormie chat --message-only",
+        purpose: "Send only this message in Main. The Agent gets no prior messages or tools.",
+    },
+    Recipe {
+        topic: "Answer sources",
+        shell: "tormie read --input-stdin",
+        purpose: "After /status, read cited record_id and version exactly. Original, history and Memory stay distinct.",
+    },
+    Recipe {
+        topic: "History",
+        shell: "tormie conversations list",
+        purpose: "Inspect saved message history, separate from original notes and Memory.",
+    },
 ];
 
 #[derive(Default)]
@@ -132,5 +167,50 @@ impl Guide {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_guide_starts_with_a_question_and_modes_explain_reads() {
+        let guide = Guide::open("");
+        let first = guide.matches().next().unwrap();
+        assert_eq!(first.topic, "Start here");
+        assert!(first.shell.contains("tormie chat --tools"));
+        assert!(
+            first.purpose.contains("What did I write about my walks?"),
+            "{}",
+            first.purpose
+        );
+        assert!(first.purpose.contains("/status"));
+        for (filter, topic) in [
+            ("question", "Start here"),
+            ("normal", "Normal chat"),
+            ("scoped", "Scoped reads"),
+            ("interactive", "Interactive session"),
+            ("message only", "Message only"),
+            ("record_id", "Answer sources"),
+            ("message history", "History"),
+        ] {
+            let matched = Guide::open(filter).matches().next().unwrap_or_else(|| panic!("{filter}"));
+            assert_eq!(matched.topic, topic, "{filter}");
+            assert!(matched.shell.contains("tormie"), "{filter}");
+            assert!(!matched.purpose.is_empty(), "{filter}");
+        }
+        let memory = Guide::open("memory").matches().next().unwrap();
+        assert_eq!(memory.topic, "Memory");
+        let guide = Guide::open("notion");
+        let mut notion = guide.matches();
+        let scoped = notion.next().unwrap();
+        assert_eq!(scoped.topic, "Scoped reads");
+        assert!(scoped.purpose.contains("Tormie reads"), "{}", scoped.purpose);
+        assert!(scoped.purpose.contains("signed-in Web/Mac"), "{}", scoped.purpose);
+        let interactive = notion.next().unwrap();
+        assert_eq!(interactive.topic, "Interactive session");
+        assert!(interactive.purpose.contains("reviewed tools"));
+        assert!(interactive.purpose.contains("Notion/others"));
     }
 }

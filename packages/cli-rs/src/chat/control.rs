@@ -13,6 +13,7 @@ use crate::error::Failure;
 use super::{
     App, Draft, SendState,
     commands::{self, Command},
+    reply,
     service::{Conversation, Request, Snapshot, Target},
     service_closed, terminal_failure,
 };
@@ -165,39 +166,15 @@ impl App {
     }
 
     fn copy_reply(&mut self) -> Result<(), Failure> {
-        if self.snapshot.as_ref().is_some_and(|state| {
-            state.run.as_ref().is_some_and(|run| {
-                run.status == "complete"
-                    && run
-                        .message_id
-                        .is_some_and(|id| !state.messages.iter().any(|message| message.id == id))
-            })
-        }) {
-            self.notice = Some(
-                "The latest saved reply is loading. Use /refresh if it stays unavailable.".into(),
-            );
-            return Ok(());
-        }
-        let text = self.snapshot.as_ref().and_then(|state| {
-            state
-                .messages
-                .iter()
-                .rev()
-                .find(|message| message.role == "assistant")
-                .and_then(|message| message.text.as_deref())
-                .filter(|text| !text.is_empty())
-        });
-        self.notice = Some(
-            match text {
-                Some(text) => {
-                    execute!(io::stdout(), CopyToClipboard::to_clipboard_from(text))
-                        .map_err(terminal_failure)?;
-                    "Clipboard request sent to your terminal."
-                }
-                None => "The latest saved Agent reply has no text available to copy.",
+        let notice = {
+            let selection = reply::copy_reply(self.snapshot.as_ref());
+            if let reply::CopyReply::Text(text) = selection {
+                execute!(io::stdout(), CopyToClipboard::to_clipboard_from(text))
+                    .map_err(terminal_failure)?;
             }
-            .into(),
-        );
+            reply::copy_notice(&selection).to_owned()
+        };
+        self.notice = Some(notice);
         Ok(())
     }
 
@@ -356,5 +333,207 @@ impl App {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::reply::CopyReply;
+    use serde_json::{Value, json};
+
+    fn snapshot(messages: Value, run: Option<Value>) -> Snapshot {
+        Snapshot {
+            messages: serde_json::from_value(messages).unwrap(),
+            run: run.map(|run| serde_json::from_value(run).unwrap()),
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn copy_never_falls_back_to_an_older_reply_when_the_latest_is_loading_or_withheld() {
+        let withheld_id = Uuid::new_v4();
+        let loading_id = Uuid::new_v4();
+        let older = json!([{
+            "id": Uuid::new_v4(), "role": "assistant", "status": "complete",
+            "text": "SYNTHETIC_OLDER_REPLY"
+        }]);
+
+        let loading = snapshot(
+            older.clone(),
+            Some(json!({"id": Uuid::new_v4(), "status": "complete", "message_id": loading_id})),
+        );
+        assert_eq!(reply::copy_reply(Some(&loading)), CopyReply::Loading);
+        let mut app = App { snapshot: Some(loading), ..App::default() };
+        app.copy_reply().unwrap();
+        let notice = app.notice.as_deref().unwrap();
+        assert!(notice.contains("loading"), "{notice}");
+        assert!(notice.contains("refresh"), "{notice}");
+
+        let with_message = snapshot(
+            json!([
+                {"id": Uuid::new_v4(), "role": "assistant", "status": "complete", "text": "SYNTHETIC_OLDER_REPLY"},
+                {
+                    "id": withheld_id, "role": "assistant", "status": "complete", "text": "",
+                    "evidence_state": "unavailable", "evidence_withheld": true
+                }
+            ]),
+            Some(json!({"id": Uuid::new_v4(), "status": "complete", "message_id": withheld_id})),
+        );
+        assert_eq!(reply::copy_reply(Some(&with_message)), CopyReply::Withheld);
+        let mut app = App { snapshot: Some(with_message), ..App::default() };
+        app.copy_reply().unwrap();
+        let notice = app.notice.as_deref().unwrap();
+        assert!(notice.contains("latest reply is saved"), "{notice}");
+        assert!(notice.contains("Tormie"), "{notice}");
+        assert!(!notice.contains("SYNTHETIC_OLDER_REPLY"), "{notice}");
+
+        let withheld_run = snapshot(
+            older,
+            Some(json!({
+                "id": Uuid::new_v4(), "status": "complete", "partial_text": "",
+                "evidence_withheld": true
+            })),
+        );
+        assert_eq!(reply::copy_reply(Some(&withheld_run)), CopyReply::Withheld);
+        let mut app = App { snapshot: Some(withheld_run), ..App::default() };
+        app.copy_reply().unwrap();
+        assert!(app.notice.as_deref().unwrap().contains("permission to show its text"));
+    }
+
+    #[test]
+    fn copy_distinguishes_empty_failed_missing_and_exact_visible_replies() {
+        let empty = snapshot(
+            json!([
+                {"id": Uuid::new_v4(), "role": "assistant", "status": "complete", "text": "SYNTHETIC_OLDER_REPLY"},
+                {"id": Uuid::new_v4(), "role": "assistant", "status": "complete", "text": ""}
+            ]),
+            Some(json!({"id": Uuid::new_v4(), "status": "complete", "message_id": null})),
+        );
+        assert_eq!(reply::copy_reply(Some(&empty)), CopyReply::Empty);
+        let mut app = App { snapshot: Some(empty), ..App::default() };
+        app.copy_reply().unwrap();
+        let notice = app.notice.as_deref().unwrap();
+        assert!(notice.contains("saved") && notice.contains("no text to copy"), "{notice}");
+
+        let failed = snapshot(
+            json!([{"id": Uuid::new_v4(), "role": "user", "status": "complete", "text": "Synthetic question."}]),
+            Some(json!({"id": Uuid::new_v4(), "status": "failed", "error": {"code": "synthetic_failure"}})),
+        );
+        assert_eq!(reply::copy_reply(Some(&failed)), CopyReply::Failed);
+        let mut app = App { snapshot: Some(failed), ..App::default() };
+        app.copy_reply().unwrap();
+        let notice = app.notice.as_deref().unwrap();
+        assert!(notice.contains("failed") && notice.contains("message was saved"), "{notice}");
+
+        assert_eq!(reply::copy_reply(None), CopyReply::Loading);
+        assert_eq!(
+            reply::copy_reply(Some(&Snapshot::default())),
+            CopyReply::Missing
+        );
+
+        let message_id = Uuid::new_v4();
+        let visible = snapshot(
+            json!([
+                {"id": Uuid::new_v4(), "role": "assistant", "status": "complete", "text": "SYNTHETIC_OLDER_REPLY"},
+                {"id": message_id, "role": "assistant", "status": "complete", "text": "SYNTHETIC_NEWEST_REPLY"}
+            ]),
+            Some(json!({"id": Uuid::new_v4(), "status": "complete", "message_id": message_id})),
+        );
+        assert_eq!(
+            reply::copy_reply(Some(&visible)),
+            CopyReply::Text("SYNTHETIC_NEWEST_REPLY")
+        );
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    use crate::chat::{App, Draft};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn press(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn slash_help_and_status_open_local_panels_without_sending() {
+        let (requests, received) = std::sync::mpsc::channel();
+        let mut app = App {
+            snapshot: Some(Snapshot::default()),
+            ..App::default()
+        };
+        for (command, status) in [
+            ("/help", false),
+            ("/status", true),
+            ("/session", true),
+            ("/sources", true),
+            ("/mode", true),
+        ] {
+            app.draft = Draft::default();
+            app.insert(command);
+            assert!(!app.submit(&requests).unwrap(), "{command}");
+            match (&app.controls.panel, status) {
+                (Some(Panel::Help(0)), false) => {}
+                (Some(Panel::Status), true) => {}
+                _ => panic!("unexpected panel for {command}"),
+            }
+            assert!(received.try_recv().is_err(), "{command}");
+            app.controls.panel = None;
+        }
+    }
+
+    #[test]
+    fn closing_status_or_guide_keeps_the_draft_and_sends_nothing() {
+        let (requests, received) = std::sync::mpsc::channel();
+        let mut app = App {
+            snapshot: Some(Snapshot::default()),
+            ..App::default()
+        };
+        app.insert("Synthetic unsent draft");
+        app.controls.panel = Some(Panel::Status);
+        app.key(press(KeyCode::Esc), &requests).unwrap();
+        assert!(app.controls.panel.is_none());
+        assert_eq!(app.draft.0.lines(), ["Synthetic unsent draft"]);
+        assert!(received.try_recv().is_err());
+
+        app.controls.panel = Some(Panel::Status);
+        app.key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            &requests,
+        )
+        .unwrap();
+        assert!(app.controls.panel.is_none());
+        assert_eq!(app.draft.0.lines(), ["Synthetic unsent draft"]);
+        assert!(received.try_recv().is_err());
+
+        app.key(press(KeyCode::F(1)), &requests).unwrap();
+        for ch in "Notion".chars() {
+            app.key(press(KeyCode::Char(ch)), &requests).unwrap();
+        }
+        app.key(press(KeyCode::Enter), &requests).unwrap();
+        assert!(app.controls.panel.is_none());
+        assert_eq!(app.draft.0.lines(), ["Synthetic unsent draft"]);
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn asking_about_notion_is_not_intercepted_or_sent_automatically() {
+        let (requests, received) = std::sync::mpsc::channel();
+        let mut app = App {
+            snapshot: Some(Snapshot::default()),
+            ..App::default()
+        };
+        app.insert("Why can I not query Notion here?");
+        assert!(!app.submit(&requests).unwrap());
+        match received.try_recv().unwrap() {
+            Request::Send { text, .. } => {
+                assert_eq!(text, "Why can I not query Notion here?");
+            }
+            _ => panic!("expected an ordinary send request"),
+        }
+        assert!(received.try_recv().is_err());
+        assert!(app.controls.panel.is_none());
     }
 }
