@@ -1010,24 +1010,11 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
   const excerpt=collapsed?searchHitExcerpt(searchableText,snippet.hitStart):null;
-  const identityTitle=collapsed?searchResultTitle(searchableText):'';
-  const identityPlain=identityTitle.replace(/…$/,'');
-  const hitInTitle=!!(excerpt&&excerpt.start===0&&excerpt.hitOffset<identityPlain.length);
-  const searchTitle=identityTitle;
-  const hitBadge=collapsed&&snippet.count>1?`<span class="search-hit-badge" aria-label="${esc(t('notes.searchHits',{count:snippet.count}))}" title="${esc(t('notes.searchHits',{count:snippet.count}))}">${esc(t('notes.hitCountShort',{count:snippet.count}))}</span>`:'';
-  const titleMarkup=searchTitle?`<div class="search-result-headline"><strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,hitInTitle&&excerpt?excerpt.hitOffset:-1)}</strong>${hitBadge}</div>`:'';
-  const hitLine=collapsed&&excerpt&&!hitInTitle?searchSnippet(searchableText,appliedQuery,{hitIndex,before:Math.min(30,Math.max(0,snippet.hitStart-excerpt.start)),after:60}):null;
-  let continuationMarkup='';
-  if(collapsed&&excerpt){
-    if(hitInTitle){
-      if(excerpt.continuation)continuationMarkup=`<p class="search-snippet-more">…${esc(excerpt.continuation)}</p>`;
-    }else{
-      const line=hitLine||snippet;
-      continuationMarkup=`<p class="search-snippet-more">${snippetHTML(line.text,appliedQuery,line.currentOffset)}</p>`;
-    }
-  }
-  const fallbackSnippet=collapsed&&snippet&&!excerpt?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:'';
-  const bodyMarkup=collapsed?`${titleMarkup}${continuationMarkup}${fallbackSnippet}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const searchTitle=collapsed?searchResultTitle(searchableText):'';
+  const titleMarkup=searchTitle?`<div class="search-result-headline"><span class="search-result-title">${snippetHTML(searchTitle,appliedQuery,-1)}</span></div>`:'';
+  const hitLine=collapsed?searchSnippet(searchableText,appliedQuery,{hitIndex,before:Math.min(30,Math.max(0,excerpt?snippet.hitStart-excerpt.start:0)),after:60}):null;
+  const hitPrimary=collapsed&&snippet?`<p class="search-result-hit">${snippetHTML((hitLine||snippet).text,appliedQuery,(hitLine||snippet).currentOffset)}</p>`:'';
+  const bodyMarkup=collapsed?`${titleMarkup}${hitPrimary}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
   const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
