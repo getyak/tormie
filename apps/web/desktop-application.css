@@ -1422,18 +1422,12 @@
 @media (pointer:coarse), (max-width:480px) {
   .search-result-meta { margin-top:0; }
   :is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) .record-actions > button { margin-block:-10px; }
-  :root :is(#app,#application).common-desktop-root .mac-draft-chat { width:44px; height:44px; min-width:44px; min-height:44px; }
 }
 /* A new search never shows unrelated old notes under "Searching notes…",
    including the debounce window before the request starts. */
 :is(#app,#application).common-desktop-root .records-list[data-pending-scope][data-search-awaiting] > *,
 :is(#app,#application).common-desktop-root [data-desktop-feed][data-search-pending] .records-list > * { display:none; }
-/* Keep the desktop close and save controls easy to hit as well. */
-:root :is(#app,#application).common-desktop-root .mac-composer-close,
-:root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; min-width:44px; min-height:44px; }
-:root :is(#app,#application).common-desktop-root .mac-composer-float { right:57px; }
-:root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end:54px; }
-:root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:110px; }
+/* Keep the desktop save control easy to hit as well. */
 :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; min-width:44px; }
 /* Narrow Web windows keep phone-width layouts even with a fine pointer. */
 @media (max-width:480px) and (min-height:480px) {
@@ -1448,8 +1442,6 @@
   :root :is(#app,#application).common-desktop-root .note-card .record-actions > :is(.record-share,[data-note-map]) { display:none; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root :is([data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row) { min-height:44px; }
-  :root :is(#app,#application).common-desktop-root .mac-composer-close,
-  :root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
   :root :is(#app,#application).common-desktop-root .desktop-search-field:focus-within { outline:2px solid var(--mac-focus,#53755a); outline-offset:2px; }
@@ -1804,11 +1796,6 @@
   :root :is(#app,#application).common-desktop-root .notes-ask-actions button { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; }
-  :root :is(#app,#application).common-desktop-root .mac-composer-close,
-  :root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; }
-  :root :is(#app,#application).common-desktop-root .mac-composer-float { right:55px; }
-  :root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end:46px; }
-  :root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:102px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar { width:min(352px,calc(100vw - 24px)); padding-inline:8px; }
@@ -1976,3 +1963,6 @@
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar { width: 100vw; max-width: 100vw; padding-inline: 4px; }
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"] .sidebar .note-month .month-grid { column-gap: 0; }
 }
+
+:root :is(#app,#application).common-desktop-root [data-clear-search] { width:44px; height:44px; min-width:44px; min-height:44px; }
+:root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] { min-height:44px; }

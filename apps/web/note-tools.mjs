@@ -266,10 +266,9 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   const left=Math.max(margin,Math.min(toggle.left,innerWidth-margin-box.width));
   // Narrow screens place the palette below the toolbar so the text being
   // edited stays visible; wider windows keep it above the controls.
-  const below=innerWidth<=480;
-  let top=below?toggle.bottom+6:toggle.top-box.height-6;
-  if(below&&top+box.height>innerHeight-margin)top=toggle.top-box.height-6;
-  if(!below&&top<margin)top=toggle.bottom+6;
+  // Prefer below the toolbar so the palette never covers the text being edited.
+  let top=toggle.bottom+6;
+  if(top+box.height>innerHeight-margin)top=toggle.top-box.height-6;
   formatPanel.style.left=left+'px';formatPanel.style.top=Math.max(margin,Math.min(top,innerHeight-margin-box.height))+'px';
  }
  function syncTools(){

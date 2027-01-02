@@ -469,7 +469,7 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
     heading.title=knownTotal&&knownTotal>loaded?t('notes.searchResultMoreFull',{query:value,loaded:loaded.toLocaleString(),total:knownTotal.toLocaleString()}):'';
    }else{
     const count=knownTotal??loaded;
-    label=t(count===1?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()});
+    label=t('notes.searchResultProgress',{query:value,loaded:count.toLocaleString(),total:count.toLocaleString()});
     heading.title='';
    }
   }
