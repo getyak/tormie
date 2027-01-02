@@ -1015,12 +1015,14 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
   const searchTitle=identityTitle;
   const hitBadge=collapsed&&snippet.count>1?`<span class="search-hit-badge" aria-label="${esc(t('notes.searchHits',{count:snippet.count}))}" title="${esc(t('notes.searchHits',{count:snippet.count}))}">${esc(t('notes.hitCountShort',{count:snippet.count}))}</span>`:'';
   const titleMarkup=searchTitle?`<div class="search-result-headline"><strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,hitInTitle&&excerpt?excerpt.hitOffset:-1)}</strong>${hitBadge}</div>`:'';
+  const hitLine=collapsed&&excerpt&&!hitInTitle?searchSnippet(searchableText,appliedQuery,{hitIndex,before:Math.min(30,Math.max(0,snippet.hitStart-excerpt.start)),after:60}):null;
   let continuationMarkup='';
   if(collapsed&&excerpt){
     if(hitInTitle){
       if(excerpt.continuation)continuationMarkup=`<p class="search-snippet-more">…${esc(excerpt.continuation)}</p>`;
     }else{
-      continuationMarkup=`<p class="search-snippet-more">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`;
+      const line=hitLine||snippet;
+      continuationMarkup=`<p class="search-snippet-more">${snippetHTML(line.text,appliedQuery,line.currentOffset)}</p>`;
     }
   }
   const fallbackSnippet=collapsed&&snippet&&!excerpt?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:'';
