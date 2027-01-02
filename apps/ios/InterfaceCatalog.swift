@@ -6796,7 +6796,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
     case .notesSearchResultMore: return ["“{query}” · {count} shown","“{query}” · 已显示 {count} 条","「{query}」 · 已顯示 {count} 條","「{query}」 · {count} 件表示済み"]
-    case .notesSearchResultProgress: return ["“{query}” · {loaded} of {total} shown","“{query}” · 已显示 {loaded} / {total} 条","「{query}」 · 已顯示 {loaded} / {total} 條","「{query}」 · {loaded} / {total} 件表示済み"]
+    case .notesSearchResultProgress: return ["“{query}” · {loaded}/{total} shown","“{query}” · 已显示 {loaded}/{total} 条","「{query}」 · 已顯示 {loaded}/{total} 條","「{query}」 · {loaded}/{total} 件表示済み"]
     case .notesSearchShownMore: return ["{count} shown","已显示 {count} 条","已顯示 {count} 條","{count} 件表示済み"]
     case .notesSearchShownMoreTotal: return ["{loaded} of {total} shown","已显示 {loaded} / {total} 条","已顯示 {loaded} / {total} 條","{loaded} / {total} 件表示済み"]
     case .notesLoadMore: return ["Load more","继续加载","繼續載入","さらに読み込む"]
