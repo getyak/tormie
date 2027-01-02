@@ -1982,3 +1982,5 @@
 .search-result-hit { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; margin:1px 0 0; color:var(--mac-ink,#252a28); font-size:13.5px; line-height:1.38; font-weight:600; overflow:hidden; overflow-wrap:anywhere; }
 :is(#app,#application,.agent-note-surface) .note-card .note-markdown p.search-result-hit { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; margin:1px 0 0; color:var(--mac-ink,#252a28); font-size:13.5px; line-height:1.38; font-weight:600; letter-spacing:normal; white-space:normal; overflow:hidden; overflow-wrap:anywhere; }
 :is(#app,#application).common-desktop-root .records-list:has(.search-result-title) { row-gap:8px; }
+
+.card-menu > :is(button,[role=menuitem]) { min-height:44px; }
