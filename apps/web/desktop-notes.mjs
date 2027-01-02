@@ -472,6 +472,7 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
     label=t('notes.searchResultProgress',{query:value,loaded:count.toLocaleString(),total:count.toLocaleString()});
     heading.title='';
    }
+   if(refineMedia)label+=' · '+t(refineMedia==='audio'?'notes.refineAudio':'notes.refineImage');
   }
   searchContext.hidden=!value;
   searchContext.querySelectorAll('[data-search-media]').forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.searchMedia||'')===refineMedia)));
@@ -1049,7 +1050,7 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
  // both directions and active cards have live editors, players and Markdown.
  const cardNodes=new Map(),cardHeights=new Map();
  const OVERSCAN=6,SHIFT=2;
- let windowStart=0,windowEnd=0,windowRecords=[],revealId=null,rowGap=12;
+ let windowStart=0,windowEnd=0,windowRecords=[],revealId=null,rowGap=8;
  function windowRange(length,anchor){
   // Allow even a screen full of the shortest cards. Move a few at a time
   // so ordinary scrolling does not rebuild the window for every new row.
@@ -1338,10 +1339,8 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
    continuation._moreMarkup='';
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
   }else if(state.query&&state.pages&&state.hasMore&&!state.loading){
-   const loaded=state.loadedCount??state.records?.length??0;
-   const total=Number.isSafeInteger(state.total)&&state.total>=loaded?state.total:null;
-   const markup=`<span>${esc(total?t('notes.searchShownMoreTotal',{loaded:loaded.toLocaleString(),total:total.toLocaleString()}):t('notes.searchShownMore',{count:loaded.toLocaleString()}))}</span> <button type="button" class="text-button" data-search-more>${esc(t('notes.loadMore'))}</button>`;
-   if(continuation._moreMarkup!==markup){continuation._moreMarkup=markup;continuation.innerHTML=markup;}
+   continuation._moreMarkup='';
+   if(continuation.textContent!=='')continuation.textContent='';
   }else{
    continuation._moreMarkup='';
    const label=state.requestKind==='initial'&&showInitialLoading?t('notes.loading'):state.requestKind==='append'?t('notes.loadingMore'):'';

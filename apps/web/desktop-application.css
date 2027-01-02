@@ -769,7 +769,6 @@
 }
 :is(#app,#application).common-desktop-root .capture-more-panel:not(:popover-open) { display:none; }
 :is(#app,#application).common-desktop-root .capture-more-panel > div { display:flex; }
-:root :is(#app,#application).common-desktop-root .capture-tools .capture-format-tools[hidden] { display:none; }
 :root :is(#app,#application).common-desktop-root .capture-format-panel {
   position:fixed; inset:auto; margin:0; box-sizing:border-box; overflow:auto;
   display:flex; flex-wrap:wrap; align-items:center; gap:2px; width:max-content; max-width:calc(100vw - 16px);
@@ -777,7 +776,8 @@
   background:var(--mac-paper,var(--paper)); box-shadow:var(--desktop-popover-shadow);
 }
 :root :is(#app,#application).common-desktop-root .capture-format-panel:not(:popover-open) { display:none; }
-:root :is(#app,#application).common-desktop-root .capture-tools .capture-format-panel .capture-format-tools[hidden] { display:flex !important; align-items:center; gap:2px; }
+:root :is(#app,#application).common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]:not([data-state=held])) > .capture-format-toggle { display:none; }
+:root :is(#app,#application).common-desktop-root .capture-tools .capture-format-panel .capture-format-tools { flex-wrap:wrap; min-width:0; gap:2px; }
 :is(#app,#application).common-desktop-root .capture-tools .capture-format-toggle { font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; letter-spacing:0; }
 :is(#app,#application).common-desktop-root .capture-tools .capture-format-toggle.is-active { background:var(--accent-light,#e2ece0); color:var(--accent,#375a4b); }
 :is(#app,#application).common-desktop-root .capture-tools button {
@@ -1364,7 +1364,7 @@
 }
 /* Search results show the matched passage first; the full original stays one
    explicit action away. */
-.search-result-headline { display:flex; align-items:baseline; gap:6px; min-width:0; margin:0 0 2px; }
+.search-result-headline { display:flex; align-items:baseline; gap:6px; min-width:0; margin:0 0 1px; }
 .search-result-title {
   flex:1; min-width:0; margin:0; color:var(--mac-ink,#252a28);
   font-size:14.5px; line-height:1.45; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
@@ -1375,10 +1375,10 @@
 }
 .search-snippet-more {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; margin:0; color:var(--mac-secondary,#59655b);
-  font-size:12.5px; line-height:1.5; white-space:normal; overflow:hidden; overflow-wrap:anywhere;
+  font-size:12.5px; line-height:1.42; white-space:normal; overflow:hidden; overflow-wrap:anywhere;
 }
 :is(#app,#application,.agent-note-surface) .note-card .note-markdown :is(p.search-snippet-more,p.search-snippet-text) {
-  margin:0; color:var(--mac-secondary,#59655b); font-size:12.5px; line-height:1.5; letter-spacing:normal;
+  margin:0; color:var(--mac-secondary,#59655b); font-size:12.5px; line-height:1.42; letter-spacing:normal;
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow:hidden; overflow-wrap:anywhere;
 }
 .search-result-title:last-child { margin-bottom:0; }
@@ -1410,7 +1410,7 @@
 .search-snippet-text {
   margin:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
 }
-:is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) { padding:4px clamp(12px,3cqi,18px) 2px; }
+:is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) { padding:2px clamp(12px,3cqi,18px) 1px; }
 .search-result-meta {
   display:flex; align-items:center; justify-content:space-between; gap:12px;
   margin:3px 0 0; color:var(--mac-secondary,#66736b); font-size:12px;
@@ -1966,3 +1966,9 @@
 
 :root :is(#app,#application).common-desktop-root [data-clear-search] { width:44px; height:44px; min-width:44px; min-height:44px; }
 :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] { min-height:44px; }
+
+@media (max-width:480px) {
+  :root :is(#app,#application).common-desktop-root .capture-format-panel { width:auto; }
+  :root :is(#app,#application).common-desktop-root .capture-format-panel .capture-format-tools[hidden] { display:grid !important; grid-template-columns:repeat(4,44px); gap:4px; }
+}
+:root :is(#app,#application).common-desktop-root .desktop-filter-bar { position:sticky; top:0; z-index:6; background:var(--mac-paper,#fff); padding:4px 0; }
