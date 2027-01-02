@@ -499,6 +499,7 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchHitOne
   case notesSearchResultCount
   case notesSearchResultOne
+  case notesSearchResultMore
   case notesOriginalRecording
   case notesHitPosition
   case notesPreviousHit
@@ -6758,6 +6759,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
+    case .notesSearchResultMore: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
     case .notesOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
     case .notesHitPosition: return ["Match {index} of {count}","第 {index}/{count} 处","第 {index}/{count} 處","{count} 件中 {index} 件目"]
     case .notesPreviousHit: return ["Previous match","上一处","上一處","前の一致"]
@@ -6987,7 +6989,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatToolFailed: return ["Failed","失败","失敗","失敗しました"]
     case .chatToolCancelled: return ["Cancelled","已取消","已取消","キャンセルしました"]
     case .chatToolDeclined: return ["Declined","已拒绝","已拒絕","拒否しました"]
-    case .chatToolUncertain: return ["Outcome unconfirmed","结果未确认","結果未確認","結果を確認できません"]
+    case .chatToolUncertain: return ["Not confirmed · not retried","未确认 · 未自动重试","未確認 · 未自動重試","未確認 · 自動再試行なし"]
     case .chatStatusUnavailable: return ["Status unavailable","无法获取状态","無法取得狀態","状態を取得できません"]
     case .chatReturnedCount: return ["{n} returned","返回 {n} 条","傳回 {n} 則","{n} 件を返しました"]
     case .chatOneMatch: return ["1 match","1 个匹配","1 個符合","1 件一致"]
@@ -8212,7 +8214,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatFailToolDenied: return ["Allow Tormie to search and read notes in Agent settings.","请在智能体设置中允许 Tormie 搜索和读取笔记。","請在智慧體設定中允許 Tormie 搜尋和讀取筆記。","エージェント設定で Tormie にノートの検索と読み取りを許可してください。"]
     case .chatFailToolLimit: return ["The task reached its tool limit before it could finish.","任务在完成前达到了工具调用上限。","任務在完成前達到了工具呼叫上限。","タスクは完了前にツールの上限に達しました。"]
     case .chatFailToolNoProgress: return ["Repeated steps produced no new results. The task stopped.","重复步骤没有产生新结果，任务已停止。","重複步驟沒有產生新結果，任務已停止。","同じ手順を繰り返しても新しい結果が出ないため、タスクを停止しました。"]
-    case .chatFailToolUncertain: return ["The tool did not confirm the result. Check what changed before trying again.","工具未能确认结果，请先检查变化再重试。","工具未能確認結果，請先檢查變化再重試。","ツールが結果を確認できませんでした。再試行する前に変更内容を確認してください。"]
+    case .chatFailToolUncertain: return ["This earlier tool call didn’t confirm a result. It won’t retry automatically.","这次较早的工具调用未能确认结果，不会自动重试。","這次較早的工具調用未能確認結果，不會自動重試。","この以前のツール呼び出しは結果を確認できず、自動再試行されません。"]
     case .chatFailToolWithheld: return ["Access to the tool result changed. The result cannot be shown.","工具结果的访问权限已变更，无法显示结果。","工具結果的存取權限已變更，無法顯示結果。","ツール結果へのアクセス権が変更されました。結果を表示できません。"]
     case .chatFailUnavailable: return ["The model is unavailable. Your message is saved.","模型暂不可用，消息已保存。","模型暫時無法使用，訊息已儲存。","モデルは利用できません。メッセージは保存されています。"]
     case .chatFinishDraftBeforeNote: return ["Finish or clear the conversation draft before resuming a note update.","请先完成或清除对话草稿，再恢复笔记更新。","請先完成或清除對話草稿，再復原筆記更新。","ノート更新を再開する前に、会話の下書きを完了するかクリアしてください。"]
@@ -12475,7 +12477,7 @@ enum InterfaceMessage: CaseIterable {
     case .chattoolRequest: return ["Request","请求","請求","リクエスト"]
     case .chattoolExactArguments: return ["Exact arguments","确切参数","確切參數","正確な引数"]
     case .chattoolRawResult: return ["Raw result","原始结果","原始結果","生の結果"]
-    case .chattoolCheckService: return ["Check the connected service before trying again.","重试前请检查已连接的服务。","重試前請檢查已連接的服務。","再試行する前に接続済みのサービスを確認してください。"]
+    case .chattoolCheckService: return ["Ask again if you still need it.","如仍需要，请重新提问。","如仍需要，請重新提問。","必要なら再度質問してください。"]
     case .chattoolSaveNoteAllow: return ["Save this note and allow this agent to create future notes","保存此笔记，并允许此 Agent 以后创建笔记","儲存此筆記，並允許此 Agent 以後建立筆記","このノートを保存し、この Agent が今後ノートを作成することを許可する"]
     case .chattoolSendEmail: return ["Send email","发送邮件","傳送郵件","メールを送信"]
     case .chattoolSendEmailOnce: return ["Send this exact email once. Changing its content requires a new review.","此邮件将按当前内容发送一次。修改内容需要重新审核。","此郵件將按目前內容寄送一次。修改內容需要重新審核。","このメールをこの内容のまま 1 回送信します。内容を変更するには再度確認が必要です。"]

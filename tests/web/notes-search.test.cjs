@@ -453,7 +453,8 @@ test('Web capture shows recent locations before a remote response and can remove
   await page.locator('[data-record]').first().waitFor({timeout:8000});
   await page.locator('[data-capture-rest]').click();
   await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic location check');
-  await page.locator('#captureForm').getByLabel('More tools',{exact:true}).click();
+  const moreTools=page.locator('#captureForm').getByLabel('More tools',{exact:true});
+  if(await moreTools.count()&&await moreTools.isVisible())await moreTools.click();
   await page.getByRole('button',{name:'Add location',exact:true}).click({timeout:5000});
   const panel=page.getByRole('dialog',{name:'Choose a place'});
   const input=panel.locator('input');

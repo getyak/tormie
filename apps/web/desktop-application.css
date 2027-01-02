@@ -769,6 +769,17 @@
 }
 :is(#app,#application).common-desktop-root .capture-more-panel:not(:popover-open) { display:none; }
 :is(#app,#application).common-desktop-root .capture-more-panel > div { display:flex; }
+:root :is(#app,#application).common-desktop-root .capture-tools .capture-format-tools[hidden] { display:none; }
+:root :is(#app,#application).common-desktop-root .capture-format-panel {
+  position:fixed; inset:auto; margin:0; box-sizing:border-box; overflow:auto;
+  display:flex; flex-wrap:wrap; align-items:center; gap:2px; width:max-content; max-width:calc(100vw - 16px);
+  padding:5px; border:1px solid var(--mac-line,var(--hairline)); border-radius:12px;
+  background:var(--mac-paper,var(--paper)); box-shadow:var(--desktop-popover-shadow);
+}
+:root :is(#app,#application).common-desktop-root .capture-format-panel:not(:popover-open) { display:none; }
+:root :is(#app,#application).common-desktop-root .capture-tools .capture-format-panel .capture-format-tools[hidden] { display:flex !important; align-items:center; gap:2px; }
+:is(#app,#application).common-desktop-root .capture-tools .capture-format-toggle { font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; letter-spacing:0; }
+:is(#app,#application).common-desktop-root .capture-tools .capture-format-toggle.is-active { background:var(--accent-light,#e2ece0); color:var(--accent,#375a4b); }
 :is(#app,#application).common-desktop-root .capture-tools button {
   width:25px;
   height:30px;
@@ -1361,7 +1372,17 @@
    including the debounce window before the request starts. */
 :is(#app,#application).common-desktop-root .records-list[data-pending-scope][data-search-awaiting] > *,
 :is(#app,#application).common-desktop-root [data-desktop-feed][data-search-pending] .records-list > * { display:none; }
+/* Keep the desktop close and save controls easy to hit as well. */
+:root :is(#app,#application).common-desktop-root .mac-composer-close,
+:root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; min-width:44px; min-height:44px; }
+:root :is(#app,#application).common-desktop-root .mac-composer-float { right:57px; }
+:root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end:54px; }
+:root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:110px; }
+:root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; min-width:44px; }
 /* Narrow Web windows keep phone-width layouts even with a fine pointer. */
+@media (max-width:480px) and (min-height:480px) {
+  :root :is(#app,#application).common-desktop-root .capture-tools { --note-tool-size:44px; }
+}
 @media (max-width:480px) {
   :root :is(#app,#application).common-desktop-root .desktop-writing-ai { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .notes-ask-actions :is(button,[data-ask-options]) { min-width:44px; min-height:44px; }

@@ -224,7 +224,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady,t}){
  }};
 }
 
-export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onEditPlaces=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onMonthChange=()=>{},onTagScope=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onEditPlaces=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onMonthChange=()=>{},onTagScope=()=>{},onSearchActive=()=>{},onError=()=>{}}){
  let {t}=presentation(host.getIdentity());
  const voicePreviews = new Map();
  function rememberVoicePreview(id,text){
@@ -402,7 +402,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   askMenu.style.right=Math.max(8,document.documentElement.clientWidth-rect.right)+'px';
  };
  const guide=root.querySelector('[data-mac-notes-guide]');
- let searchQuery='',searchComposing=false;
+ let searchQuery='',searchComposing=false,reportedSearchActive=false;
  const expandedSearch=new Set();
  const searchHits=new Map();
  const localDate=(date,days=0)=>{
@@ -439,6 +439,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!searchContext||!search)return;
   const value=searchQuery,pending=value!==query;
   searchRoot.toggleAttribute('data-search-active',!!value);
+  if(!!value!==reportedSearchActive){reportedSearchActive=!!value;onSearchActive(!!value);}
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
   const searching=pending||!!value&&loading&&!pages||checkingSpelling;
   const heading=searchContext.querySelector('strong');
@@ -453,7 +454,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const exact=!searchStage&&Number.isSafeInteger(total)&&total>loaded;
    const count=hasMore&&exact?total:loaded;
    const partial=hasMore&&!exact;
-   label=t(count===1&&!partial?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()+(partial?'+':'')});
+   label=partial?t('notes.searchResultMore',{query:value,count:count.toLocaleString()}):t(count===1?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()});
   }
   searchContext.hidden=!value;
   const agentSearch=host.capabilities?.()?.agent_note_search===true;

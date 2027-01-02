@@ -101,7 +101,7 @@ test('an ambiguous approval retries the same choice and key; uncertain tool resu
   const retry = page.getByRole('button', { name: 'Retry Allow once', exact: true }); await retry.waitFor();
   assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).isDisabled(), false);
   await retry.click();
-  await page.getByText('Outcome unconfirmed · check the external service before trying again', { exact: true }).waitFor();
+  await page.getByText('Not confirmed · not retried', { exact: true }).waitFor();
   assert.deepEqual(decisions[0], decisions[1]); assert.deepEqual(decisions[0].body, { approved: true });
   assert.equal(await page.locator('[data-chat-tool] button').count(), 0);
 });

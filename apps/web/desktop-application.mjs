@@ -155,7 +155,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
   browse:date=>navigate('calendar-page',{date}).catch(report),
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
- const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
+ const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onSearchActive:active=>{if(active&&notesPane.hasAttribute('data-composer-open')&&window.matchMedia('(pointer: coarse)').matches)void closeComposer({discardRecording:false}).catch(report);},onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
   await open('conversation',{card:source,explore,transcriptReview,onDiscussionRead:()=>notes.markWritingUnread(source.record_id,false)});
  },onAskAI:query=>open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
@@ -270,8 +270,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   setComposerOpen(false);
   if(restoreFocus)restButton.focus({preventScroll:true});
  }
- async function closeComposer(){
-  await capture.prepareClose({discardRecording:true});
+ async function closeComposer({discardRecording=true}={}){
+  await capture.prepareClose({discardRecording});
   if(!current()||!notesPane.hasAttribute('data-composer-open'))return;
   await capture.setCollapsed(true);
   if(current())hideComposer();

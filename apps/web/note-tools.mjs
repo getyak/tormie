@@ -19,9 +19,9 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   if(!size)return;
   const gap=parseFloat(style.columnGap);
   const separator=parseFloat(style.getPropertyValue('--note-tool-divider'));
-  const visibleFormats=formats.filter(button=>!button.hidden);
+  const visibleFormats=formatting.hidden?[]:formats.filter(button=>!button.hidden);
   const [files,mic,...extra]=media;
-  const priority=[mic,files,...visibleFormats,...extra,place].filter(Boolean);
+  const priority=(!formatting.hidden&&visibleFormats.length?[...visibleFormats,mic,files,...extra,place]:[mic,files,...visibleFormats,...extra,place]).filter(Boolean);
   const capacity=space=>Math.floor((space+gap)/(size+gap));
   // Files, microphone and More fit together without the formatting divider.
   const slots=mic&&visibleFormats.length
@@ -34,6 +34,7 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   const inMenu=panel.contains(active);
   const hidden=[];
   function distribute(group,items){
+   if(group===formatting&&formatting.hidden)return;
    for(const [index,item] of items.entries()){
     if(!item.hidden&&!visible.has(item))hidden.push(item);
     else if(item.parentNode!==group){
@@ -59,6 +60,14 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
    summary.setAttribute('aria-label',summary.title);
    summary.innerHTML=folded?icon('more',18):icon('down',14);
   }
+  const formatToggle=tools.querySelector('.capture-format-toggle');
+  if(formatToggle){
+   if(window.innerWidth<=350){
+    if(formatToggle.parentNode!==overflow)overflow.append(formatToggle);
+   }else if(formatToggle.parentNode===overflow){
+    tools.insertBefore(formatToggle,more);
+   }
+  }
   if(!folded&&!hasOptions){
    more.open=false;
    if(active===summary)priority.at(-1)?.focus({preventScroll:true});
@@ -81,7 +90,7 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   }
   layout();
  });
- changes.observe(formatting,{childList:true});
+ changes.observe(formatting,{childList:true,attributes:true,attributeFilter:['hidden']});
  changes.observe(mediaTools,{childList:true});
  changes.observe(captionTools,{childList:true});
  changes.observe(tools,{subtree:true,attributes:true,attributeFilter:['hidden']});
@@ -112,10 +121,56 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  const moreEvents=new AbortController();
  let moreObserver,placePicker;
  formatting.className='capture-format-tools';
+ formatting.id='capture-format-tools-'+inputID;
  formatting.setAttribute('role','group');
  formatting.dataset.interfaceLabel='capture.formattingLabel';
  formatting.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
- if(!compactMac)tools.append(formatting,mediaTools);
+ const formatToggle=document.createElement('button');
+ formatToggle.type='button';
+ formatToggle.className='icon-button capture-format-toggle';
+ formatToggle.dataset.interfaceLabel='capture.formattingLabel';
+ formatToggle.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
+ formatToggle.title=activeTranslator()('capture.formattingLabel');
+ formatToggle.textContent='Aa';
+ formatToggle.setAttribute('aria-expanded','false');
+ formatToggle.setAttribute('aria-controls',formatting.id);
+ let formatPanel=null;
+ if(!compactMac){
+  // Keep the first frame quiet: plain writing, voice and save are visible;
+  // formatting opens on request from the Aa control in a compact popover.
+  formatting.hidden=true;
+  formatPanel=document.createElement('div');
+  formatPanel.className='capture-format-panel';
+  formatPanel.popover='manual';
+  formatPanel.append(formatting);
+  const closeFormatPanel=()=>{
+   if(formatPanel.matches(':popover-open'))formatPanel.hidePopover();
+  };
+  formatToggle.onclick=()=>{
+   const opening=!formatPanel.matches(':popover-open');
+   if(opening){more.open=false;formatPanel.showPopover();positionFormatPanel();}
+   else formatPanel.hidePopover();
+   formatToggle.setAttribute('aria-expanded',String(opening));
+   formatToggle.classList.toggle('is-active',opening);
+  };
+  formatPanel.addEventListener('beforetoggle',event=>{
+   if(event.newState==='closed'){
+    formatToggle.setAttribute('aria-expanded','false');
+    formatToggle.classList.remove('is-active');
+    if(formatting.contains(document.activeElement))formatToggle.focus({preventScroll:true});
+   }
+  });
+  document.addEventListener('pointerdown',event=>{
+   if(formatPanel.matches(':popover-open')&&!formatPanel.contains(event.target)&&!formatToggle.contains(event.target))closeFormatPanel();
+  },{capture:true,signal:moreEvents.signal});
+  document.addEventListener('keydown',event=>{
+   if(!formatPanel.matches(':popover-open')||event.defaultPrevented||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+   event.preventDefault();event.stopPropagation();closeFormatPanel();formatToggle.focus({preventScroll:true});
+  },{capture:true,signal:moreEvents.signal});
+  window.addEventListener('resize',()=>positionFormatPanel(),{signal:moreEvents.signal});
+  document.addEventListener('scroll',event=>{if(!formatPanel.contains(event.target))positionFormatPanel();},{capture:true,signal:moreEvents.signal});
+  tools.append(formatToggle,formatPanel,mediaTools);
+ }else tools.append(formatting,mediaTools);
  tools.addEventListener('keydown',event=>{
   if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
   const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>!button.closest('[inert]')&&button.getClientRects().length);
@@ -204,6 +259,14 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   }
   panel.style.left=Math.max(left,Math.min(x,right-box.width))+'px';
   panel.style.top=Math.max(top,Math.min(y,bottom-panel.getBoundingClientRect().height))+'px';
+ }
+ function positionFormatPanel(){
+  if(!formatPanel?.matches(':popover-open'))return;
+  const margin=8,toggle=formatToggle.getBoundingClientRect(),box=formatPanel.getBoundingClientRect();
+  const left=Math.max(margin,Math.min(toggle.left,innerWidth-margin-box.width));
+  let top=toggle.top-box.height-6;
+  if(top<margin)top=Math.min(innerHeight-margin-box.height,toggle.bottom+6);
+  formatPanel.style.left=left+'px';formatPanel.style.top=Math.max(margin,top)+'px';
  }
  function syncTools(){
   if(!more.isConnected)return;

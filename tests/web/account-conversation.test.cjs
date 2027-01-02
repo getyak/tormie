@@ -938,8 +938,8 @@ test('consecutive desktop tools share a live summary and keep independent review
     await chat.refresh();
   });
   assert.equal(await page.locator('.message-body + .conversation-turn-tools .chat-tool-group:not([open])').count(), 1);
-  assert.equal(await section.getByText('Outcome unconfirmed', { exact: true }).isVisible(), true);
-  assert.match(await section.innerText(), /Check the connected service/);
+  assert.equal(await section.getByText('Not confirmed · not retried', { exact: true }).isVisible(), true);
+  assert.match(await section.innerText(), /Ask again if you still need it/);
   assert.match(await section.innerText(), /Couldn’t search notes/);
   assert.equal(await section.locator('[data-decision]').count(), 0);
 });

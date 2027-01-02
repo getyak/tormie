@@ -61,17 +61,22 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
   assert.equal(await page.locator('[data-inline-save] span').isVisible(),true,width+'px Save label');
   for(const {invalid,labels} of rows){
    assert.deepEqual(invalid,[],width+'px');
-   for(const label of ['Add files','Record voice'])assert.ok(labels.includes(label),width+'px '+label);
-   if(width<=375)assert.ok(labels.includes('More tools')&&!labels.includes('Add location'));
-   if(width===1280)assert.ok(labels.includes('Add location')&&!labels.includes('More tools'));
+   assert.ok(labels.includes('Record voice'),width+'px Record voice');
+   if(width>350)assert.ok(labels.includes('Add files'),width+'px Add files');
+   if(width===1280)assert.ok(labels.includes('Add location')&&labels.includes('Photo')&&!labels.includes('More tools'));
   }
   if(width===375){
-   await more.click();
-   for(const label of ['Photo','Record video','Add location','Markdown source']){
-    assert.equal(await writer.locator('.capture-more-panel').getByRole('button',{name:label,exact:true}).isVisible(),true,label);
+   const overflow=rows.some(row=>row.labels.includes('More tools'));
+   if(overflow)await more.click();
+   for(const label of ['Photo','Record video','Add location']){
+    assert.equal(await writer.getByRole('button',{name:label,exact:true}).isVisible(),true,label);
    }
-   await page.keyboard.press('Escape');
-   assert.equal(await more.evaluate(node=>node===document.activeElement),true);
+   await writer.getByRole('button',{name:'Formatting',exact:true}).click();
+   for(const label of ['Add a tag','Bold','Bulleted list','Numbered list','Code block','Markdown source']){
+    assert.equal(await writer.getByRole('button',{name:label,exact:true}).isVisible(),true,label);
+   }
+   await writer.getByRole('button',{name:'Formatting',exact:true}).click();
+   assert.equal(await writer.getByRole('button',{name:'Formatting',exact:true}).evaluate(node=>node===document.activeElement),true);
   }
  }
  assert.equal((await draft.innerText()).trim(),'Synthetic draft');
