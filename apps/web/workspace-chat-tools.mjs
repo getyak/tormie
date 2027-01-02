@@ -80,10 +80,24 @@ export function chatDiagnosticLog(run, selectedToolID) {
 
 function externalAction(tool) {
   const name = String(tool || 'tool').replace(/[_-]+/g, ' ');
-  const suffix = name.match(/^(.+) (add|create|search|update|list|read|delete)$/);
+  const suffix = name.match(/^(.+) (add|create|search|update|list|read|get|delete|send)$/i);
   if (!suffix) return name;
   const [, subject, verb] = suffix;
-  return (verb === 'add' ? 'add to' : verb) + ' ' + subject;
+  const action = verb.toLowerCase();
+  return (action === 'add' ? 'add to' : action === 'get' ? 'read' : action) + ' ' + subject;
+}
+// Known external tools read as user actions in the trace summary. The raw
+// service and tool name stay one disclosure lower for diagnosis.
+function externalKind(tool) {
+  const name = String(tool || '').toLowerCase().replace(/[\s-]+/g, '_');
+  if (/(?:^|_)(?:get_self|whoami|get_me|account|profile)(?:$|_)/.test(name)) return ['chat.toolCheckAccount', 'chat.toolCheckedAccount', 'chat.toolCheckingAccount'];
+  if (/(?:^|_)search(?:$|_)/.test(name)) return ['chat.toolSearchService', 'chat.toolSearchedService', 'chat.toolSearchingService'];
+  if (/(?:^|_)list(?:$|_)/.test(name)) return ['chat.toolListService', 'chat.toolListedService', 'chat.toolListingService'];
+  if (/(?:^|_)(?:read|fetch|retrieve|get)(?:$|_)/.test(name)) return ['chat.toolReadService', 'chat.toolReadServiceDone', 'chat.toolReadingService'];
+  if (/(?:^|_)(?:create|add)(?:$|_)/.test(name)) return ['chat.toolCreateService', 'chat.toolCreatedService', 'chat.toolCreatingService'];
+  if (/(?:^|_)(?:update|edit)(?:$|_)/.test(name)) return ['chat.toolUpdateService', 'chat.toolUpdatedService', 'chat.toolUpdatingService'];
+  if (/(?:^|_)(?:delete|remove)(?:$|_)/.test(name)) return ['chat.toolDeleteService', 'chat.toolDeletedService', 'chat.toolDeletingService'];
+  return null;
 }
 
 function describeTool(item, t = translator('en')) {
@@ -95,12 +109,15 @@ function describeTool(item, t = translator('en')) {
   const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
   const pageMismatch = failed && notes && item.tool === 'tormie_notes_search' && result?.error?.code === 'invalid_card_cursor';
   const localize = values => values.map((value, index) => index === 2 ? value : t(value));
+  const externalKeys = notes || imageRead(item) || item.tool === 'gmail_send_message' ? null : externalKind(item.tool);
+  const serviceName = item.service || t('chat.serviceGeneric');
   const [action, past, symbol, present] = imageRead(item)
     ? localize(['chat.toolInspectImages', 'chat.toolInspectedImages', 'image', 'chat.toolInspectingImages'])
     : item.connection_id==='tormie-note-edits' && item.tool==='tormie_edit_note'
       ? [t('notes.review'),t('notes.drafted'),'edit']
     : notes ? localize(noteTools[item.tool])
     : item.tool === 'gmail_send_message' ? localize(['chat.toolReviewEmail', 'chat.toolSentEmail', 'file', 'chat.toolSendingEmail'])
+    : externalKeys ? [t(externalKeys[0], {service:serviceName}), t(externalKeys[1], {service:serviceName}), null, t(externalKeys[2], {service:serviceName})]
     : [externalAction(item.tool), null, complete ? 'check' : 'link'];
   const actionTitle = /^[a-z]/.test(action) ? action.charAt(0).toUpperCase() + action.slice(1) : action;
   const title = complete && !past && item.service ? t('chat.usedService', { service: item.service })
@@ -258,13 +275,14 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
     esc(JSON.stringify(item.result, null, 2)) + '</pre></details>';
   return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
     traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
+    '<p class="chat-trace-service">' + esc(item.service) + ' · ' + esc(item.tool) + '</p>' +
     '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
-    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+say('chattool.checkService')+'</p>' : '');
+    (state === 'uncertain' ? '<p class="chat-outcome-warning"><button type="button" class="text-button" data-retry-uncertain>'+esc(say('chat.retryTool'))+'</button></p>' : '');
 }
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, diagnosticActions, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, onRetryUncertain, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, diagnosticActions, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const t = translate || translator('en');
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
@@ -502,7 +520,8 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         return `<button type="button" class="quiet-button" data-tool-source="${index}">${label}</button>`;
       }).join('')}</div>`:'';
       const failure = step?.pageMismatch ? t('chat.pageMismatch') : item.error;
-      const error = (failure ? `<p class="inline-error">${esc(typeof failure === 'string' ? failure : failure.message || say('chattool.resultUnconfirmed'))}</p>` : '') +
+      const errorText = typeof failure === 'string' ? failure : failure?.message || say('chattool.resultUnconfirmed');
+      const error = (failure && item.status !== 'uncertain' ? `<p class="inline-error">${esc(errorText)}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
       const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item, t), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">${esc(say('chattool.connectedService'))} · ${esc(item.service)}</p><h3>${esc(mail?say('chattool.reviewEmail'):item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?t('chat.waitingForMac'):labels[item.status] || t('chat.statusUnavailable'))}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
@@ -546,6 +565,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       if (focusedSummary) card.querySelector(focusedSummary)?.focus({preventScroll:true});
       bindDecisions(card,id);
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||say('chattool.sourceFailed'));render();}}});
+      card.querySelectorAll('[data-retry-uncertain]').forEach(button=>button.onclick=()=>{if(disposed||!isCurrent())return;onRetryUncertain?.(run,item);});
     }
     for (const [id, card] of cards) if (!ids.has(id)) {
       reviews.get(id)?.dispose();

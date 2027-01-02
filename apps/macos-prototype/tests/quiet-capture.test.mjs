@@ -109,6 +109,9 @@ test('Float this draft keeps the mounted Mac writer, selection and attachment th
  assert.equal(await page.evaluate(()=>getSelection().toString()),'draft');
  await page.keyboard.insertText('writing');
  await file.waitFor();
+ // At 420px the recording options fit. Narrow the same window to exercise overflow.
+ await writer.getByLabel('Recording options',{exact:true}).waitFor();
+ await page.setViewportSize({width:320,height:262});
  const more=writer.getByLabel('More tools',{exact:true});
  await more.click();
  const local=writer.getByRole('button',{name:'Record audio with live text'});
@@ -237,9 +240,13 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const original='Synthetic original.\n';
  await editor.fill(original.trimEnd());
- const more=toolbar.getByLabel('More tools',{exact:true});
- await more.click();
- for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location']){
+ const formatting=toolbar.getByRole('button',{name:'Formatting',exact:true});
+ await formatting.click();
+ for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Code block']){
+  assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
+ }
+ await formatting.click();
+ for(const name of ['Add files','Record voice','Photo','Record video','Add location']){
   assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
  }
  const open=toolbar.getByRole('button',{name:'Add location',exact:true});
@@ -273,7 +280,9 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  assert.equal(await editor.isVisible(),true);
  await remove.click();
  await remove.waitFor({state:'hidden'});
- await more.click();
+ // Larger targets in a taller window move the same place action into More.
+ await page.setViewportSize({width:380,height:620});
+ await toolbar.getByLabel('More tools',{exact:true}).click();
  await open.click();
  await useCurrent.click();
  await page.getByRole('button',{name:'Change location, Synthetic City',exact:true}).waitFor();
@@ -400,6 +409,7 @@ test('Mac capture saves both list types with a single icon and counts visible ch
  assert.equal(await save.textContent(),'');
  assert.equal(await count.isVisible(),false);
 
+ await page.getByRole('button',{name:'Formatting',exact:true}).click();
  await toolbar.getByRole('button',{name:'Bulleted list',exact:true}).click();
  await editor.locator('ul > li').waitFor();
  assert.equal(await count.isVisible(),false);
@@ -443,6 +453,7 @@ test('Mac inline edit inserts and continues a list in the same editor',async t=>
  assert.equal(await tools.locator('[data-source]').count(),0);
  await editor.fill('读原文');
  await editor.press('Meta+a');
+ await tools.getByRole('button',{name:'Formatting',exact:true}).click();
  await tools.getByRole('button',{name:'Numbered list',exact:true}).click();
  await editor.locator('ol li').waitFor();
  await page.keyboard.press('ArrowRight');
@@ -700,9 +711,17 @@ test('Mac Notes shares tool order and commits text and a capture place together 
  const inline=card.locator('[data-inline-editor]');
  const tools=locator=>locator.locator('.capture-tools :is(button,summary)').evaluateAll(nodes=>
   nodes.filter(node=>!node.closest('[hidden],[inert]')&&node.getClientRects().length).map(node=>node.getAttribute('aria-label')));
- const expected=['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Recording options','Add location'];
+ const expected=['Formatting','Add files','Record voice','Photo','Record video','Recording options','Add location'];
  assert.deepEqual(await tools(newNote),expected);
  assert.deepEqual(await tools(inline),expected);
+ for(const root of [newNote,inline]){
+  const toggle=root.getByRole('button',{name:'Formatting',exact:true});
+  await toggle.click();
+  const commands=root.locator('.capture-format-panel button:visible');
+  assert.deepEqual(await commands.evaluateAll(items=>items.map(b=>b.getAttribute('aria-label'))),
+   ['Add a tag','Bold','Italic','Strikethrough','Bulleted list','Numbered list','Quote','Code block']);
+  await toggle.click();
+ }
 
  await inline.getByRole('button',{name:'Add location'}).click();
  const picker=inline.getByRole('dialog',{name:'Choose a place'});
@@ -759,7 +778,7 @@ test('Mac Notes shows the end of a long note and the next card in the live edito
 
 test('Mac Notes uses live Markdown for typing, code and empty-line selections',async t=>{
  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
- const tools=page.getByRole('group',{name:'Formatting',exact:true});
+ const tools=page.getByRole('group',{name:'Note tools',exact:true});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  assert.equal(await tools.locator('[data-source]').count(),0);
  await editor.click();
@@ -767,6 +786,7 @@ test('Mac Notes uses live Markdown for typing, code and empty-line selections',a
  await editor.press('Meta+a');
  assert.equal(await editor.locator('p').first().evaluate(el=>getComputedStyle(el,'::selection').backgroundColor),'rgba(0, 0, 0, 0)');
  await editor.press('Backspace');
+ await tools.getByRole('button',{name:'Formatting',exact:true}).click();
  await tools.getByRole('button',{name:'Code block',exact:true}).click();
  await page.keyboard.insertText('print(42)');
  assert.equal((await editor.locator('pre code').textContent()).trim(),'print(42)');
@@ -786,7 +806,7 @@ for(const width of [1200,375])test('Mac code block keeps the selection between i
   window.getSelection().setBaseAndExtent(text,3,text,6);
  });
  const tools=page.getByRole('group',{name:'Note tools',exact:true});
- if(width===375)await tools.getByLabel('More tools',{exact:true}).click();
+ await tools.getByRole('button',{name:'Formatting',exact:true}).click();
  await tools.getByRole('button',{name:'Code block',exact:true}).click();
  await tools.locator('.capture-more-panel').waitFor({state:'hidden'});
  assert.deepEqual(await editor.locator(':scope > *').evaluateAll(nodes=>nodes.map(n=>(n.querySelector('pre code')||n).textContent.trim())),['前文','abc','后文']);
@@ -820,6 +840,7 @@ for(const [name,tag,marker] of [['Bulleted list','ul','-'],['Numbered list','ol'
   await page.getByRole('button',{name:'Write a note',exact:true}).click();
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
   const tools=page.getByRole('group',{name:'Formatting',exact:true});
+  await page.getByRole('button',{name:'Formatting',exact:true}).click();
   const button=tools.getByRole('button',{name,exact:true});
   await button.click();
   const item=editor.locator(tag+' > li');

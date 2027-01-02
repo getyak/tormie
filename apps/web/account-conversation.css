@@ -300,6 +300,7 @@
 .conversation-turn-tools details[open]>summary>.chat-trace-chevron { transform: rotate(90deg); }
 .chat-trace-disclosure[data-state=error] :is(.chat-trace-icon,.chat-trace-status) { color: var(--trace-error,#8c413b); }
 .chat-outcome-warning { margin: 0 0 6px 35px; }
+.chat-outcome-warning [data-retry-uncertain] { min-height:44px; min-width:44px; margin-inline-start:6px; padding:0 8px; }
 .chat-trace-disclosure[data-state=uncertain] :is(.chat-trace-icon,.chat-trace-status),
 .chat-outcome-warning { color: var(--trace-warning,#7b592d); }
 .chat-trace-body { display: grid; gap: 5px; padding: 0 12px 10px 35px; }

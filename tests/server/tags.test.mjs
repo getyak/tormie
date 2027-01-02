@@ -58,6 +58,20 @@ test('longest imported label wins without interpreting source text or inventing 
   assert.equal(tags.normalizeTag('#bad//path'), null);
 });
 
+test('citation link destinations stay provenance instead of personal tags', (t) => {
+  assert.deepEqual(tags.extractTags('See [source](#tormie-source/123e4567-e89b-12d3-a456-426614174000/2/original_text) and #real'), ['#real']);
+  assert.equal(tags.isInternalSourceTag('#tormie-source/123e4567-e89b-12d3-a456-426614174000/2/original_text'), true);
+  assert.equal(tags.isInternalSourceTag('#tormie-source'), true);
+  assert.equal(tags.isInternalSourceTag('#Tormie'), false);
+  const { store, user } = fixture(t);
+  const record = store.createRecord(user.id, { text: 'See [source](#tormie-source/123e4567-e89b-12d3-a456-426614174000/2/original_text) and #real' }, 'cited');
+  assert.deepEqual(new Set(record.tags), new Set(['#real']));
+  const legacy = store.createRecord(user.id, { text: 'Legacy metadata', tags: ['#tormie-source/123e4567-e89b-12d3-a456-426614174000/1/original_text', '#kept'] }, 'legacy');
+  assert.ok(legacy.tags.includes('#kept'));
+  const listed = store.listTags(user.id).tags.map(tag => tag.path);
+  assert.deepEqual(new Set(listed), new Set(['#kept', '#real']));
+});
+
 test('URL queries cannot turn fragments into labels even after tag punctuation', () => {
   assert.deepEqual(tags.extractTags('https://example.invalid/?#fragment https://example.invalid?q=#query ftp://example.invalid/;#file https://example.invalid/foo(#nested www.example.invalid/?#www #real'), ['#real']);
 });

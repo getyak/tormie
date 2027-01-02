@@ -4,6 +4,12 @@ Open **Library → Collections** on desktop. People, Films and Books exist in ev
 
 Type a category name and choose **List**, **Gallery** or **Timeline**. Use the arrow keys to move between layouts. Select **Create** or press Command–Return on Mac. New custom categories start with manual entries. Turn on **Let Tormie add entries** and describe what belongs there in a sentence. **Add field** and **Custom template** are optional. Return to Collections to leave the editor.
 
+## People
+
+On the default People shelf, read the latest observation and its cited passage directly on the card. Choose the passage or **Open original** to read that version of the note. Choose the name to see the person's timeline, even if it has only one entry. Saved contact profiles keep their own details and revision history.
+
+On the timeline, **Review in Library** opens the selected organizer entry for sharing or correction. **Manage source** shows how the note is organized and whether it has a newer version. Changing an interpretation leaves the source note intact. Opening a card does not create a contact or send a chat message.
+
 ## Films
 
 Open **Library → Collections → Films**. **Watchlist** shows titles you want to see. **Watching** and **Watched** show the latest recorded status for each title. Sort by recent activity, title or your own star ratings. Use **Show list** or **Show posters** to change your view without changing the category design. **Add film** creates an entry. Open a poster and choose **Log film** to add a viewing or a new impression to the diary. Each entry keeps its own date, source and correction action.
@@ -102,6 +108,6 @@ Every save and Undo sends the card's displayed revision. A changed entry returns
 
 On a person page in **Library → Collections → People**, **More notes mentioning {name}** lists up to eight saved notes that mention the person's name or an unambiguous saved alias but are not yet linked to that person's timeline. Excluded or trashed notes and notes already represented by a person observation are omitted. An alias shared by two people or colliding with another name is not used for matching. A matching derived transcript is labelled and opens in its transcript layer; it is not offered for timeline insertion.
 
-Choose a mention to open the original note, or choose **Add to timeline** to append a person observation with that exact excerpt and note version. The new entry appears under **From your notes** and on the timeline with **Open note**. The original note stays unchanged. Repeated requests with the same idempotency key, or for a note already linked at that version, return the existing entry. The owner-session endpoints are `POST /library/contacts/notes` with `{title}` and `POST /library/contacts/notes/add` with `{title,record_id,version,quote}`; scoped API tokens and Agents do not receive these mention results.
+Choose a mention to open the original note, or choose **Add to timeline** to append a person observation with that exact excerpt and note version. The timeline shows the observation once, with a link to the cited version. The original note stays unchanged. Repeated requests with the same idempotency key, or for a note already linked at that version, return the existing entry. The owner-session endpoints are `POST /library/contacts/notes` with `{title}` and `POST /library/contacts/notes/add` with `{title,record_id,version,quote}`; scoped API tokens and Agents do not receive these mention results.
 
 **People mentioned together** lists up to five saved people who appear in the same notes as this person, including notes already added to the timeline. Each row shows the number of shared notes, the latest date and an excerpt; choosing it opens that person's page. Deleted or excluded notes, other accounts and ambiguous aliases are not counted. `POST /library/contacts/notes` returns the same list as `related`. In a signed-in chat, after `tormie_contacts_search` returns a target, the read-only `tormie_contacts_related` tool exposes the same list to the Agent; these rows are possible co-mentions to check against the cited note, not proof of a relationship.

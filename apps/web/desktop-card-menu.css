@@ -4,6 +4,8 @@
 .card-menu button:disabled{color:#a0a09a;cursor:default;background:transparent}
 .card-menu button.card-menu-danger{color:#bd4f49}
 .card-menu button.card-menu-danger:disabled{color:#bc9692}
+.card-menu-copy{display:grid;gap:1px;min-width:0;white-space:normal}
+.card-menu-hint{font-size:11px;line-height:1.35;color:var(--mac-secondary,#59655b);font-weight:400}
 .card-menu-icon{width:18px;height:18px;display:grid;place-items:center;flex-shrink:0;color:#73736f}
 .card-menu-icon svg{width:17px;height:17px}
 .card-menu-danger .card-menu-icon{color:inherit}

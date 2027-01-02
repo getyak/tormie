@@ -834,3 +834,47 @@ test('Library restores an opened space and its list search after switching views
   assert.equal(await restored.inputValue(), 'Synthetic');
 });
 
+test('Mac Library opens a visible cited version above People and keeps source management separate', async t => {
+  const { fixture } = await import('../../apps/macos-prototype/tests/helpers/mac-surface.mjs');
+  const { chromium, webkit } = require('playwright');
+  const { page, errors } = await fixture(t, process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium, {
+    signedIn: true, native: true, desktop: true, openCapture: false, capabilities: { shared_library: true }
+  });
+  const person = { id: randomUUID(), type: 'person', role: 'primary', name: 'Lin', qualifier: 'Choir' };
+  const quote = 'Lin brought the sheet music to rehearsal.';
+  const record = { id: randomUUID(), version: 1, text: 'Friday. ' + quote, captured_at: '2026-11-06T09:00:00Z', assets: [] };
+  const entry = {
+    id: randomUUID(), revision: 1, type: 'person.observation', entities: [person], occurred_at: record.captured_at,
+    evidence_kind: 'observation', summary: 'Lin brought sheet music.', fields: { observation: 'Brought sheet music', event: 'Choir rehearsal' },
+    source: { record_id: record.id, version: 1, coordinate: 'original_text', quote }
+  };
+  await page.route('**/api/shared/library/search', route => route.fulfill({ json: { entities: [person], entries: [entry] } }));
+  await page.route('**/api/shared/library/records/' + record.id + '/organization', route => route.fulfill({ json: {
+    record_id: record.id, version: 2, organization: { status: 'ready', entries: [] }
+  } }));
+  await page.route('**/api/shared/records/' + record.id, route => route.fulfill({ json: {
+    record: { ...record, version: 2, text: 'A later edit.' }, versions: [{ version: 1, snapshot: record }]
+  } }));
+  await page.locator('#sidebar-nav-library').click();
+  await page.locator('[data-library-action=entry]').click();
+  const source = page.locator('[data-library-action=source]');
+  await source.focus();
+  await source.press('Enter');
+  const reader = page.locator('dialog[data-workspace-kind=records]');
+  await reader.locator('.ar-library-source').waitFor();
+  assert.equal(await reader.locator('[data-record-text]').innerText(), record.text);
+  assert.equal(await reader.locator('.ar-library-source').innerText(), quote);
+  await page.keyboard.press('Escape');
+  await reader.waitFor({ state: 'detached' });
+  assert.ok(await source.evaluate(node => node === document.activeElement));
+  await page.getByRole('heading', {name:'Lin (Choir)'}).waitFor();
+  await screenshot(page,'person-entry');
+  await page.locator('[data-library-action=record]').click();
+  await page.locator('.library-panel').filter({hasText:/version 2/i}).waitFor();
+  assert.equal(await page.locator('[data-library-action=exclude]').count(), 0);
+  await page.locator('[data-library-action=back]').click();
+  await page.locator('[data-library-action=back]').click();
+  await page.locator('[data-library-action=source]').click();
+  await reader.locator('.ar-library-source').waitFor();
+  assert.deepEqual(errors, []);
+});

@@ -22,6 +22,9 @@ export function tagSpans(text, catalog = []) {
   const spans = [];
   for (let start = 0; start < text.length; start++) {
     if (text[start] !== '#' || (start && !boundary(text[start - 1]))) continue;
+    // Markdown link destinations such as [source](#tormie-source/id/1/original_text)
+    // are provenance references, not user tags. Never index or display them as tags.
+    if (start >= 2 && text[start - 1] === '(' && text[start - 2] === ']') continue;
     while (urls[urlIndex]?.end <= start) urlIndex++;
     if (urls[urlIndex]?.start <= start && start < urls[urlIndex].end) { start = urls[urlIndex].end - 1; continue; }
     let tag = known.find(value => text.startsWith(value, start) && boundary(text[start + value.length]));
@@ -61,8 +64,14 @@ export function tagCompletion(text, caret) {
   return { start, end: caret, query: match[1] };
 }
 
+// Citation paths are an internal provenance namespace, not personal tags.
+export function isInternalSourceTag(value) {
+  const tag = normalizeTag(value);
+  return !!tag && (tag === '#tormie-source' || tag.startsWith('#tormie-source/'));
+}
+
 export function recentTags(tags, limit = 6) {
-  return tags.filter(tag => typeof tag.last_used_at === 'string' && tag.last_used_at)
+  return tags.filter(tag => !isInternalSourceTag(tag.path ?? tag) && typeof tag.last_used_at === 'string' && tag.last_used_at)
     .sort((a, b) => b.last_used_at.localeCompare(a.last_used_at) || a.path.localeCompare(b.path))
     .slice(0, limit);
 }

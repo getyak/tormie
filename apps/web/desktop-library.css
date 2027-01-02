@@ -414,11 +414,47 @@
   .cl .cl-profile { flex-wrap:wrap; }
 }
 
-.cl .cl-traits { margin:0 0 30px; padding:18px 20px; border-radius:14px; background:var(--library-surface); }
-.cl .cl-traits h2 { margin-bottom:6px; font-size:13px; color:var(--library-muted); }
-.cl .cl-traits button { width:100%; text-align:start; justify-content:space-between; padding:7px 0; color:inherit; font-size:16px; overflow-wrap:anywhere; }
-.cl .cl-traits button:hover { text-decoration:underline; }
-.cl .cl-traits small { white-space:nowrap; }
+/* One observation and its cited note form a pair of sibling controls. */
+.cl .person-observation, .library-entries li.person-observation {
+  margin:14px 0; padding:14px 18px; min-width:0;
+  border:1px solid var(--library-rule); border-radius:14px;
+  background:var(--paper,#fffefa); overflow-wrap:anywhere;
+}
+.cl .cl-event.person-observation::before { display:none; }
+.cl .person-observation .cl-card {
+  padding:3px 0 6px; gap:10px 14px; border:0; border-radius:8px;
+  grid-template-columns:auto minmax(0,1fr) auto;
+}
+.cl .person-observation .cl-card:is(:hover,:focus-visible) { background:none; color:var(--library-accent); }
+.cl .person-observation .cl-card :is(.cl-symbol,.cl-photo) {
+  width:42px; height:42px; border-radius:50%; font-size:19px;
+}
+.cl .person-observation .cl-count { font-size:13px; color:var(--library-muted); grid-column:auto; }
+.person-lines { display:block; grid-column:1/-1; white-space:pre-wrap; font-size:16px; line-height:1.6; }
+.library-entries .person-observation [data-library-action=entry] { padding:0 0 8px; }
+.library-entries .person-observation small { font-size:13px; }
+.library-content .person-observation button.person-source {
+  display:flex; flex-direction:column; align-items:stretch; gap:6px; width:100%; min-height:44px;
+  margin-top:8px; padding:11px 14px; border:0; border-radius:10px; text-align:start;
+  background:var(--library-surface); color:var(--library-accent); overflow-wrap:anywhere;
+}
+.library-content .person-observation button.person-source:hover {
+  background:color-mix(in srgb,var(--library-accent) 9%,var(--library-surface));
+}
+.person-origin { display:flex; align-items:center; gap:7px; min-height:22px; font-size:13px; font-weight:550; }
+.person-origin svg { flex:none; }
+.person-origin svg:last-child { margin-inline-start:auto; }
+.person-quote { color:var(--library-muted); font-size:14px; line-height:1.6; white-space:pre-wrap; }
+.person-observation .library-actions button { padding:6px 9px; font-size:13px; }
+.library-title [data-library-action=entity] {
+  display:flex; align-items:center; gap:6px; background:none; color:var(--library-accent);
+}
+@container (max-width:420px) {
+  .cl .person-observation, .library-entries li.person-observation { padding:12px; }
+  .cl .person-observation .cl-card { grid-template-columns:auto minmax(0,1fr); gap:5px 12px; }
+  .cl .person-observation .cl-card .cl-count { grid-column:2; }
+  .person-lines { margin-top:5px; }
+}
 .cl .cl-history { margin-top:12px; padding-top:10px; border-top:1px solid var(--library-rule); }
 .cl .cl-history summary { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--library-muted); }
 .cl .cl-history summary::before { content:'›'; display:inline-block; transition:transform .15s; }

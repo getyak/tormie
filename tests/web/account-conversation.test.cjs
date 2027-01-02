@@ -1006,8 +1006,8 @@ test('consecutive desktop tools share a live summary and keep independent review
     await chat.refresh();
   });
   assert.equal(await page.locator('.message-body + .conversation-turn-tools .chat-tool-group:not([open])').count(), 1);
-  assert.equal(await section.getByText('Outcome unconfirmed', { exact: true }).isVisible(), true);
-  assert.match(await section.innerText(), /Check the connected service/);
+  assert.equal(await section.getByText('Not confirmed · not retried', { exact: true }).isVisible(), true);
+  assert.match(await section.innerText(), /Ask again if you still need it/);
   assert.match(await section.innerText(), /Couldn’t search notes/);
   assert.equal(await section.locator('[data-decision]').count(), 0);
 });
@@ -3014,11 +3014,12 @@ test('context status uses the last model input and separates excerpts from usage
   const states=await page.evaluate(async()=>{
     const {contextStatus}=await import('/account-conversation.mjs');
     const failure=contextStatus({kind:'conversation',status:'failed',metrics:{context_recovery_failed:true}});
-    return [failure.label,...[{context_compacting:true},{history_compacted:true,retained_turns:8,history_omitted:2},
-      {retained_turns:20,context_token_upper_bound:2000},{last_input_tokens:910,context_input_limit:1000}]
+    const hidden=contextStatus({kind:'conversation',status:'running',metrics:{retained_turns:20,context_token_upper_bound:2000}});
+    return [failure.label,hidden===undefined,...[{context_compacting:true},{history_compacted:true,retained_turns:8,history_omitted:2},
+      {last_input_tokens:910,context_input_limit:1000}]
       .map(metrics=>contextStatus({kind:'conversation',status:'running',metrics}).label)];
   });
-  assert.deepEqual(states,['History compression interrupted','Condensing history…','History condensed · 2 omitted','Context usage unavailable','Last input 91% · Near input limit']);
+  assert.deepEqual(states,['History compression interrupted',true,'Condensing history…','History condensed · 2 omitted','Last input 91% · Near input limit']);
 });
 
 test('Main schedule cards open the reviewed task and follow external task changes without interpreting reply text',async t=>{

@@ -38,7 +38,7 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   grantSyntheticProcessing(application,user);
   application.library.setSettings(user.id,{enabled:true,disclosure_version:application.library.privacy.disclosure().version});
   const note=async (text,entry)=>{
-    const args={...entry,summary:text,quote:text};
+    const args={summary:text,quote:text,...entry};
     results.set(text,entry.category?{collections:[args]}:{entries:[args]});
     const response=await context.request.post(origin+'/api/v1/library/captures',{data:{text},headers:{Origin:origin,'Idempotency-Key':require('node:crypto').randomUUID(),'X-Tormie-User-ID':user.id}});
     assert.ok(response.ok(),await response.text());
@@ -62,6 +62,9 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   await note('今天去看了复仇者联盟',{type:'film.watch',date:'今天',day_offset:0,primary:{type:'film',name:'复仇者联盟'},evidence_kind:'direct_experience',fields:{title:'复仇者联盟'}});
   for(const text of ['爸爸喜欢爬山。','今天我和我爸爸一起去河边钓鱼。爸爸很喜欢钓鱼。'])
     await note(text,{type:'person.observation',primary:{type:'person',name:'爸爸'},evidence_kind:'observation',fields:{observation:text}});
+  const quote='林溪说她喜欢在傍晚拍照，今天又在河堤等日落。';
+  await note('🌇 周五。'+quote+' 我们下次再来。',{type:'person.observation',primary:{type:'person',name:'林溪'},
+    summary:'林溪说她喜欢在傍晚拍照',quote,evidence_kind:'self_report',fields:{observation:'喜欢在傍晚拍照',event:'在河堤等日落'}});
   const action=name=>p.locator('[data-collection="'+name+'"]');
   const tab=p.locator('[data-library-action=browse]');
   const words=p.locator('[data-page=words]');
@@ -74,6 +77,25 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   await dad.waitFor();
   assert.match(await dad.innerText(),/2 entries/);
   await shot('overview');
+  await p.locator('[data-key=person]').click();
+  const lin=p.locator('.cl-card').filter({hasText:'林溪'});
+  await lin.waitFor();
+  const card=p.locator('.person-observation').filter({has:lin});
+  await card.getByText(quote,{exact:true}).waitFor();
+  assert.doesNotMatch(await card.innerText(),/下次再来/);
+  await shot('people');
+  await card.locator('[data-collection=source]').click();
+  await p.locator('.ar-library-source').filter({hasText:quote}).waitFor();
+  await p.keyboard.press('Escape');
+  await lin.click();
+  await p.locator('.cl-profile h1').filter({hasText:'林溪'}).waitFor();
+  await p.locator('.cl-event').filter({hasText:'在河堤等日落'}).waitFor();
+  await shot('one-person');
+  await action('legacy').click();
+  await p.locator('[data-library-action=edit]').waitFor();
+  await p.locator('[data-library-action=back]').click();
+  await p.locator('.cl-profile h1').filter({hasText:'林溪'}).waitFor();
+  await action('back').click();
   await dad.click();
   await p.locator('.cl-event').first().waitFor();
   assert.equal(await p.locator('.cl-event').count(),2);
@@ -238,5 +260,14 @@ test('Collections keep live views warm and render safe per-entry templates',asyn
   assert.equal(await p.getByText('Checking your notes…').count(),0);
   resume();
   await p.unrouteAll({behavior:'wait'});
+  // Older names and qualifiers can each meet their own limit but together
+  // exceed the collection reader's title limit. Still open the cited entry.
+  const qualifier='摄影工作坊'.repeat(32);
+  await note(qualifier+'的周岚在调试镜头。',{type:'person.observation',primary:{type:'person',name:'周岚',qualifier},
+    evidence_kind:'observation',summary:'周岚在调试镜头',fields:{observation:'在调试镜头'}});
+  await p.goto(origin+'/?view=library',{waitUntil:'domcontentloaded'});
+  await tab.click();
+  await p.locator('.cl-card').filter({hasText:'周岚'}).click();
+  await p.locator('.library-entry-detail').filter({hasText:'周岚在调试镜头'}).waitFor();
   assert.deepEqual(errors,[]);
 });

@@ -12,6 +12,79 @@ export function segmentNoteQuery(value) {
   return [...new Set(terms)];
 }
 
+const SNIPPET_BEFORE=15,SNIPPET_AFTER=35;
+const sentenceBoundary=/[。！？!?；;\n]/u;
+const cleanExcerpt=value=>String(value||'').replace(/\s+/g,' ').replace(/^[#>*+\-\s]+/,'').replace(/\[([^\]]+)\]\([^)]*\)/gu,'$1').replace(/[*_`~]/g,'').trim();
+export function searchResultTitle(text,limit=20){
+  const raw=String(text||'');
+  const first=raw.split(/\r?\n/).map(line=>line.replace(/^[#>*+\-\s]+/,'').trim()).find(Boolean)||raw.replace(/\s+/g,' ').trim();
+  const plain=cleanExcerpt(first);
+  if(plain.length<=limit)return plain;
+  return plain.slice(0,limit).trimEnd()+'…';
+}
+// Search cards lead with the sentence containing the current hit so the reader
+// can tell why a note matched without expanding it. Continuation keeps the
+// following passage on a second line; the full original stays one action away.
+function fitExcerptTitle(chars,limit){
+  if(chars.length<=limit)return {text:chars.join(''),used:chars.length};
+  const joined=chars.slice(0,limit).join('');
+  if(/\s/.test(joined)){
+    const boundary=joined.lastIndexOf(' ');
+    if(boundary>=Math.floor(limit*0.5)){
+      const trimmed=joined.slice(0,boundary).trimEnd();
+      return {text:trimmed+'…',used:[...trimmed].length};
+    }
+  }
+  return {text:joined.trimEnd()+'…',used:limit};
+}
+export function searchHitExcerpt(text,hitStart=-1,{limit=20,after=36}={}){
+  const raw=String(text||''),at=Number.isInteger(hitStart)&&hitStart>=0?Math.min(hitStart,raw.length):-1;
+  if(!raw||at<0)return null;
+  let start=at;while(start>0&&!sentenceBoundary.test(raw[start-1]))start--;
+  let end=at;while(end<raw.length&&!sentenceBoundary.test(raw[end]))end++;
+  const sentence=cleanExcerpt(raw.slice(start,end));
+  if(!sentence)return null;
+  const chars=[...sentence];
+  const before=cleanExcerpt(raw.slice(start,at));
+  const hitOffset=Math.min(before.length,chars.length);
+  let title,titleOffset,consumed;
+  if(hitOffset<=limit-4){
+    const fitted=fitExcerptTitle(chars,limit);
+    title=fitted.text;titleOffset=hitOffset;consumed=fitted.used;
+  }else{
+    const begin=Math.max(0,hitOffset-6);
+    const slice=chars.slice(begin,begin+limit-2).join('').trimEnd();
+    title='…'+slice+'…';titleOffset=hitOffset-begin+1;consumed=begin+[...slice].length;
+  }
+  let next=end;while(next<raw.length&&(/\s/u.test(raw[next])||sentenceBoundary.test(raw[next])))next++;
+  const afterSentence=cleanExcerpt(raw.slice(next));
+  const restSentence=chars.slice(consumed).join('').trim();
+  const following=[restSentence,afterSentence].filter(Boolean).join(' ').trim();
+  const continuation=[...following].slice(0,after).join('').trim();
+  const full=start===0&&consumed>=chars.length&&[...following].length<=after;
+  return {title,hitOffset:titleOffset,start,end,continuation,full};
+}
+// Search results keep the exact original text, but show only the matched lines
+// until the reader asks to see the full note. Long notes otherwise bury every
+// following candidate below the fold.
+export function searchSnippet(text,query,{before=SNIPPET_BEFORE,after=SNIPPET_AFTER,hitIndex=0}={}) {
+  const raw = String(text || ''), terms = noteFilterTerms(query).filter(Boolean);
+  if (!raw || !terms.length) return null;
+  const pattern = [...new Set(terms)].sort((a, b) => b.length - a.length).map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const hits = pattern ? [...raw.matchAll(new RegExp(pattern, 'giu'))].filter(match => match[0].length) : [];
+  if (!hits.length) return null;
+  const count = hits.length, index = ((Number(hitIndex) || 0) % count + count) % count;
+  const hit = hits[index], first = hit.index, length = hit[0].length;
+  if (raw.length <= before + length + after + 40) return { text: raw.replace(/\s+/g, ' ').trim(), count, index, currentOffset: first, hitStart: first, fromStart: true, truncated: false };
+  let start = Math.max(0, first - before), end = Math.min(raw.length, first + length + after);
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(raw[start])) start--;
+  if (end < raw.length && /[\uD800-\uDBFF]/.test(raw[end - 1])) end++;
+  const rawPrefix = raw.slice(start, first).replace(/\s+/g, ' ');
+  const leading = rawPrefix.length - rawPrefix.trimStart().length;
+  const snippetText = (start > 0 ? '…' : '') + raw.slice(start, end).replace(/\s+/g, ' ').trim() + (end < raw.length ? '…' : '');
+  return { text: snippetText, count, index, currentOffset: (start > 0 ? 1 : 0) + rawPrefix.length - leading, hitStart: first, fromStart: start === 0, truncated: true };
+}
+
 export function noteFilterTerms(value) {
   const query = foldCardText(value).trim();
   if (!query) return [];

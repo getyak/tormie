@@ -21,9 +21,12 @@ export function localizeVditorToolbar(host, t = activeTranslator()) {
 }
 export const noteFormattingTools = [
   ['Add a tag', 'hash', 'tag'],
-  ['Bold', 'type', 'bold'],
+  ['Bold', 'bold', 'bold'],
+  ['Italic', 'italic', 'italic'],
+  ['Strikethrough', 'strikethrough', 'strike'],
   ['Bulleted list', 'bulletList', 'list'],
   ['Numbered list', 'numberedList', 'ordered-list'],
+  ['Quote', 'quote', 'quote'],
   ['Code block', 'code', 'code']
 ];
 

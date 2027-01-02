@@ -49,6 +49,11 @@ const missing=()=>fail(404,'collection_not_found','Open an existing category or 
 const conflict=()=>fail(409,'collection_changed','This item changed. Read the latest revision before editing.');
 const visible=`(e.record_id IS NULL OR (r.id IS NOT NULL AND r.deleted_at IS NULL AND r.version=e.version
   AND NOT EXISTS(SELECT 1 FROM library_exclusions x WHERE x.user_id=e.user_id AND x.record_id=e.record_id)))`;
+const organizerEntries=`FROM library_entries e
+  JOIN library_links l ON l.entry_id=e.id AND l.user_id=e.user_id AND l.role='primary'
+  JOIN library_entities n ON n.id=l.entity_id AND n.user_id=e.user_id
+  JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
+  WHERE e.user_id=? AND ${visible}`;
 const forbidden=new Set(['__proto__','prototype','constructor']);
 function validFields(fields,type){
   if(!fields||typeof fields!=='object'||Array.isArray(fields))return false;
@@ -232,6 +237,18 @@ export class LibraryCollections {
     if(tool.action==='films')return this.browse(user,{...input,category:'film'},types,actor);
     return this.browse(user,input,types,actor);
   }
+  personSources(user,title){
+    // Match the same primary name and qualifier as the People shelf. A film
+    // participant or a different namesake doesn't own this observation.
+    const key=normalize(title);
+    return this.db.prepare(`SELECT e.id,e.revision,e.record_id,e.version FROM collection_events e
+      JOIN records r ON r.id=e.record_id AND r.user_id=e.user_id
+      WHERE e.user_id=? AND e.category='person' AND e.title_key=? AND ${visible}
+      UNION ALL
+      SELECT e.id,e.revision,e.record_id,e.version ${organizerEntries}
+        AND n.type='person' AND n.name_key || CASE WHEN n.qualifier_key='' THEN '' ELSE ' · ' || n.qualifier_key END = ?`)
+      .all(user,key,user,key);
+  }
   browse(user,{category,title,query,status,sort,offset=0,limit=20},types,actor){
     const search=searchFold(query||''),target=title&&searchFold(title);
     const groups=new Map(),seen=new Set();
@@ -257,11 +274,7 @@ export class LibraryCollections {
     // remain in the original Library workflow. Never migrate or duplicate them.
     if(!category||defaults.some(t=>t.id===category)){
       const legacy=this.db.prepare(`SELECT e.*,n.id legacy_id,n.type category,n.name,n.qualifier,
-        json_extract(r.assets,'$[0].id') asset_id,json_extract(r.assets,'$[0].mime_type') mime FROM library_entries e
-        JOIN library_links l ON l.entry_id=e.id AND l.user_id=e.user_id AND l.role='primary'
-        JOIN library_entities n ON n.id=l.entity_id AND n.user_id=e.user_id
-        JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
-        WHERE e.user_id=? AND ${visible} ORDER BY e.occurred_at DESC`);
+        json_extract(r.assets,'$[0].id') asset_id,json_extract(r.assets,'$[0].mime_type') mime ${organizerEntries} ORDER BY e.occurred_at DESC`);
       for(const r of legacy.iterate(user)){
         const label=r.qualifier?r.name+' · '+r.qualifier:r.name;
         const fields=JSON.parse(r.fields);
@@ -313,14 +326,34 @@ export class LibraryCollections {
       if(sort==='rating'&&a.film.stars!==b.film.stars)return (b.film.stars||0)-(a.film.stars||0);
       return (sort!=='title'&&b.events[0].occurred_at.localeCompare(a.events[0].occurred_at))||a.title.localeCompare(b.title);
     });
-    const list=title?matches[0]?.events||[]:matches;
+    // Search can fold script variants, but two distinct People cards must
+    // each open their own timeline. Keep the folded fallback for lookups.
+    const personKey=title&&category==='person'&&normalize(title);
+    const exact=personKey?matches.find(group=>normalize(group.title)===personKey):undefined;
+    const list=title?(exact||matches[0])?.events||[]:matches;
     const items=[];
     let bytes=0;
     for(const item of list.slice(offset,offset+limit)){
       const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{}),...(item.match_kind?{match_kind:item.match_kind}:{})};
+      if(actor==='owner'&&!title&&data.contact){
+        const latest=item.events.find(event=>event.record_id);
+        if(latest)data.latest_observation=project(latest);
+      }
       bytes+=Buffer.byteLength(json(data));
       if(actor!=='owner'&&items.length&&bytes>22000)break;
       items.push(data);
+    }
+    // Only resolve the visible page, after grouping and pagination. Reuse the
+    // Library's exact UTF-16 spans and exclusions without expanding tool access.
+    const people=items.map(item=>item.latest_observation||item).filter(item=>item.legacy_id&&item.category==='person');
+    if(actor==='owner'&&people.length){
+      const ids=people.map(item=>item.id);
+      const rows=this.library.entryRows(user,['e.id IN ('+ids.map(()=>'?').join(',')+')'],ids,ids.length);
+      const byID=new Map(rows.map(row=>[row.id,row]));
+      for(const item of people){
+        const row=byID.get(item.id);
+        if(row)Object.assign(item,this.library.entryView(row));
+      }
     }
     return {items,total:list.length,next_offset:offset+items.length<list.length?offset+items.length:null,
       ...(category==='film'?(title?{film:matches[0]?.film}:{film_counts:filmCounts}):{}),

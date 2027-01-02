@@ -147,9 +147,8 @@ export class ContactCards {
     const aliasSafe=!!(identity.alias&&aliasKey&&aliasKey!==canonicalKey&&
       surfaces.get(aliasKey)?.size===1&&surfaces.get(aliasKey)?.has(canonicalKey));
     const terms=[...new Set([base,aliasSafe?identity.alias:''].map(value=>String(value||'').trim()).filter(Boolean))].slice(0,2);
-    const linked=new Set(this.db.prepare(`SELECT DISTINCT record_id FROM collection_events
-      WHERE user_id=? AND category='person' AND title_key=? AND record_id IS NOT NULL`)
-      .all(user,libraryNameKey(identity.title)).map(row=>row.record_id));
+    const linked=new Map(this.library.collections.personSources(user,identity.title)
+      .map(row=>[row.record_id,row.version]));
     const seen=new Set(),mentions=new Map();
     for(const term of terms){
       let found;
@@ -159,7 +158,7 @@ export class ContactCards {
         const recordId=item?.ref?.record_id;
         if(!recordId)continue;
         if(!mentions.has(recordId))mentions.set(recordId,item);
-        if(linked.has(recordId)||seen.has(recordId))continue;
+        if(linked.get(recordId)===item.ref.version||seen.has(recordId))continue;
         seen.add(recordId);
         result.items.push({ref:item.ref,preview:item.preview||'',truncated:item.text_truncated===true,
           captured_at:item.captured_at,match_term:term,via_alias:term===identity.alias});
@@ -230,9 +229,8 @@ export class ContactCards {
       const record=this.library.currentRecord(user,data.record_id);
       if(record.version!==data.version)fail(409,'contact_changed','Open the latest note before adding it.');
       if(!record.text.includes(data.quote))fail(400,'invalid_contact','Quote an exact excerpt of the saved note.');
-      const existing=this.db.prepare(`SELECT id,revision FROM collection_events
-        WHERE user_id=? AND category='person' AND title_key=? AND record_id=? AND version=? ORDER BY rowid LIMIT 1`)
-        .get(user,libraryNameKey(identity.title),data.record_id,data.version);
+      const existing=this.library.collections.personSources(user,identity.title)
+        .find(row=>row.record_id===data.record_id&&row.version===data.version);
       if(existing)return {id:existing.id,revision:existing.revision,category:'person',already:true};
       const type=this.library.collections.types(user).find(value=>value.id==='person');
       const field=type?.fields.find(value=>value.key==='observation'&&value.type==='text')

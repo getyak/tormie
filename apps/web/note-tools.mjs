@@ -5,12 +5,12 @@ import {noteFormattingTools} from './writing-editor.mjs';
 
 // The flex item already excludes Save, the count and (during edits) Cancel.
 // Move the original buttons so their selection, permissions and handlers survive.
-function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools}){
+function fitNoteTools({tools,formatToggle,mediaTools,more,summary,panel,captionTools,positionTools,positionFormatPanel}){
  const overflow=document.createElement('div');
  overflow.className='capture-overflow-tools';
  panel.prepend(overflow);
  const place=tools.querySelector('.capture-location-tool');
- let formats=[],media=[];
+ let media=[];
  function layout(){
   const width=tools.getBoundingClientRect().width;
   if(!width||mediaTools.querySelector('[data-active]'))return;
@@ -18,15 +18,10 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   const size=parseFloat(style.getPropertyValue('--note-tool-size'));
   if(!size)return;
   const gap=parseFloat(style.columnGap);
-  const separator=parseFloat(style.getPropertyValue('--note-tool-divider'));
-  const visibleFormats=formats.filter(button=>!button.hidden);
+  // Only the Aa button takes a slot. Its palette owns the format commands.
   const [files,mic,...extra]=media;
-  const priority=[mic,files,...visibleFormats,...extra,place].filter(Boolean);
-  const capacity=space=>Math.floor((space+gap)/(size+gap));
-  // Files, microphone and More fit together without the formatting divider.
-  const slots=mic&&visibleFormats.length
-   ?Math.max(capacity(width-separator),Math.min(3,capacity(width)))
-   :capacity(width);
+  const priority=[mic,files,formatToggle,...extra,place].filter(Boolean);
+  const slots=Math.floor((width+gap)/(size+gap));
   const hasOptions=captionTools.childElementCount>0;
   const folded=slots<priority.length+Number(hasOptions);
   const visible=new Set(priority.slice(0,folded?Math.max(1,slots-1):priority.length));
@@ -42,7 +37,8 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
     }
    }
   }
-  distribute(formatting,formats);
+  if(!visible.has(formatToggle))hidden.push(formatToggle);
+  else if(formatToggle.parentNode!==tools)tools.prepend(formatToggle);
   distribute(mediaTools,media);
   if(place)distribute(tools,[place]);
   hidden.forEach((button,index)=>{
@@ -70,18 +66,17 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
    (inMenu?active:summary).focus({preventScroll:true});
   }
   if(more.open)positionTools();
+  positionFormatPanel();
   // Ignore the moves above. Media renders replace their buttons as a group.
   changes.takeRecords();
  }
  const changes=new MutationObserver(records=>{
-  if(records.some(r=>r.type==='childList'&&r.target===formatting))formats=[...formatting.children];
   if(records.some(r=>r.type==='childList'&&r.target===mediaTools)){
    for(const node of media)if(node.parentNode===overflow)node.remove();
    media=[...mediaTools.children];
   }
   layout();
  });
- changes.observe(formatting,{childList:true});
  changes.observe(mediaTools,{childList:true});
  changes.observe(captionTools,{childList:true});
  changes.observe(tools,{subtree:true,attributes:true,attributeFilter:['hidden']});
@@ -112,10 +107,56 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  const moreEvents=new AbortController();
  let moreObserver,placePicker;
  formatting.className='capture-format-tools';
+ formatting.id='capture-format-tools-'+inputID;
  formatting.setAttribute('role','group');
  formatting.dataset.interfaceLabel='capture.formattingLabel';
  formatting.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
- if(!compactMac)tools.append(formatting,mediaTools);
+ const formatToggle=document.createElement('button');
+ const formatAnchor=()=>formatToggle.parentNode===tools?formatToggle:summary;
+ formatToggle.type='button';
+ formatToggle.className='icon-button capture-format-toggle';
+ formatToggle.dataset.interfaceLabel='capture.formattingLabel';
+ formatToggle.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
+ formatToggle.title=activeTranslator()('capture.formattingLabel');
+ formatToggle.textContent='Aa';
+ formatToggle.setAttribute('aria-expanded','false');
+ formatToggle.setAttribute('aria-controls',formatting.id);
+ let formatPanel=null;
+ if(!compactMac){
+  // Keep the first frame quiet: plain writing, voice and save are visible;
+  // formatting opens on request from the Aa control in a compact popover.
+  formatPanel=document.createElement('div');
+  formatPanel.className='capture-format-panel';
+  formatPanel.popover='manual';
+  formatPanel.append(formatting);
+  const closeFormatPanel=()=>{
+   if(formatPanel.matches(':popover-open'))formatPanel.hidePopover();
+  };
+  formatToggle.onclick=()=>{
+   const opening=!formatPanel.matches(':popover-open');
+   if(opening){more.open=false;formatPanel.showPopover();positionFormatPanel();}
+   else formatPanel.hidePopover();
+   formatToggle.setAttribute('aria-expanded',String(opening));
+   formatToggle.classList.toggle('is-active',opening);
+  };
+  formatPanel.addEventListener('beforetoggle',event=>{
+   if(event.newState==='closed'){
+    formatToggle.setAttribute('aria-expanded','false');
+    formatToggle.classList.remove('is-active');
+    if(formatting.contains(document.activeElement))formatAnchor().focus({preventScroll:true});
+   }
+  });
+  document.addEventListener('pointerdown',event=>{
+   if(formatPanel.matches(':popover-open')&&!formatPanel.contains(event.target)&&!formatToggle.contains(event.target))closeFormatPanel();
+  },{capture:true,signal:moreEvents.signal});
+  document.addEventListener('keydown',event=>{
+   if(!formatPanel.matches(':popover-open')||event.defaultPrevented||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+   event.preventDefault();event.stopPropagation();closeFormatPanel();formatAnchor().focus({preventScroll:true});
+  },{capture:true,signal:moreEvents.signal});
+  window.addEventListener('resize',()=>positionFormatPanel(),{signal:moreEvents.signal});
+  document.addEventListener('scroll',event=>{if(!formatPanel.contains(event.target))positionFormatPanel();},{capture:true,signal:moreEvents.signal});
+  tools.append(formatToggle,formatPanel,mediaTools);
+ }else tools.append(formatting,mediaTools);
  tools.addEventListener('keydown',event=>{
   if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
   const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>!button.closest('[inert]')&&button.getClientRects().length);
@@ -205,6 +246,15 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   panel.style.left=Math.max(left,Math.min(x,right-box.width))+'px';
   panel.style.top=Math.max(top,Math.min(y,bottom-panel.getBoundingClientRect().height))+'px';
  }
+ function positionFormatPanel(){
+  if(!formatPanel?.matches(':popover-open'))return;
+  const margin=8,toggle=formatAnchor().getBoundingClientRect(),box=formatPanel.getBoundingClientRect();
+  const left=Math.max(margin,Math.min(toggle.left,innerWidth-margin-box.width));
+  // Prefer below the toolbar so the palette never covers the text being edited.
+  let top=toggle.bottom+6;
+  if(top+box.height>innerHeight-margin)top=toggle.top-box.height-6;
+  formatPanel.style.left=left+'px';formatPanel.style.top=Math.max(margin,Math.min(top,innerHeight-margin-box.height))+'px';
+ }
  function syncTools(){
   if(!more.isConnected)return;
   if(more.open){
@@ -247,14 +297,14 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
    openExternal:host.openExternal,canChange:canChangePlace,onChange:onPlaceChange});
  }
 
- const stopLayout=!compactMac&&fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools});
+ const stopLayout=!compactMac&&fitNoteTools({tools,formatToggle,mediaTools,more,summary,panel,captionTools,positionTools,positionFormatPanel});
  return {formatting,placePicker,mediaTools,secondaryMedia,captionTools,
   onSecondaryRecording:()=>{more.open=false;},
   dispose(){if(stopLayout)stopLayout();placePicker?.dispose();moreEvents.abort();moreObserver?.disconnect();}
  };
 }
 
-const formatLabelKeys={'Add a tag':'desktop.addTag','Bold':'capture.bold','Bulleted list':'desktop.bulletedList','Numbered list':'desktop.numberedList','Code block':'desktop.codeBlock','Markdown source':'notes.markdown'};
+const formatLabelKeys={'Add a tag':'desktop.addTag','Bold':'capture.bold','Italic':'desktop.italic','Strikethrough':'desktop.strikethrough','Bulleted list':'desktop.bulletedList','Numbered list':'desktop.numberedList','Quote':'capture.quote','Code block':'desktop.codeBlock','Markdown source':'notes.markdown'};
 export function mountNoteFormatting(formatting,getEditor,{inline=false,iconButton=false,sourceToggle=false}={}){
  const tools=sourceToggle?[...noteFormattingTools,['Markdown source','markdown','source']]:noteFormattingTools;
  const tr=activeTranslator();
