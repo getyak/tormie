@@ -235,12 +235,12 @@ function replyFailure(run){
     case 'context_budget': case 'context_too_large': return tx('chat.failContext');
     case 'ai_queue_full': return tx('chat.failQueueFull');
     case 'ai_consent_required': case 'privacy_request_expired': return tx('chat.failConsent');
+    case 'capability_permission_changed': return tx('chat.failPermissionChanged');
     case 'restart_interrupted': return tx('chat.failRestart');
     case 'remote_agent_failed':
       if(run.error.message && run.error.message!=='The delegated Agent could not finish this task.')return run.error.message;
       return tx('chat.failRemoteAgent');
-    default: return tx('chat.failInterrupted')+
-      (typeof code==='string' && /^[a-z][a-z0-9_]{1,60}$/.test(code)?' ('+code+')':'');
+    default: return tx('chat.failInterrupted');
   }
 }
 

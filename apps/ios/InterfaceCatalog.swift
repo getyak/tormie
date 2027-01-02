@@ -500,6 +500,7 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchResultCount
   case notesSearchResultOne
   case notesSearchResultMore
+  case notesSearchResultMoreFull
   case notesRefineLabel
   case notesRefineAll
   case notesRefineAudio
@@ -1948,6 +1949,7 @@ enum InterfaceMessage: CaseIterable {
   case chatFailEmpty
   case chatFailEvidenceChanged
   case chatFailInterrupted
+  case chatFailPermissionChanged
   case chatFailNetwork
   case chatFailOutputLimit
   case chatFailQueueFull
@@ -6764,7 +6766,8 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
-    case .notesSearchResultMore: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
+    case .notesSearchResultMore: return ["Search “{query}” · {count}+","搜索“{query}” · {count} 条+","搜尋「{query}」 · {count} 則+","「{query}」の検索結果 · {count}+"]
+    case .notesSearchResultMoreFull: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
     case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
     case .notesRefineAll: return ["All","全部","全部","すべて"]
     case .notesRefineAudio: return ["With audio","有录音","有錄音","録音あり"]
@@ -8213,6 +8216,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatFailEmpty: return ["The model returned an empty reply. Your message is saved.","模型返回了空回复，消息已保存。","模型回傳了空白回覆，訊息已儲存。","モデルは空の返信を返しました。メッセージは保存されています。"]
     case .chatFailEvidenceChanged: return ["A source changed while the reply was being written. Review the sources before trying again.","回复生成期间有来源发生变化，请先检查来源再重试。","回覆產生期間有來源發生變化，請先檢查來源再重試。","返信の作成中に参照元が変更されました。再試行する前に参照元を確認してください。"]
     case .chatFailInterrupted: return ["Reply interrupted. Your message is saved.","回复已中断，消息已保存。","回覆已中斷，訊息已儲存。","返信が中断されました。メッセージは保存されています。"]
+    case .chatFailPermissionChanged: return ["Permission changed before this reply finished. Your message is saved; review access and ask again.","权限在回复完成前发生变化，消息已保存；请检查权限后重新提问。","權限在回覆完成前發生變化，訊息已儲存；請檢查權限後重新提問。","返信の完了前に権限が変わりました。メッセージは保存済みです。権限を確認して再度質問してください。"]
     case .chatFailNetwork: return ["Lost the connection to the model. Your message is saved.","与模型的连接中断，消息已保存。","與模型的連線中斷，訊息已儲存。","モデルとの接続が切れました。メッセージは保存されています。"]
     case .chatFailOutputLimit: return ["The reply exceeded the output limit. Try a narrower question.","回复超出输出上限，请缩小问题范围。","回覆超出輸出上限，請縮小問題範圍。","返信が出力上限を超えました。質問を絞ってください。"]
     case .chatFailQueueFull: return ["The reply queue is full. Try again later.","回复队列已满，请稍后再试。","回覆佇列已滿，請稍後再試。","返信キューがいっぱいです。後でもう一度お試しください。"]
