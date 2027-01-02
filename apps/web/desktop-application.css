@@ -1973,3 +1973,8 @@
 }
 :root :is(#app,#application).common-desktop-root .desktop-filter-bar { position:sticky; top:0; z-index:6; background:var(--mac-paper,#fff); padding:4px 0; }
 :is(#app,#application).common-desktop-root .records-list:has(.search-result-title) { row-gap:5px; }
+:root :is(#app,#application).common-desktop-root .card-menu > :is(button,[role=menuitem]) { min-height:44px; }
+:root :is(#app,#application).common-desktop-root:has(.capture-format-panel:popover-open) .record-scroll { margin-top:70px; }
+@media (max-width:480px) {
+  :root :is(#app,#application).common-desktop-root:has(.capture-format-panel:popover-open) .record-scroll { margin-top:112px; }
+}
