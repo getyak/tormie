@@ -239,7 +239,11 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
     traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
     '<p class="chat-trace-service">' + esc(item.service) + ' · ' + esc(item.tool) + '</p>' +
     '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
-    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+esc(say('chat.failToolUncertain'))+' <button type="button" class="text-button" data-retry-uncertain>'+esc(say('chat.retryTool'))+'</button></p>' : '');
+    (state === 'uncertain' ? (() => {
+      const sentence=say('chat.failToolUncertain');
+      const shown=typeof document!=='undefined'&&[...document.querySelectorAll('.chat-interruption')].some(node=>node.textContent.trim()===sentence);
+      return '<p class="chat-outcome-warning">'+(shown?'':esc(sentence)+' ')+'<button type="button" class="text-button" data-retry-uncertain>'+esc(say('chat.retryTool'))+'</button></p>';
+    })() : '');
 }
 
 // External events are separate from messages and record sources. No secrets or

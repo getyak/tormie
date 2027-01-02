@@ -1365,7 +1365,11 @@
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture:has(.capture-live-words:not([hidden])) {
   --editor-min-height: 1.75rem;
 }
-:root :is(#app,#application).common-desktop-root .mac-note-composer .capture-live-words { flex: none; margin-block: 7px 6px; }
+:root :is(#app,#application).common-desktop-root .mac-note-composer .capture-writing-row + .capture-live-words {
+  flex: none;
+  /* The document can collapse completely while dictating an empty note. */
+  margin-block: 8px 6px;
+}
 /* Keep transcription actions with the recording state, clear of the window controls. */
 :root :is(#app,#application).common-desktop-root .shell:not(.quick-note) .mac-note-composer .capture-speech-heading {
   flex-wrap: wrap;
