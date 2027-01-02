@@ -77,6 +77,16 @@
         "maxLength": 100,
         "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
       },
+      "media": {
+        "enum": [
+          "image",
+          "audio",
+          "video",
+          "file",
+          "attachment"
+        ],
+        "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
+      },
       "relative": {
         "type": "object",
         "description": "Calendar-relative captured_at window resolved in the stated IANA timezone (default UTC). Cannot combine with captured_at. last_7_days includes today and the prior 6 local days; last_30_days includes today and the prior 29; weeks start Monday; this_week is the full Monday-Sunday week.",
@@ -222,6 +232,16 @@
                 "type": "string",
                 "maxLength": 100,
                 "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+              },
+              "media": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "file",
+                  "attachment"
+                ],
+                "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
               },
               "relative": {
                 "type": "object",
@@ -398,7 +418,7 @@
     },
     {
       "command": "on-date",
-      "description": "Find captured, created or modified cards on inclusive calendar dates in an IANA timezone.",
+      "description": "Find captured, created or modified cards on inclusive calendar dates in an IANA timezone. Use filters.media for attached files.",
       "required_scopes": [
         "records:read"
       ],
@@ -501,6 +521,16 @@
                 "type": "string",
                 "maxLength": 100,
                 "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+              },
+              "media": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "file",
+                  "attachment"
+                ],
+                "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
               }
             },
             "additionalProperties": false
@@ -798,14 +828,14 @@
     },
     {
       "command": "stats",
-      "description": "Count current visible notes within the granted scope using metadata only. Originals and transcripts count once; Trash and historical versions are excluded. Returns no source text or record IDs.",
+      "description": "Count distinct visible notes using metadata only. For calendar trends, comparisons and extrema use group_by across the entire filtered interval in one call. count is the total. groups are nonempty buckets. No source text or record IDs.",
       "required_scopes": [
         "records:read"
       ],
       "effect": "read",
       "example": "tormie stats --input-stdin",
       "tool": "tormie_notes_stats",
-      "continuation": "Follow next_cursor with identical query, mode, filters and sort.",
+      "continuation": "Pass next_offset as offset with revision and unchanged arguments until next_offset is null.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -886,9 +916,97 @@
                 "type": "string",
                 "maxLength": 100,
                 "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+              },
+              "media": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "file",
+                  "attachment"
+                ],
+                "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
+              },
+              "relative": {
+                "type": "object",
+                "description": "Calendar-relative captured_at window resolved in the stated IANA timezone (default UTC). Cannot combine with captured_at. last_7_days includes today and the prior 6 local days; last_30_days includes today and the prior 29; weeks start Monday; this_week is the full Monday-Sunday week.",
+                "properties": {
+                  "range": {
+                    "enum": [
+                      "today",
+                      "yesterday",
+                      "last_7_days",
+                      "last_30_days",
+                      "this_week",
+                      "last_week",
+                      "this_month",
+                      "last_month",
+                      "this_year",
+                      "last_year"
+                    ]
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "range"
+                ],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
+          },
+          "group_by": {
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "quarter",
+              "year",
+              "weekday",
+              "kind"
+            ],
+            "description": "Local calendar units. Weeks start Monday. Weekday is ISO 1 (Mon) to 7 (Sun)."
+          },
+          "field": {
+            "enum": [
+              "captured_at",
+              "created_at",
+              "updated_at"
+            ],
+            "description": "Date to group by. Defaults to captured_at."
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+          },
+          "order_by": {
+            "enum": [
+              "count_desc",
+              "count_asc",
+              "key_asc",
+              "key_desc"
+            ],
+            "description": "Default count_desc. Equal counts sort by key."
+          },
+          "top": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Keep the first N groups, including count ties by default. Omit for all."
+          },
+          "include_ties": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 64
           },
           "agent": {
             "type": "string",
@@ -989,6 +1107,16 @@
                 "type": "string",
                 "maxLength": 100,
                 "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+              },
+              "media": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "file",
+                  "attachment"
+                ],
+                "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
               },
               "relative": {
                 "type": "object",
@@ -1248,6 +1376,16 @@
                 "type": "string",
                 "maxLength": 100,
                 "description": "IANA timezone for interpreting/reporting calendar dates; absolute bounds retain their own offset."
+              },
+              "media": {
+                "enum": [
+                  "image",
+                  "audio",
+                  "video",
+                  "file",
+                  "attachment"
+                ],
+                "description": "Require an actual attachment, including on mixed text notes. Omit query for media-only browsing."
               },
               "relative": {
                 "type": "object",

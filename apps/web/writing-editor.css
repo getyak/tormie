@@ -180,6 +180,14 @@
 }
 .capture-live .vditor-reset ul > li:not(.vditor-task)::marker { content: "- "; color: var(--writing-ink, #34483c); }
 .capture-live .vditor-reset ol > li::marker { color: var(--writing-ink, #34483c); font-variant-numeric: tabular-nums; }
+/* WebKit draws the caret at the top of a childless list item. Keep the
+   native caret and the full row height, with the extra leading as padding. */
+@supports (-webkit-nbsp-mode: space) {
+  .capture-live .vditor-ir .vditor-reset li:empty {
+    line-height: 1.3;
+    padding-block: calc((var(--writing-leading) * 1em - 1lh) / 2);
+  }
+}
 /* WebKit can align the list marker below the text when a hidden Markdown
    delimiter opens the line. Give it a baseline without adding editable text. */
 .capture-live .vditor-reset li:has(> span.vditor-ir__node:first-child)::before {

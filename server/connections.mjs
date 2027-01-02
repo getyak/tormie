@@ -1,4 +1,5 @@
 import {recoverRead,replayableMCP,singleFlight,transientError} from '../packages/capabilities/connection-recovery.mjs';
+import {ToolAttempt,replayableRead,withReadRecovery} from './tool-recovery.mjs';
 import {requiresSingleApproval} from '../packages/capabilities/action-operation.mjs';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
@@ -66,6 +67,15 @@ function documentRead(keys,tool,args={}){
   (typeof value==='string'||tool.name==='ask_wiki_question'&&k==='repoName'&&Array.isArray(value)&&value.every(v=>typeof v==='string')));
 }
 
+// A catalog may supply its own audited contract for an unannotated tool.
+// The automatic grant and the transport must agree about that exact shape.
+function catalogRead(row,tool,args){
+ return documentRead(publicOperations(row)?.get(tool.name),tool,args);
+}
+function readContract(row,tool,args){
+ return replayableRead(row,tool,args) || catalogRead(row,tool,args);
+}
+
 function presetInitialAccess(preset){
  if(!preset)return null;
  if(isGooglePreset(preset.id))return 'google-tools';
@@ -78,8 +88,7 @@ function presetInitialAccess(preset){
 function presetReview(row,agent,tool,args){
  if(isGooglePreset(row.preset_id)||officialLinear(row)||officialFishAudio(row))return presetConfirmation(row,tool,args);
  if(agent!=='tormie')return false;
- const keys=publicOperations(row)?.get(tool?.name);
- if(keys)return !documentRead(keys,tool,args);
+ if(publicOperations(row)?.has(tool?.name))return !catalogRead(row,tool,args);
  if(!officialNotion(row))return false;
  // Never reuse permission for a mutation or an expanded page read.
  return tool?.annotations?.readOnlyHint!==true||pageReadKeys.has(tool.name)&&!ordinaryPageRead(tool,args);
@@ -195,18 +204,33 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
  }
  const nango=createNangoConnections({store,broker,encryptionKey,seal,unseal,persist,update,accountOwned,view,requireSession,serviceOrigin,discover});
  async function withClient(row,session,origin,work,{code,allowAuthorization=true,invocation=false,reviewedTool,signal:callerSignal,onConfirmed,checkContext}={}) {
-  if(operations.has(row.id))fail(409,'connection_busy','This connection is already processing a request.');stillActive(row,session);
-  const selectedNetwork=networkFor(row);const controller=new AbortController();const signal=callerSignal?AbortSignal.any([controller.signal,callerSignal]):controller.signal;signal.throwIfAborted();operations.set(row.id,controller);let deadline=setTimeout(()=>controller.abort(),network.timeout);deadline.unref();let expires=Date.now()+network.timeout,temporary=false;let callPhase=false;const activeFetch=()=>callPhase?selectedNetwork.fetchCall:selectedNetwork.fetch;
+  const attempt=new ToolAttempt(!!reviewedTool);
+  if(operations.has(row.id)){
+   if(invocation)throw attempt.interrupted();
+   fail(409,'connection_busy','This connection is already processing a request.');
+  }
+  stillActive(row,session);
+  const selectedNetwork=networkFor(row);const controller=new AbortController();const signal=callerSignal?AbortSignal.any([controller.signal,callerSignal]):controller.signal;signal.throwIfAborted();operations.set(row.id,controller);let deadline=setTimeout(()=>controller.abort(),network.timeout);deadline.unref();let expires=Date.now()+network.timeout,temporary=false;let callPhase=false;const activeFetch=async(url,init)=>{
+   // Count handoffs to the endpoint, not SDK initialization, credential
+   // lookups, or time spent waiting for an approval.
+   // An OAuth challenge can add its own HTTP POSTs while a call is active.
+   // Count only the JSON-RPC operation, never the token exchange.
+   const operation=callPhase && init.method==='POST' &&
+    !new Headers(init.headers).get('content-type')?.startsWith('application/x-www-form-urlencoded');
+   if(operation)attempt.dispatch();
+   const response=await (callPhase?selectedNetwork.fetchCall:selectedNetwork.fetch)(url,init);
+   return !callPhase||operation ? attempt.response(response) : response;
+  };
   const credentials=unseal(row);const secretHistory=credentialsSecrets(credentials);if(code)secretHistory.push(code);let oauth;
   const transport=new StreamableHTTPClientTransport(new URL(row.url),{...(row.auth_type==='oauth'&&!credentials.nango?{authProvider:(oauth=createProvider(row,session,origin,credentials,allowAuthorization,secretHistory)).provider}:{}),requestInit:{redirect:'manual',...(row.auth_type==='bearer'?{headers:{Authorization:'Bearer '+credentials.bearer}}:{})},redirectPolicy:'follow',reconnectionOptions:{maxRetries:0,initialReconnectionDelay:1000,maxReconnectionDelay:1000,reconnectionDelayGrowFactor:1},fetch:async(url,init)=>{
    const check=()=>{stillActive(row,session);checkContext?.();};
    const request={...init,signal:AbortSignal.any([signal,...(init?.signal?[init.signal]:[])])};
    const send=async()=>{
     check();
-    if(!credentials.nango)return activeFetch()(url,request);
+    if(!credentials.nango)return activeFetch(url,request);
     if(!broker||!credentials.nango.remote)fail(401,'authorization_required',problem.authorization_required);
     await selectedNetwork.validate(url,{endpoint:true});
-    return broker.authorizedFetch({...credentials.nango.binding,remote:credentials.nango.remote},url,request,activeFetch(),{check,onCredential:token=>secretHistory.push(token)});
+    return broker.authorizedFetch({...credentials.nango.binding,remote:credentials.nango.remote},url,request,activeFetch,{check,onCredential:token=>secretHistory.push(token)});
    };
    const safe=replayableMCP(request,callPhase?reviewedTool:null);
    try{
@@ -221,18 +245,22 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
     return response;
    }catch(error){if(transientError(error))temporary=true;throw error;}
   }});
-  const client=new Client({name:'tormie-connections',version:'1.0.0'},{capabilities:{}});client.onerror=()=>{};let startedWork=false;
-  try {if(code)await transport.finishAuth(code);await client.connect(transport,{timeout:network.timeout,signal});stillActive(row,session);startedWork=true;if(invocation){callPhase=true;expires=Date.now()+selectedNetwork.callTimeout;clearTimeout(deadline);deadline=setTimeout(()=>controller.abort(),selectedNetwork.callTimeout);deadline.unref();}const value=await work(client,credentials,signal,secretHistory);onConfirmed?.(value);stillActive(row,session);return value;}
-  catch(error){if(error instanceof Fault&&['connection_disconnected','session_expired','connection_disabled','connection_approval_required','connection_tool_changed'].includes(error.code))throw error;const authorization=!!oauth?.authorizationURL;const status=authorization||error instanceof UnauthorizedError||[401,403].includes(error.code)||error.code==='authorization_required'?'authorization_required':'unavailable';stillActive(row,session);const uncertain=invocation&&startedWork;
+  const client=new Client({name:'tormie-connections',version:'1.0.0'},{capabilities:{}});client.onerror=()=>{};
+  try {if(code)await transport.finishAuth(code);await client.connect(transport,{timeout:network.timeout,signal});stillActive(row,session);if(invocation){callPhase=true;expires=Date.now()+selectedNetwork.callTimeout;clearTimeout(deadline);deadline=setTimeout(()=>controller.abort(),selectedNetwork.callTimeout);deadline.unref();}const value=await work(client,credentials,signal,secretHistory);onConfirmed?.(value);stillActive(row,session);return value;}
+  catch(error){if(error instanceof Fault&&['connection_disconnected','session_expired','connection_disabled','connection_approval_required','connection_tool_changed'].includes(error.code))throw error;const authorization=!!oauth?.authorizationURL;const status=authorization||error instanceof UnauthorizedError||[401,403].includes(error.code)||error.code==='authorization_required'?'authorization_required':'unavailable';stillActive(row,session);const uncertain=invocation&&attempt.attempts>0&&!reviewedTool;
    if(callerSignal?.aborted)throw error;
    if(!authorization&&status==='unavailable'&&row.status==='connected'&&(temporary||signal.aborted)){
     // Preserve a previously verified catalog and its exact grants through a
     // transient outage. The next invocation still initializes a fresh client.
     update(row,{error:'The last request was interrupted. The next request will check the service again.'});
-    if(uncertain&&!reviewedTool)fail(502,'connection_call_uncertain','The tool call may have reached the service. Inspect its external outcome before approving another call.');
+    if(invocation)throw attempt.interrupted(error,signal.aborted);
     fail(503,'connection_temporarily_unavailable','The service is temporarily unavailable. Try again shortly.');
    }
-   const message=uncertain?'The tool call may have reached the service. Inspect its external outcome before approving another call.':problem[status];update(row,{status,tools:'[]',error:message});if(authorization)return {connection:view(owned(row.user_id,row.agent_id,row.id)),authorization_url:oauth.authorizationURL};fail(502,uncertain?'connection_call_uncertain':'connection_failed',message);}
+   const message=uncertain?'The tool call may have reached the service. Inspect its external outcome before approving another call.':problem[status];
+   update(row,{status,tools:'[]',error:message});
+   if(authorization)return {connection:view(owned(row.user_id,row.agent_id,row.id)),authorization_url:oauth.authorizationURL};
+   if(invocation)throw attempt.interrupted(error,false,status);
+   fail(502,'connection_failed',message);}
   finally {clearTimeout(deadline);controller.abort();await client.close().catch(()=>{});await transport.close().catch(()=>{});operations.delete(row.id);}
  }
  // An interrupted provider handshake must not leave a permanent spinner.
@@ -295,7 +323,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
    if(google)return tool.annotations?.readOnlyHint===true&&!requiresSingleApproval(tool);
    if(linear)return linearRead(tool);
    if(fish)return fishAudioRead(tool);
-   return notion?ordinaryPageRead(tool):documentRead(docs.get(tool.name),tool);
+   return notion?ordinaryPageRead(tool):catalogRead(row,tool);
   }).map(t=>t.name);
   store.db.prepare('INSERT INTO connection_grants(connection_id,user_id,agent_id,enabled,tools,auto_approved_tools,revision,legacy_full) VALUES(?,?,?,1,?,?,0,0)')
    .run(row.id,row.user_id,'tormie',JSON.stringify(names),JSON.stringify(automatic));
@@ -373,7 +401,13 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   if(require_auto_approved&&(requiresSingleApproval(tool)||presetReview(row,agent,tool,args)))fail(409,'connection_approval_required','Review this action before continuing.');
   if((expected_generation!==undefined&&row.generation!==expected_generation)||(expected_schema_hash!==undefined&&toolIdentity(row,tool).schema_hash!==expected_schema_hash))fail(409,'connection_tool_changed','The tool changed. Search and review it again.');
   if(!args||typeof args!=='object'||Array.isArray(args)||Buffer.byteLength(JSON.stringify(args))>32768)fail(400,'invalid_connection_arguments','Provide bounded tool arguments.');
-  const checkGrant=()=>{check_context?.();if(capabilities&&!capabilities.allowsTool(user,agent,row.id,name,toolIdentity(row,tool).schema_hash))fail(409,'connection_tool_changed','The selected tool schema changed. Review workspace access again.');const live=grant(user,agent,row.id);if(!live||!live.enabled||live.revision!==g.revision||!(legacyFull(row,live,agent)||grantNames(live).includes(name)))fail(409,'connection_approval_required','The tool grant changed. Review again.');const current=stillActive(row,session);if(require_auto_approved&&!JSON.parse(live.auto_approved_tools).includes(name))fail(409,'connection_approval_required','The automatic tool grant changed. Review this call again.');const currentTool=JSON.parse(current.tools).find(tool=>tool.name===name&&usableTool(tool,row));if(!currentTool||toolIdentity(current,currentTool).schema_hash!==toolIdentity(row,tool).schema_hash)fail(409,'connection_tool_changed','The tool changed. Search and review it again.');};checkGrant();
+  const read=readContract(row,tool,args);
+  const checkGrant=()=>{check_context?.();if(capabilities&&!capabilities.allowsTool(user,agent,row.id,name,toolIdentity(row,tool).schema_hash))fail(409,'connection_tool_changed','The selected tool schema changed. Review workspace access again.');const live=grant(user,agent,row.id);if(!live||!live.enabled||live.revision!==g.revision||!(legacyFull(row,live,agent)||grantNames(live).includes(name)))fail(409,'connection_approval_required','The tool grant changed. Review again.');const current=stillActive(row,session);if(require_auto_approved&&!JSON.parse(live.auto_approved_tools).includes(name))fail(409,'connection_approval_required','The automatic tool grant changed. Review this call again.');const currentTool=JSON.parse(current.tools).find(tool=>tool.name===name&&usableTool(tool,row));if(!currentTool||readContract(current,currentTool,args)!==read||toolIdentity(current,currentTool).schema_hash!==toolIdentity(row,tool).schema_hash)fail(409,'connection_tool_changed','The tool changed. Search and review it again.');};checkGrant();
+  const adapterCall=call=>withReadRecovery(call,{
+   read:googleServices.get(row.preset_id)?.tools.find(t=>t.name===name)?.annotations?.readOnlyHint===true,
+   availability:()=>stillActive(row,session).status,
+   signal,fetchImpl,
+  });
   if(row.preset_id==='gmail'){
    serviceOrigin(origin);const credentials=unseal(row);let receiptCheck=()=>{};if(name==='gmail_send_message'){
     if(require_auto_approved||!reviewed_call||typeof reviewed_call!=='object')fail(403,'connection_approval_required','Review and confirm this exact email before sending.');
@@ -385,18 +419,17 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
     const claimed=store.db.prepare('INSERT OR IGNORE INTO connection_dispatch_claims(receipt,created_at) VALUES(?,?)').run(receipt,stamp());if(!claimed.changes)fail(409,'connection_call_already_sent','This reviewed email was already submitted. Inspect Gmail before another send.');
    }
    if(name==='gmail_create_draft'){gmailReview(args);const idempotency=requestKey({headers:{'idempotency-key':key}}),input={name,arguments:args};if(priorRequest(user,agent,'call:'+row.id,idempotency,input))fail(409,'connection_call_already_sent','This draft was already submitted. Inspect Gmail before another draft.');signal?.throwIfAborted();checkGrant();remember({...row,agent_id:agent},'call:'+row.id,idempotency,input);}
-   checkGrant();const result=await gmailCall({config,credentials,onDelay:reportDelay(row),refreshOnce:refreshFor(row,session),reauthorize:()=>requireGoogleLogin(row,session),persist:next=>persist(row,next,session),name,arguments:args,fetchImpl,signal,check:()=>{checkGrant();receiptCheck();},...(typeof on_confirmed==='function'?{on_confirmed:value=>on_confirmed(scrub(value,credentialsSecrets(credentials)))}:{})});checkGrant();return scrub(result,credentialsSecrets(credentials));
+   checkGrant();const result=await adapterCall(fetchImpl=>gmailCall({config,credentials,onDelay:reportDelay(row),refreshOnce:refreshFor(row,session),reauthorize:()=>requireGoogleLogin(row,session),persist:next=>persist(row,next,session),name,arguments:args,fetchImpl,signal,check:()=>{checkGrant();receiptCheck();},...(typeof on_confirmed==='function'?{on_confirmed:value=>on_confirmed(scrub(value,credentialsSecrets(credentials)))}:{})}));checkGrant();return scrub(result,credentialsSecrets(credentials));
   }
   const idempotency=requestKey({headers:{'idempotency-key':key}});const input={name,arguments:args};if(priorRequest(user,agent,'call:'+row.id,idempotency,input))fail(409,'connection_call_already_sent','This tool call was already submitted. Inspect its external outcome before another call.');
   signal?.throwIfAborted();remember({...row,agent_id:agent},'call:'+row.id,idempotency,input);
   if(isGooglePreset(row.preset_id)){
    serviceOrigin(origin);const credentials=unseal(row);
-   const result=await workspaceCall({preset:row.preset_id,config,credentials,onDelay:reportDelay(row),refreshOnce:refreshFor(row,session),reauthorize:()=>requireGoogleLogin(row,session),persist:next=>persist(row,next,session),name,
-    arguments:args,fetchImpl,signal,check:checkGrant,on_confirmed:value=>on_confirmed?.(scrub(value,credentialsSecrets(credentials)))});
+   const result=await adapterCall(fetchImpl=>workspaceCall({preset:row.preset_id,config,credentials,onDelay:reportDelay(row),refreshOnce:refreshFor(row,session),reauthorize:()=>requireGoogleLogin(row,session),persist:next=>persist(row,next,session),name,
+    arguments:args,fetchImpl,signal,check:checkGrant,on_confirmed:value=>on_confirmed?.(scrub(value,credentialsSecrets(credentials)))}));
    checkGrant();return scrub(result,credentialsSecrets(credentials));
   }
-  const reviewedTool=resourceOperation(name)||(officialLinear(row)&&linearRead(tool,args))||
-   (officialNotion(row)&&ordinaryPageRead(tool,args))||documentRead(publicOperations(row)?.get(name),tool,args)?name:null;
+  const reviewedTool=read?name:null;
   const confirmedResult=await withClient(row,session,origin,async(client,credentials,signal,secretHistory)=>{checkGrant();const operation=resourceOperation(name),options={timeout:network.callTimeout,signal};
    const value=operation?await fetchResource(client,operation,args,options):await client.callTool({name,arguments:args},undefined,options);
    const cleaned=scrub(value,[...secretHistory,...credentialsSecrets(credentials)]);

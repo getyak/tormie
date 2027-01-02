@@ -95,6 +95,38 @@ test('date paging uses short handles, supports next and never exposes raw cursor
   }
 });
 
+test('a search page keeps its own sort when omitted without weakening cursor validation', async t => {
+  const f = fixture(t);
+  const ids = seedDateNotes(f, 4);
+  grant(f);
+  const { runtime, call, signal } = runtimeFor(f);
+  await discover(runtime, call, signal);
+  const search = async args => {
+    await runtime.accept(call('tormie_notes_search', args), '', signal);
+    return runtime.state.requests.at(-1);
+  };
+  const filters = { captured_at: { gte: '2025-12-24T00:00:00.000Z', lt: '2025-12-25T00:00:00.000Z' } };
+  const first = await search({ filters, sort: 'captured_asc', limit: 1 });
+  assert.equal(first.result.items[0].ref.record_id, ids[0]);
+  const cursor = first.result.next_cursor;
+  await search({ filters, sort: 'captured_desc', limit: 1 });
+  const second = await search({ filters, cursor, limit: 1 });
+  assert.equal(second.status, 'complete');
+  assert.equal(second.result.query_info.sort, 'captured_asc');
+  assert.equal(second.result.items[0].ref.record_id, ids[1]);
+  assert.deepEqual(second.arguments, { filters, cursor, limit: 1 });
+  const last = await search({ filters, cursor: second.result.next_cursor, limit: 2 });
+  assert.deepEqual(last.result.items.map(item => item.ref.record_id), ids.slice(2));
+  assert.equal(last.result.next_cursor, null);
+  for (const changed of [{ filters, sort: 'captured_desc' }, {}, { filters, query: 'Christmas' }]) {
+    const failed = await search({ ...changed, cursor, limit: 1 });
+    assert.equal(failed.result.error.code, 'invalid_card_cursor');
+  }
+  f.store.createRecord(f.user.id, { text: 'Synthetic new revision.' }, 'changed-library');
+  const stale = await search({ filters, cursor, limit: 1 });
+  assert.equal(stale.result.error.code, 'invalid_card_cursor');
+});
+
 test('a corrupted real cursor returns corrective guidance and repeated identical calls are called out', async t => {
   const f = fixture(t);
   seedDateNotes(f, 4);

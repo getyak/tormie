@@ -53,6 +53,7 @@ function prefix(value,budget){let result='',used=0;for(const char of value){cons
 export function prepareGroundedReply({store,user,input,text,cardTools,connectionManagement}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
+ const mediaMatches=new Map();
  // Permission dependencies survive across turns, including candidates from old searches.
  // Validate them, but only re-use inspected history that this answer cites explicitly.
  const history=quotedRefs(input.context_sources||[]).concat(quotedRefs(input.history_sources||[]));
@@ -93,6 +94,17 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   if(request.tool.startsWith('tormie_notes_word_') || input.note_research && candidates.has(request.tool) && !inline)continue;
   const current=request.tool==='tormie_notes_read'||inline
    ? inspectedPassages(request.tool,request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
+  // A media filter proves attachment membership even if a long note was
+  // truncated. It never proves its text was read or its pixels interpreted.
+  const media=request.arguments?.filters?.media;
+  if(!input.note_research && ['image','audio','video','file','attachment'].includes(media) &&
+      ['tormie_notes_search','tormie_notes_list','tormie_notes_on_date'].includes(request.tool)){
+   for(const {ref,metadata} of request.result?.items||[]){
+    if(!ref?.source_hash || !metadata?.attachment_count)continue;
+    mediaMatches.set(key(ref),{media,hash:ref.source_hash});
+    if(inline)current.push({...ref,quote:''});
+   }
+  }
   refs.push(...current);currentSources+=current.length;
  }
  const chosenEditSource = input.note_edit_target_admitted === true
@@ -139,7 +151,9 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  for(const ref of unique.values()){
   const checked=store.validateSources(user,[ref],{includeInspectedRange:true})[0];
   if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected note version could not be verified.');
-  if(visible.has(key(ref)))validated.push({...checked,quote:ref.quote});
+  const match=mediaMatches.get(key(ref));
+  if(visible.has(key(ref)))validated.push({...checked,quote:ref.quote,
+    ...(match?.hash===checked.source_hash && checked.assets?.length ? {matched_media:match.media} : {})});
  }
  // Prioritize prose, then visible passages, inside the existing source window.
  const shown=new Set(Object.values(input.answer_view?.refs??{}));

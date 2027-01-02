@@ -43,7 +43,7 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
  await page.locator('.inline-edit-footer').waitFor();
  // A wider fallback font on Linux used to push Files into the overflow menu.
  await page.addStyleTag({content:'@media (width: 321px) { .inline-edit-actions button { font: 15px monospace !important; } }'});
- for(const width of [1280,712,375,320,321,390,820,1280]){
+ for(const width of [1280,712,375,320,321,360,390,414,820,1280]){
   await page.setViewportSize({width,height:800});
   await page.waitForFunction(()=>document.querySelector('.shell').getAnimations().every(a=>a.playState!=='running'));
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -51,8 +51,11 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
    const rect=footer.getBoundingClientRect();
    const controls=[...footer.querySelectorAll('button,summary')].filter(button=>button.getClientRects().length&&!button.closest('[inert]'));
    const save=controls.find(button=>button.matches('[data-capture-save],[data-inline-save]')).getBoundingClientRect();
+   // A tool can stay inside the footer yet cover the count or Save.
+   const tools=footer.querySelector('.capture-tools'),end=tools.getBoundingClientRect().right;
    const invalid=controls.filter(button=>{
     const b=button.getBoundingClientRect();
+    if(tools.contains(button)&&b.right>end+1)return true;
     return b.width<32||b.left<rect.left-1||b.right>rect.right+1||Math.abs(b.y+b.height/2-save.y-save.height/2)>1;
    });
    return {invalid:invalid.map(b=>b.getAttribute('aria-label')),labels:controls.map(b=>b.getAttribute('aria-label'))};

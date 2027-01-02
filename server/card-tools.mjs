@@ -106,8 +106,62 @@ function referenceList(value, { empty = false, max = MAX_REFS } = {}) {
   return value.map(reference);
 }
 function uniqueRefs(values) { return [...new Map(values.map(value => [identity(value), value])).values()]; }
-function normalizeFilters(value = {}, defaultTimeZone = 'UTC') {
-  if (!plain(value) || Object.keys(value).some(key => ![...fields, 'tags', 'kinds', 'timezone', 'relative'].includes(key))) fail(400, 'invalid_card_filter', 'Use supported card filters.');
+function groupedStats(rows,args,base,formatter,budget) {
+  const {group_by,order_by='count_desc',include_ties=true}=args;
+  if (!['day','week','month','quarter','year','weekday','kind'].includes(group_by) ||
+      !['count_desc','count_asc','key_asc','key_desc'].includes(order_by) || typeof include_ties!=='boolean')
+    fail(400,'invalid_card_arguments','Choose a supported grouping and ordering.');
+  const offset=integer(args.offset,0,0,Number.MAX_SAFE_INTEGER);
+  const top=integer(args.top,Number.MAX_SAFE_INTEGER,1,Number.MAX_SAFE_INTEGER);
+  const byNote=new Map(), counts=new Map();
+  for (const {id,kind,stamp} of rows) {
+    let key=kind;
+    if (group_by!=='kind') {
+      const date=formatter.format(Date.parse(stamp));
+      const weekday=(new Date(date+'T00:00:00Z').getUTCDay()+6)%7;
+      switch (group_by) {
+        case 'day': key=date; break;
+        case 'week': key=calendarShift(date,-weekday); break;
+        case 'month': key=date.slice(0,7); break;
+        case 'quarter': key=date.slice(0,4)+'-Q'+Math.ceil(Number(date.slice(5,7))/3); break;
+        case 'year': key=date.slice(0,4); break;
+        case 'weekday': key=String(weekday+1); break;
+      }
+    }
+    if (byNote.has(id)) {
+      if (byNote.get(id)!==key) fail(400,'ambiguous_stats_scope','Choose one version per note before grouping.');
+      continue;
+    }
+    byNote.set(id,key);
+    counts.set(key,(counts.get(key)??0)+1);
+  }
+  const ranked=[...counts].map(([key,count])=>({key,count})).sort((a,b)=>{
+    const diff=order_by.startsWith('count_') ? (a.count-b.count)*(order_by==='count_desc'?-1:1) : 0;
+    return diff || compareBinary(a.key,b.key)*(order_by==='key_desc'?-1:1);
+  });
+  let end=Math.min(top,ranked.length);
+  if (include_ties && order_by.startsWith('count_'))
+    while (end<ranked.length && ranked[end].count===ranked[end-1].count) end++;
+  const revision=fingerprint({base,group_by,order_by,top,include_ties,ranked});
+  if (offset>end || ((offset || args.revision!==undefined) && args.revision!==revision))
+    fail(409,'stats_revision_changed','Use the same grouping and revision, or restart from the first page.');
+  const result={...base,group_by,order_by,count:byNote.size,total_groups:ranked.length,selected_groups:end,
+    as_of:new Date().toISOString(),revision,groups:[],next_offset:null};
+  if (group_by==='kind') { delete result.field; delete result.timezone; }
+  for (let i=offset;i<end;i++) {
+    result.groups.push(ranked[i]);
+    result.next_offset=i+1<end?i+1:null;
+    if (bytes(result)>budget) {
+      result.groups.pop();
+      if (!result.groups.length) fail(413,'card_budget_too_small','One group and its continuation do not fit.');
+      result.next_offset=i;
+      break;
+    }
+  }
+  return result;
+}
+function normalizeFilters(value = {}, defaultTimeZone = 'UTC', scope) {
+  if (!plain(value) || Object.keys(value).some(key => ![...fields, 'tags', 'kinds', 'timezone', 'relative', 'media'].includes(key))) fail(400, 'invalid_card_filter', 'Use supported card filters.');
   const result = {};
   for (const field of fields) if (value[field] !== undefined) {
     const bounds = value[field];
@@ -126,6 +180,11 @@ function normalizeFilters(value = {}, defaultTimeZone = 'UTC') {
   if (value.kinds !== undefined) {
     if (!Array.isArray(value.kinds) || value.kinds.length > kinds.size || value.kinds.some(kind => !kinds.has(kind))) fail(400, 'invalid_card_filter', 'Unknown card kind.');
     result.kinds = [...new Set(value.kinds)].sort();
+  }
+  if (value.media !== undefined) {
+    if (!scope || scope.includeAttachments === false || !['image','audio','video','file','attachment'].includes(value.media))
+      fail(400, 'invalid_card_filter', 'Choose an available attachment type.');
+    result.media = value.media;
   }
   if (value.relative !== undefined) {
     const relative = value.relative;
@@ -382,7 +441,7 @@ export class CardTools {
         const sort=scope[researchFeed]&&scope.noteResearchScope.sort==='oldest'?'captured_asc':'captured_desc';
         result=this.query(user,{...args,query:'',sort},scope,budget,{excludedSources,contextTimeZone});break;
       }
-      case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources); break;
+      case 'tormie_notes_stats': result = this.stats(user,args,scope,excludedSources,budget,contextTimeZone); break;
       case 'tormie_eval': return this.evaluate(user,args,scope,budget,signal);
     }
     return requireFits(result, budget);
@@ -410,9 +469,17 @@ export class CardTools {
     result.sources=[{...before.ref,quote:result.before_span.preview},{...after.ref,quote:result.after_span.preview}];
     return result;
   }
-  stats(user,args,scope,excludedSources=[]) {
-    if(Object.keys(args).some(k=>k!=='filters'))fail(400,'invalid_card_arguments','Stats accepts supported metadata filters only.');
-    const filters=normalizeFilters(args.filters),where=['r.user_id=?','r.deleted_at IS NULL',this.store.agentSourcePredicate('r')],parameters=[user];
+  stats(user,args,scope,excludedSources=[],budget=4000,contextTimeZone) {
+    const timeZone = args.timezone ?? args.filters?.timezone ?? args.filters?.relative?.timezone ?? contextTimeZone ?? 'UTC';
+    const grouped = args.group_by !== undefined;
+    const allowed = grouped ? ['filters','timezone','group_by','field','top','include_ties','order_by','offset','revision'] : ['filters','timezone'];
+    if (Object.keys(args).some(k=>!allowed.includes(k))) fail(400,'invalid_card_arguments','Use group_by for ranking or paging.');
+    if (args.timezone !== undefined && (args.timezone !== timeZone ||
+        [args.filters?.timezone,args.filters?.relative?.timezone].some(v=>v!==undefined && v!==timeZone)))
+      fail(400,'invalid_card_timezone','Use a single reporting timezone.');
+    const formatter=timezoneFormatter(timeZone);
+    const filters=normalizeFilters(args.filters,timeZone,scope);
+    const where=['r.user_id=?','r.deleted_at IS NULL',this.store.agentSourcePredicate('r')],parameters=[user];
     if(scope.kind==='selected'){
       where.push(scope.refs.length?'('+scope.refs.map(ref=>{parameters.push(ref.record_id,ref.version);return '(v.record_id=? AND v.version=?)';}).join(' OR ')+')':'0');
     }else where.push('v.version=r.version');
@@ -423,16 +490,28 @@ export class CardTools {
     }
     // Only metadata from the authorized exact revision participates. A later
     // edit cannot reveal new tags/kind/dates through a selected old version.
-    const sql=`SELECT r.id,v.version,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,${[...fields].map(field=>`json_extract(v.snapshot,'$.${field}') AS ${field}`).join(',')} FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE ${where.join(' AND ')}`;
+    const sql=`SELECT r.id,v.version,json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,
+      json_extract(v.snapshot,'$.assets') AS assets_json,
+      ${[...fields].map(field=>`json_extract(v.snapshot,'$.${field}') AS ${field}`).join(',')}
+      FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE ${where.join(' AND ')}`;
     const filtered=[];
-    for(const field of fields)if(filters[field])for(const bound of ['gte','lt'])if(filters[field][bound]){filtered.push(`${field}${bound==='gte'?'>=':'<'}?`);parameters.push(filters[field][bound]);}
-    for(const tag of filters.tags||[]){filtered.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)");parameters.push(tag,tag,tag);}
-    if(filters.kinds?.length){filtered.push(`kind IN (${filters.kinds.map(()=>'?').join(',')})`);parameters.push(...filters.kinds);}
+    this.filterRows(filters,filtered,parameters);
     // Metadata has no text coordinate. Like contextAllows for such a ref, any
     // excluded layer of this exact version excludes its metadata contribution.
     for(const excluded of referenceList(excludedSources,{empty:true,max:100})){filtered.push('NOT (id=? AND version=?)');parameters.push(excluded.record_id,excluded.version);}
-    const {count}=this.store.db.prepare(`SELECT count(DISTINCT id) AS count FROM (${sql}) eligible${filtered.length?' WHERE '+filtered.join(' AND '):''}`).get(...parameters);
-    return {count,scope:scope.kind,as_of:new Date().toISOString(),filters};
+    const eligible = `FROM (${sql}) eligible${filtered.length?' WHERE '+filtered.join(' AND '):''}`;
+    const base={scope:scope.kind,filters};
+    if (!grouped) {
+      const {count}=this.store.db.prepare(`SELECT count(DISTINCT id) AS count ${eligible}`).get(...parameters);
+      return {...base,count,as_of:new Date().toISOString()};
+    }
+    const field=args.field ?? 'captured_at';
+    if (!fields.has(field) || (args.group_by==='kind' && args.field!==undefined))
+      fail(400,'invalid_card_filter','Use a date field only with calendar groups.');
+    // One statement over the same eligible revisions as scalar counts. Only
+    // metadata leaves SQLite. Use Intl for civil days across DST transitions.
+    const rows=this.store.db.prepare(`SELECT id,kind,${field} AS stamp ${eligible}`).iterate(...parameters);
+    return groupedStats(rows,args,{...base,timezone:timeZone,field},formatter,budget);
   }
   async evaluate(user,args,scope,budget,signal) {
     if(Object.keys(args).some(key=>!['code','refs'].includes(key)))fail(400,'invalid_card_arguments','Evaluation needs a code body and exact note references.');
@@ -485,6 +564,16 @@ export class CardTools {
       json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.assets') AS assets_json,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
   }
   filterRows(filters,where,parameters) {
+    if (filters.media) {
+      // Check the attachment itself. A text note can carry a photo, and a
+      // kind label alone is not evidence of an available file.
+      const mime = "lower(json_extract(a.value,'$.mime_type'))";
+      const condition = filters.media==='attachment' ? '1' : filters.media==='file'
+        ? ['audio','video','image'].map(type=>`${mime} NOT LIKE '${type}/%'`).join(' AND ')
+        : `${mime} LIKE ?`;
+      if (!['attachment','file'].includes(filters.media)) parameters.push(filters.media+'/%');
+      where.push(`EXISTS (SELECT 1 FROM json_each(assets_json) a WHERE a.type='object' AND ${condition})`);
+    }
     for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
     for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
     if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
@@ -728,7 +817,7 @@ export class CardTools {
       if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
       return { mediaKind: mixedMedia.mediaKind, ids: mixedPlace.ids, text, strategy: { plan, alias: aliasQueryPlan(text, directory), concept: hybrid ? conceptQuery(text) : null } };
     })() : null;
-    const filters = normalizeFilters(args.filters, defaultTimeZone), limit = integer(args.limit, 12, 1, 20);
+    const filters = normalizeFilters(args.filters, defaultTimeZone, scope), limit = integer(args.limit, 12, 1, 20);
     if (timeClue) { filters.captured_at = { gte: timeClue.gte, lt: timeClue.lt }; filters.timezone = timeClue.timeZone; }
     const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
@@ -1104,7 +1193,9 @@ export class CardTools {
     const field = args.field ?? args.date_field ?? 'captured_at';
     if (!fields.has(field)) fail(400, 'invalid_card_filter', 'Choose capture, creation or modification date.');
     const resolved_bounds = { field, timezone, gte: dateBoundary(start, formatter, true), lt: dateBoundary(nextDate(end), formatter) };
-    const filters = normalizeFilters(args.filters, timezone);
+    if (args.filters?.relative || (args.filters?.timezone!==undefined && args.filters.timezone!==timezone))
+      fail(400,'invalid_card_filter','Choose one calendar range and timezone.');
+    const filters = normalizeFilters(args.filters, timezone, scope);
     if (filters[field] && (filters[field].gte !== resolved_bounds.gte || filters[field].lt !== resolved_bounds.lt)) fail(400, 'invalid_card_filter', 'Calendar dates and absolute bounds conflict.');
     return this.query(user, { ...args, filters: { ...filters, [field]: { gte: resolved_bounds.gte, lt: resolved_bounds.lt }, timezone } }, scope, budget, { resolved_bounds, excludedSources, contextTimeZone });
   }

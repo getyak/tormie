@@ -1110,6 +1110,7 @@ fn card_call(
         Err(error)
             if tool == "tormie_notes_stats"
                 && agent.is_none()
+                && args.as_object().is_some_and(|args| args.keys().all(|key| key == "filters"))
                 && args
                     .get("filters")
                     .is_none_or(|filters| filters.as_object().is_some_and(Map::is_empty))

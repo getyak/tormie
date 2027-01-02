@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
+import sharp from 'sharp';
 
 // A real writer + vendor Vditor with no app bootstrap, account or network data.
 // WebKit gives a blank paragraph no insertion-point geometry, so the system
@@ -74,6 +75,49 @@ const insertionPoint = page => page.evaluate(() => {
     systemGeometry: range ? [...range.getClientRects()].filter(rect => rect.height).length : 0,
     value: writer.read()
   };
+});
+
+test('WebKit keeps the list caret on the same baseline before and after typing', async t => {
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 420 } });
+  const errors = await fixture(page);
+  await page.addStyleTag({ content: '.capture-live .vditor-reset { caret-color: #f0f !important; }' });
+  await page.evaluate(() => writer.focus());
+  await page.keyboard.insertText('Synthetic plan');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => writer.insert('ordered-list'));
+
+  // The empty selection has no Range rect. Measure the painted caret instead.
+  const item = page.locator('.vditor-ir li').last();
+  async function caretCenter() {
+    const box = await item.boundingBox();
+    const clip = { x: Math.floor(box.x) - 3, y: Math.floor(box.y) - 2, width: 60, height: Math.ceil(box.height) + 4 };
+    const deadline = Date.now() + 2000;
+    do {
+      const pixels = await page.screenshot({ clip, caret: 'initial' });
+      const { data, info } = await sharp(pixels).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const rows = [];
+      for (let i = 0; i < data.length; i += 3) {
+        if (data[i] > 180 && data[i + 1] < 100 && data[i + 2] > 180) rows.push(Math.floor(i / 3 / info.width));
+      }
+      if (rows.length) return (rows[0] + rows.at(-1) + 1) / 2 + clip.y - box.y;
+    } while (Date.now() < deadline); // Allow a blink.
+    assert.fail('Expected a visible list caret');
+  }
+
+  const blank = await caretCenter();
+  await page.keyboard.insertText('读');
+  const typed = await caretCenter();
+  assert.ok(Math.abs(blank - typed) <= 1, `First character moved caret from ${blank} to ${typed}`);
+  await page.keyboard.press('Enter');
+  assert.ok(Math.abs(await caretCenter() - typed) <= 1);
+  await page.keyboard.insertText('写');
+  await page.keyboard.press('Backspace');
+  assert.ok(Math.abs(await caretCenter() - typed) <= 1);
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => writer.read().trimEnd()), 'Synthetic plan\n\n1. 读');
+  assert.deepEqual(errors, []);
 });
 
 for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {

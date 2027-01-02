@@ -93,6 +93,7 @@
   box-shadow:0 7px 24px #17251a20,0 1px 3px #17251a0d;
 }
 .conversation-message-menu:not([open])>.conversation-message-actions{display:none}
+.account-conversation .conversation-message-actions:has(.chat-copy-log){width:210px}
 .conversation-message-menu[data-menu-below=true]>.conversation-message-actions{top:calc(100% + 4px);bottom:auto}
 .account-conversation .conversation-message-action{
   display:flex;align-items:center;gap:9px;width:100%;min-height:30px;padding:4px 8px;
@@ -258,6 +259,16 @@
   overflow-wrap: anywhere;
 }
 .chat-trace-inspect { display: grid; gap: 7px; }
+.chat-diagnostic-actions { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
+.account-conversation .chat-diagnostic-actions > button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px;
+  padding: 4px; color: var(--trace-muted,#53685b); font-size: 12px; line-height: 1.4;
+  text-align: start; white-space: normal;
+}
+.chat-diagnostic-actions svg { flex: none; }
+@media (pointer: coarse) {
+  .account-conversation .chat-diagnostic-actions > button { min-height: 44px; }
+}
 .chat-trace-inspect > details + details { padding-block-start: 7px; border-block-start: 1px solid var(--conversation-line); }
 .chat-trace-inspect details > summary { color: var(--trace-muted, #59665d); font-size: 12px; }
 .chat-trace-inspect summary:has(.chat-detail-label) {
@@ -2950,3 +2961,7 @@ dialog.note-review .nr-foot .nr-apply:disabled {opacity:.55;cursor:wait}
   .account-conversation.desktop-chat .conversation-responder-mark { display: none; }
   .account-conversation.desktop-chat .conversation-composer-actions .conversation-responder-control > select.conversation-responder { padding: 4px 24px 4px 6px; }
 }
+
+.message .chat-matched-images { display:flex; flex-wrap:wrap; gap:6px; margin-block:8px; }
+.message .chat-matched-images button { padding:0; border:0; border-radius:10px; overflow:hidden; cursor:pointer; background:transparent; }
+.message .chat-matched-images img { display:block; width:clamp(96px,19vw,168px); aspect-ratio:4/3; object-fit:cover; }

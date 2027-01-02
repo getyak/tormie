@@ -1343,6 +1343,13 @@ export class Store {
   #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > (role==='assistant'?MAX_ASSISTANT_BYTES:256000) || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
+    // Only the server's grounded answer may designate a media match. Never
+    // persist a display hint submitted on a user message or a stale revision.
+    if(role==='assistant')sources.forEach((source,index)=>{
+      const ref=input.sources[index];
+      if(source.assets?.length && ref.source_hash===source.source_hash &&
+          ['image','audio','video','file','attachment'].includes(ref.matched_media))source.matched_media=ref.matched_media;
+    });
     const id = input.id ? validateID(input.id) : randomUUID();
     // All clients and cursors order by (created_at, id). Random UUIDs cannot
     // break ties in acceptance order, so advance the conversation clock on collision.

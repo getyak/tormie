@@ -42,6 +42,42 @@ const noteTools = {
   tormie_context_build: ['chat.toolGatherContext', 'chat.toolGatheredContext', 'book', 'chat.toolGatheringContext']
 };
 
+// Construct a new receipt only from diagnostic fields. Tool payloads, service
+// names and even free-form error messages can contain private note text.
+export function chatDiagnosticLog(run, selectedToolID) {
+  const id = value => typeof value === 'string' && UUID.test(value) ? value : undefined;
+  const code = value => typeof value === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : undefined;
+  const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : undefined;
+  const sort = value => ['captured_asc', 'captured_desc', 'relevance'].includes(value) ? value : undefined;
+  const pages = new Map();
+  const steps = (run.tool_requests || []).map((item, index) => {
+    const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
+    const step = {
+      step: index + 1, tool_request_id: id(item.id), tool: notes ? item.tool : undefined,
+      status: code(item.status), error_code: notes ? code(item.result?.error?.code) : undefined
+    };
+    if (notes && item.tool === 'tormie_notes_search' && !item.evidence_withheld) {
+      const args = item.arguments || {}, result = item.result || {};
+      if (args.cursor) step.continues_step = pages.get(args.cursor);
+      step.requested_sort = sort(args.sort) ?? 'omitted';
+      step.effective_sort = sort(result.query_info?.sort);
+      const matched = result.coverage?.matched_revisions;
+      if (Number.isSafeInteger(matched) && matched >= 0) step.matched = matched;
+      if (Array.isArray(result.items)) {
+        step.returned = result.items.length;
+        step.has_next_page = Boolean(result.next_cursor);
+      }
+      if (result.next_cursor) pages.set(result.next_cursor, step.step);
+    }
+    return step;
+  });
+  return JSON.stringify({
+    run_id: id(run.id), status: code(run.status), error_code: code(run.error?.code),
+    created_at: time(run.created_at), updated_at: time(run.updated_at),
+    selected_tool_request_id: id(selectedToolID), steps
+  }, null, 2);
+}
+
 function externalAction(tool) {
   const name = String(tool || 'tool').replace(/[_-]+/g, ' ');
   const suffix = name.match(/^(.+) (add|create|search|update|list|read|delete)$/);
@@ -57,6 +93,7 @@ function describeTool(item, t = translator('en')) {
   const active = ['waiting_for_agent', 'approved', 'running', 'dispatching'].includes(item.status);
   const pending = ['pending', 'awaiting_approval'].includes(item.status);
   const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
+  const pageMismatch = failed && notes && item.tool === 'tormie_notes_search' && result?.error?.code === 'invalid_card_cursor';
   const localize = values => values.map((value, index) => index === 2 ? value : t(value));
   const [action, past, symbol, present] = imageRead(item)
     ? localize(['chat.toolInspectImages', 'chat.toolInspectedImages', 'image', 'chat.toolInspectingImages'])
@@ -71,6 +108,7 @@ function describeTool(item, t = translator('en')) {
     : item.waiting_for_mac ? t('chat.waitingForMac')
     : item.status === 'approved' ? t('chat.waitingForService', { service: item.service || t('chat.serviceGeneric') })
     : active ? (present || actionTitle) + '…'
+    : pageMismatch ? t('chat.nextPageFailed')
     : failed && notes ? t('chat.toolFailedAction', { action }) : complete && past ? past : actionTitle;
   const state = pending ? 'approval' : failed ? 'error' : complete ? 'complete' : active ? 'active' : item.status;
   const matches = item.connection_id === 'tormie_cards' && ['tormie_notes_search','tormie_notes_list'].includes(item.tool) && Array.isArray(result?.items)
@@ -84,7 +122,7 @@ function describeTool(item, t = translator('en')) {
     : labels[state] ?? t('chat.statusUnavailable');
   const query = notes && item.tool === 'tormie_notes_search' ? item.arguments?.query
     : complete && !past && item.service ? actionTitle : null;
-  return { title, caption, state, notes, hint: typeof query === 'string' ? query : '',
+  return { title, caption, state, notes, pageMismatch, hint: typeof query === 'string' ? query : '',
     symbol: failed || state === 'uncertain' ? 'warning' : symbol };
 }
 
@@ -226,7 +264,7 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, diagnosticActions, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const t = translate || translator('en');
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
@@ -463,7 +501,8 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         const label=excerpt ? esc([...excerpt].slice(0,70).join(''))+' · v'+source.version : say('chattool.inspectSourceVersion',{version:source.version});
         return `<button type="button" class="quiet-button" data-tool-source="${index}">${label}</button>`;
       }).join('')}</div>`:'';
-      const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || say('chattool.resultUnconfirmed'))}</p>` : '') +
+      const failure = step?.pageMismatch ? t('chat.pageMismatch') : item.error;
+      const error = (failure ? `<p class="inline-error">${esc(typeof failure === 'string' ? failure : failure.message || say('chattool.resultUnconfirmed'))}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
       const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item, t), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">${esc(say('chattool.connectedService'))} · ${esc(item.service)}</p><h3>${esc(mail?say('chattool.reviewEmail'):item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?t('chat.waitingForMac'):labels[item.status] || t('chat.statusUnavailable'))}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
@@ -482,6 +521,10 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       const active = root.ownerDocument.activeElement;
       const focusedSummary = card.contains(active) && summaryControls.find(selector=>active.matches(selector));
       card.innerHTML = markup; card._markup = markup;
+      const inspection = card.querySelector('.chat-trace-inspect');
+      if (inspection && diagnosticActions && UUID.test(run.id) && UUID.test(item.id)) {
+        inspection.after(diagnosticActions(run.id, item.id));
+      }
       if (item.tool === 'tormie_notes_read' && !item.evidence_withheld && !item.error) {
         const disclosure = card.querySelector('.chat-trace-disclosure, .chat-tool-result');
         const showNotes = () => {

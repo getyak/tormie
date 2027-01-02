@@ -1683,11 +1683,6 @@
   :root :is(#app,#application).common-desktop-root .notes-ask-actions button { min-width:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-rest] { min-height:44px; }
   :root :is(#app,#application).common-desktop-root .mac-capture-rest [data-capture-voice] { width:44px; height:44px; }
-  :root :is(#app,#application).common-desktop-root .mac-composer-close,
-  :root :is(#app,#application).common-desktop-root .mac-composer-float { width:44px; height:44px; }
-  :root :is(#app,#application).common-desktop-root .mac-composer-float { right:55px; }
-  :root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end:46px; }
-  :root :is(#app,#application).common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end:102px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save { height:44px; min-height:44px; }
   :root :is(#app,#application).common-desktop-root .capture .capture-save[data-save-icon] { min-width:44px; min-height:44px; height:44px; }
   :root :is(#app,#application).common-desktop-root .shell[data-sidebar-mode="drawer"][data-sidebar-state="open"] > .sidebar { width:min(352px,calc(100vw - 24px)); padding-inline:8px; }

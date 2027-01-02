@@ -268,3 +268,22 @@ test('search-only grants cannot opt into full layers or turn previews into citat
  assert.equal(reply.receipt.state,'empty');
  assert.deepEqual(reply.sources,[]);
 });
+
+test('filtered media results ground attachment references without implying a full text or image read',async t=>{
+ const {store,user,cardTools}=fixture(t);
+ const image=store.createAsset(user,{filename:'img.png',mimeType:'image/png',bytes:Buffer.from('synthetic')});
+ const note=store.createRecord(user,{text:'Synthetic long text '.repeat(1200),assets:[image]},'seed');
+ const name='tormie_notes_search',args={filters:{media:'image'}};
+ const frozen=cardTools.save(user,'tormie',{expected_generation:0,enabled:true,tools:[name],scope:{kind:'library'}},'grant');
+ const result=await cardTools.invokeTool({user,name,arguments:args,frozen});
+ assert.equal(result.items.length,1);
+ const request={tool:name,connection_id:CARD_CONNECTION_ID,status:'complete',arguments:args,result};
+ const ground=entry=>prepareGroundedReply({store,user,cardTools,text:'Matching attachment',input:{note_grounding:true,card_tool_grant:frozen,tool_state:{requests:[entry]}}});
+ const grounded=ground(request);
+ assert.equal(grounded.sources[0].record_id,note.id);
+ assert.equal(grounded.sources[0].matched_media,'image');
+ assert.equal(grounded.sources[0].assets[0].id,image.id);
+ assert.equal(grounded.sources[0].quote,'');
+ assert.equal(ground({...request,arguments:{}}).sources.length,0);
+ assert.equal(ground({...request,evidence_withheld:true}).sources.length,0);
+});

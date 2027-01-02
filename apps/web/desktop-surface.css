@@ -838,7 +838,6 @@
   max-height: none;
   overflow: visible;
 }
-:root :is(#app,#application).common-desktop-root :is(.mac-composer-close,.mac-composer-float):focus-visible { outline: 2px solid var(--mac-focus); }
 :is(#app,#application).common-desktop-root .mac-capture-rest {
   display: flex;
   align-items: center;
@@ -954,22 +953,55 @@
   visibility: hidden;
   pointer-events: none;
 }
-:root :is(#app,#application).common-desktop-root :is(.mac-composer-close,.mac-composer-float) {
-  position: absolute;
-  z-index: 1;
-  inset: 9px 9px auto auto;
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border-radius: 8px;
-  color: var(--mac-secondary);
+/* The visible actions size their own column. Neither editor mode nor a
+   scrolled document needs to guess how many buttons the host provides. */
+:root :is(#app,#application).common-desktop-root .capture-writing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+  column-gap: 12px;
+  & .capture-document { min-inline-size: 0; }
 }
-:root :is(#app,#application).common-desktop-root .mac-composer-float { right: 39px; }
-:root :is(#app,#application).common-desktop-root :is(.mac-composer-close,.mac-composer-float) svg {
-  width:16px;
-  height:16px;
+:root :is(#app,#application).common-desktop-root .mac-composer-actions {
+  --action-size: 44px;
+  display: flex;
+  grid-area: 1 / 2;
+  place-self: start end;
+  gap: 4px;
+  margin-block-start: calc((var(--writing-size) * var(--writing-leading) - var(--action-size)) / 2);
+  & > button:not([hidden]) {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: var(--action-size);
+    height: var(--action-size);
+    padding: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--mac-secondary);
+  }
+  & > button svg { width: 17px; height: 17px; }
+  & > button:not([hidden]):hover { background: var(--mac-hover); color: var(--mac-ink); }
+  & > button:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: -2px; }
+  & > button:not([hidden]):is([aria-expanded="true"],[data-unread]) {
+    background: var(--mac-accent-wash);
+    color: var(--mac-accent-ink);
+  }
 }
-:root :is(#app,#application).common-desktop-root :is(.mac-composer-close,.mac-composer-float):hover { background: var(--mac-hover); color: var(--mac-ink); }
+/* Use the writer width, including in split view. A lone collapse button
+   can still sit beside the first line on a phone. */
+@container (max-width: 420px) {
+  :root :is(#app,#application).common-desktop-root .capture-writing-row:has(.mac-composer-actions > button:not([hidden]) ~ button:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 4px;
+    & .mac-composer-actions { grid-area: 1 / 1; }
+  }
+}
+:root #app.common-desktop-root .quick-note .capture-writing-row { display: contents; }
+:root #app.common-desktop-root .quick-note .mac-composer-actions { display: none; }
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture {
   --editor-min-height: clamp(2.75rem, 7vh, 3.5rem);
   border-color: var(--mac-line);
@@ -979,20 +1011,9 @@
   border-color: var(--mac-focus);
   box-shadow: inset 0 0 0 1px var(--mac-accent-wash), var(--mac-lift);
 }
-:root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end: 30px; }
-:root #app.common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end: 60px; }
-:root #app.common-desktop-root .quick-note .mac-note-composer :is(.mac-composer-close,.mac-composer-float) { display: none; }
-:root #app.common-desktop-root .mac-note-composer .mac-draft-chat:not([hidden]) {
-  position:absolute; z-index:1; top:9px; right:39px; width:28px; height:28px;
-  display:grid; place-items:center; border-radius:8px; color:var(--mac-secondary); background:transparent;
-}
-:root #app.common-desktop-root .mac-note-composer:has(.mac-composer-float) .mac-draft-chat:not([hidden]) { right:69px; }
-:root #app.common-desktop-root .mac-note-composer:has(.mac-draft-chat:not([hidden])) [data-capture-editor] { padding-inline-end:90px; }
-:root #app.common-desktop-root .mac-note-composer .mac-draft-chat:not([hidden]):is(:hover,[aria-expanded="true"],[data-unread]) { color:var(--im-action,#2b5744); background:var(--mac-hover); }
 .record-insight[data-unread] { position:relative; }
 .record-insight[data-unread]::after,
 .mac-draft-chat[data-unread]::after { content:""; position:absolute; right:2px; top:2px; width:7px; height:7px; border-radius:50%; background:#308158; box-shadow:0 0 0 1.5px var(--paper,#fff); }
-:root #app.common-desktop-root .quick-note .mac-note-composer [data-capture-editor] { padding-inline-end: 0; }
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture-footer {
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--mac-line) 62%, transparent);
@@ -1341,10 +1362,13 @@
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture:has(.capture-live-words:not([hidden])) {
   --editor-min-height: 1.75rem;
 }
-:root :is(#app,#application).common-desktop-root .mac-note-composer .capture-live-words { flex: none; margin-block: 7px 6px; }
+:root :is(#app,#application).common-desktop-root .mac-note-composer .capture-writing-row + .capture-live-words {
+  flex: none;
+  /* The document can collapse completely while dictating an empty note. */
+  margin-block: 8px 6px;
+}
 /* Keep transcription actions with the recording state, clear of the window controls. */
-:root :is(#app,#application).common-desktop-root .shell:not(.quick-note) .mac-note-composer:has(.mac-composer-close) .capture-speech-heading {
-  padding-right: 60px;
+:root :is(#app,#application).common-desktop-root .shell:not(.quick-note) .mac-note-composer .capture-speech-heading {
   flex-wrap: wrap;
   gap: 4px 8px;
   & [role=status] { margin-inline-end: 4px; white-space: normal; overflow-wrap: anywhere; }
