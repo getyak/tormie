@@ -225,7 +225,7 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await card(written).getByRole('textbox', { name: 'Edit note', exact: true }).fill(revision);
   await card(written).getByRole('button', { name: 'Save changes', exact: true }).click();
   await page.waitForFunction(({ id, text }) => document.querySelector('[data-record="' + id + '"] .record-body')?.textContent.includes(text),
-    { id: written.id, text: 'coastal field notes revised' });
+    { id: written.id, text: 'field notes revised' });
   assert.equal(calls.filter(call => call.method === 'PATCH' && call.endpoint === '/records/' + written.id).length, 1);
   await card(written).hover();
   await card(written).getByRole('button', { name: 'Share card', exact: true }).click();

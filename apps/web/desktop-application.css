@@ -1361,9 +1361,14 @@
 }
 /* Search results show the matched passage first; the full original stays one
    explicit action away. */
+.search-result-headline { display:flex; align-items:baseline; gap:6px; min-width:0; margin:0 0 3px; }
 .search-result-title {
-  display:block; margin:0 0 3px; color:var(--mac-ink,#252a28);
+  flex:1; min-width:0; margin:0; color:var(--mac-ink,#252a28);
   font-size:14.5px; line-height:1.45; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.search-hit-badge {
+  flex:none; padding:1px 6px; border-radius:999px; background:#eef1e6; color:#4a5c43;
+  font-size:11px; font-weight:600; line-height:1.5; white-space:nowrap; font-variant-numeric:tabular-nums;
 }
 .search-snippet-more {
   display:block; margin:0; color:var(--mac-secondary,#59655b); font-size:12.5px; line-height:1.5;
@@ -1404,11 +1409,10 @@
   margin:3px 0 0; color:var(--mac-secondary,#66736b); font-size:12px;
   line-height:1.5; font-variant-numeric:tabular-nums;
 }
-.search-result-meta .text-button { min-height:32px; min-width:32px; padding:0 2px; font-size:12px; }
+.search-result-meta .text-button { min-height:44px; min-width:44px; margin-block:-13px; padding:0 2px; font-size:12px; }
 .search-result-actions { display:inline-flex; align-items:center; gap:4px; }
 .search-result-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 @media (pointer:coarse), (max-width:480px) {
-  .search-result-meta .text-button { min-height:44px; min-width:44px; margin-block:-13px; }
   .search-result-meta { margin-top:2px; }
   :is(#app,#application,.agent-note-surface) .note-card:has(.search-result-meta) .record-actions > button { margin-block:-10px; }
   :root :is(#app,#application).common-desktop-root .mac-draft-chat { width:44px; height:44px; min-width:44px; min-height:44px; }

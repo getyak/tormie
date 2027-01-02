@@ -13,12 +13,56 @@ export function segmentNoteQuery(value) {
 }
 
 const SNIPPET_BEFORE=15,SNIPPET_AFTER=35;
+const sentenceBoundary=/[。！？!?；;\n]/u;
+const cleanExcerpt=value=>String(value||'').replace(/\s+/g,' ').replace(/^[#>*+\-\s]+/,'').replace(/\[([^\]]+)\]\([^)]*\)/gu,'$1').replace(/[*_`~]/g,'').trim();
 export function searchResultTitle(text,limit=20){
   const raw=String(text||'');
   const first=raw.split(/\r?\n/).map(line=>line.replace(/^[#>*+\-\s]+/,'').trim()).find(Boolean)||raw.replace(/\s+/g,' ').trim();
-  const plain=first.replace(/\[([^\]]+)\]\([^)]*\)/gu,'$1').replace(/[*_`~]/g,'');
+  const plain=cleanExcerpt(first);
   if(plain.length<=limit)return plain;
   return plain.slice(0,limit).trimEnd()+'…';
+}
+// Search cards lead with the sentence containing the current hit so the reader
+// can tell why a note matched without expanding it. Continuation keeps the
+// following passage on a second line; the full original stays one action away.
+function fitExcerptTitle(chars,limit){
+  if(chars.length<=limit)return {text:chars.join(''),used:chars.length};
+  const joined=chars.slice(0,limit).join('');
+  if(/\s/.test(joined)){
+    const boundary=joined.lastIndexOf(' ');
+    if(boundary>=Math.floor(limit*0.5)){
+      const trimmed=joined.slice(0,boundary).trimEnd();
+      return {text:trimmed+'…',used:[...trimmed].length};
+    }
+  }
+  return {text:joined.trimEnd()+'…',used:limit};
+}
+export function searchHitExcerpt(text,hitStart=-1,{limit=20,after=36}={}){
+  const raw=String(text||''),at=Number.isInteger(hitStart)&&hitStart>=0?Math.min(hitStart,raw.length):-1;
+  if(!raw||at<0)return null;
+  let start=at;while(start>0&&!sentenceBoundary.test(raw[start-1]))start--;
+  let end=at;while(end<raw.length&&!sentenceBoundary.test(raw[end]))end++;
+  const sentence=cleanExcerpt(raw.slice(start,end));
+  if(!sentence)return null;
+  const chars=[...sentence];
+  const before=cleanExcerpt(raw.slice(start,at));
+  const hitOffset=Math.min(before.length,chars.length);
+  let title,titleOffset,consumed;
+  if(hitOffset<=limit-4){
+    const fitted=fitExcerptTitle(chars,limit);
+    title=fitted.text;titleOffset=hitOffset;consumed=fitted.used;
+  }else{
+    const begin=Math.max(0,hitOffset-6);
+    const slice=chars.slice(begin,begin+limit-2).join('').trimEnd();
+    title='…'+slice+'…';titleOffset=hitOffset-begin+1;consumed=begin+[...slice].length;
+  }
+  let next=end;while(next<raw.length&&(/\s/u.test(raw[next])||sentenceBoundary.test(raw[next])))next++;
+  const afterSentence=cleanExcerpt(raw.slice(next));
+  const restSentence=chars.slice(consumed).join('').trim();
+  const following=[restSentence,afterSentence].filter(Boolean).join(' ').trim();
+  const continuation=[...following].slice(0,after).join('').trim();
+  const full=start===0&&consumed>=chars.length&&[...following].length<=after;
+  return {title,hitOffset:titleOffset,start,end,continuation,full};
 }
 // Search results keep the exact original text, but show only the matched lines
 // until the reader asks to see the full note. Long notes otherwise bury every

@@ -496,6 +496,7 @@ enum InterfaceMessage: CaseIterable {
   case notesExpandOriginal
   case notesCollapseOriginal
   case notesSearchHits
+  case notesHitCountShort
   case notesSearchHitOne
   case notesSearchResultCount
   case notesSearchResultOne
@@ -735,6 +736,27 @@ enum InterfaceMessage: CaseIterable {
   case chatToolCancelled
   case chatToolDeclined
   case chatToolUncertain
+  case chatToolCheckAccount
+  case chatToolCheckedAccount
+  case chatToolCheckingAccount
+  case chatToolSearchService
+  case chatToolSearchedService
+  case chatToolSearchingService
+  case chatToolListService
+  case chatToolListedService
+  case chatToolListingService
+  case chatToolReadService
+  case chatToolReadServiceDone
+  case chatToolReadingService
+  case chatToolCreateService
+  case chatToolCreatedService
+  case chatToolCreatingService
+  case chatToolUpdateService
+  case chatToolUpdatedService
+  case chatToolUpdatingService
+  case chatToolDeleteService
+  case chatToolDeletedService
+  case chatToolDeletingService
   case chatStatusUnavailable
   case chatReturnedCount
   case chatOneMatch
@@ -6763,10 +6785,11 @@ enum InterfaceMessage: CaseIterable {
     case .notesExpandOriginal: return ["Show full note","展开原文","展開原文","全文を表示"]
     case .notesCollapseOriginal: return ["Collapse note","收起原文","收起原文","折りたたむ"]
     case .notesSearchHits: return ["{count} matches","命中 {count} 处","命中 {count} 處","{count} 件一致"]
+    case .notesHitCountShort: return ["{count} hits","{count} 处","{count} 處","{count} 件"]
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
-    case .notesSearchResultMore: return ["Search “{query}” · {count}+","搜索“{query}” · {count} 条+","搜尋「{query}」 · {count} 則+","「{query}」の検索結果 · {count}+"]
+    case .notesSearchResultMore: return ["“{query}” · {count}+ · more available","“{query}” · {count} 条+ · 还有更多","「{query}」 · {count} 則+ · 還有更多","「{query}」 · {count}+ · 続きあり"]
     case .notesSearchResultMoreFull: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
     case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
     case .notesRefineAll: return ["All","全部","全部","すべて"]
@@ -7002,6 +7025,27 @@ enum InterfaceMessage: CaseIterable {
     case .chatToolCancelled: return ["Cancelled","已取消","已取消","キャンセルしました"]
     case .chatToolDeclined: return ["Declined","已拒绝","已拒絕","拒否しました"]
     case .chatToolUncertain: return ["Not confirmed · not retried","未确认 · 未自动重试","未確認 · 未自動重試","未確認 · 自動再試行なし"]
+    case .chatToolCheckAccount: return ["Check {service} account","查询 {service} 账号信息","查詢 {service} 帳號資訊","{service} のアカウント情報を確認"]
+    case .chatToolCheckedAccount: return ["Checked {service} account","已查询 {service} 账号信息","已查詢 {service} 帳號資訊","{service} のアカウント情報を確認しました"]
+    case .chatToolCheckingAccount: return ["Checking {service} account","正在查询 {service} 账号信息","正在查詢 {service} 帳號資訊","{service} のアカウント情報を確認中"]
+    case .chatToolSearchService: return ["search {service}","搜索 {service}","搜尋 {service}","{service} 内を検索"]
+    case .chatToolSearchedService: return ["Search {service}","已搜索 {service}","已搜尋 {service}","{service} 内を検索しました"]
+    case .chatToolSearchingService: return ["Searching {service}","正在搜索 {service}","正在搜尋 {service}","{service} 内を検索中"]
+    case .chatToolListService: return ["list {service}","列出 {service} 内容","列出 {service} 內容","{service} の内容を一覧表示"]
+    case .chatToolListedService: return ["Listed {service}","已列出 {service} 内容","已列出 {service} 內容","{service} の内容を一覧表示しました"]
+    case .chatToolListingService: return ["Listing {service}","正在列出 {service} 内容","正在列出 {service} 內容","{service} の内容を一覧表示中"]
+    case .chatToolReadService: return ["read {service}","读取 {service} 内容","讀取 {service} 內容","{service} の内容を読み取り"]
+    case .chatToolReadServiceDone: return ["Read {service}","已读取 {service} 内容","已讀取 {service} 內容","{service} の内容を読み取りました"]
+    case .chatToolReadingService: return ["Reading {service}","正在读取 {service} 内容","正在讀取 {service} 內容","{service} の内容を読み取り中"]
+    case .chatToolCreateService: return ["create in {service}","在 {service} 中创建","在 {service} 中建立","{service} で作成"]
+    case .chatToolCreatedService: return ["Created in {service}","已在 {service} 中创建","已在 {service} 中建立","{service} で作成しました"]
+    case .chatToolCreatingService: return ["Creating in {service}","正在 {service} 中创建","正在 {service} 中建立","{service} で作成中"]
+    case .chatToolUpdateService: return ["update in {service}","更新 {service} 内容","更新 {service} 內容","{service} の内容を更新"]
+    case .chatToolUpdatedService: return ["Updated in {service}","已更新 {service} 内容","已更新 {service} 內容","{service} の内容を更新しました"]
+    case .chatToolUpdatingService: return ["Updating in {service}","正在更新 {service} 内容","正在更新 {service} 內容","{service} の内容を更新中"]
+    case .chatToolDeleteService: return ["delete from {service}","删除 {service} 内容","刪除 {service} 內容","{service} の内容を削除"]
+    case .chatToolDeletedService: return ["Deleted from {service}","已删除 {service} 内容","已刪除 {service} 內容","{service} 的内容を削除しました"]
+    case .chatToolDeletingService: return ["Deleting from {service}","正在删除 {service} 内容","正在刪除 {service} 內容","{service} の内容を削除中"]
     case .chatStatusUnavailable: return ["Status unavailable","无法获取状态","無法取得狀態","状態を取得できません"]
     case .chatReturnedCount: return ["{n} returned","返回 {n} 条","傳回 {n} 則","{n} 件を返しました"]
     case .chatOneMatch: return ["1 match","1 个匹配","1 個符合","1 件一致"]

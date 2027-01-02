@@ -44,10 +44,24 @@ const noteTools = {
 
 function externalAction(tool) {
   const name = String(tool || 'tool').replace(/[_-]+/g, ' ');
-  const suffix = name.match(/^(.+) (add|create|search|update|list|read|delete)$/);
+  const suffix = name.match(/^(.+) (add|create|search|update|list|read|get|delete|send)$/i);
   if (!suffix) return name;
   const [, subject, verb] = suffix;
-  return (verb === 'add' ? 'add to' : verb) + ' ' + subject;
+  const action = verb.toLowerCase();
+  return (action === 'add' ? 'add to' : action === 'get' ? 'read' : action) + ' ' + subject;
+}
+// Known external tools read as user actions in the trace summary. The raw
+// service and tool name stay one disclosure lower for diagnosis.
+function externalKind(tool) {
+  const name = String(tool || '').toLowerCase();
+  if (/(?:^|_)(?:get_self|whoami|get_me|account|profile)(?:$|_)/.test(name)) return ['chat.toolCheckAccount', 'chat.toolCheckedAccount', 'chat.toolCheckingAccount'];
+  if (/(?:^|_)search(?:$|_)/.test(name)) return ['chat.toolSearchService', 'chat.toolSearchedService', 'chat.toolSearchingService'];
+  if (/(?:^|_)list(?:$|_)/.test(name)) return ['chat.toolListService', 'chat.toolListedService', 'chat.toolListingService'];
+  if (/(?:^|_)(?:read|fetch|retrieve|get)(?:$|_)/.test(name)) return ['chat.toolReadService', 'chat.toolReadServiceDone', 'chat.toolReadingService'];
+  if (/(?:^|_)(?:create|add)(?:$|_)/.test(name)) return ['chat.toolCreateService', 'chat.toolCreatedService', 'chat.toolCreatingService'];
+  if (/(?:^|_)(?:update|edit)(?:$|_)/.test(name)) return ['chat.toolUpdateService', 'chat.toolUpdatedService', 'chat.toolUpdatingService'];
+  if (/(?:^|_)(?:delete|remove)(?:$|_)/.test(name)) return ['chat.toolDeleteService', 'chat.toolDeletedService', 'chat.toolDeletingService'];
+  return null;
 }
 
 function describeTool(item, t = translator('en')) {
@@ -58,12 +72,15 @@ function describeTool(item, t = translator('en')) {
   const pending = ['pending', 'awaiting_approval'].includes(item.status);
   const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
   const localize = values => values.map((value, index) => index === 2 ? value : t(value));
+  const externalKeys = notes || imageRead(item) || item.tool === 'gmail_send_message' ? null : externalKind(item.tool);
+  const serviceName = item.service || t('chat.serviceGeneric');
   const [action, past, symbol, present] = imageRead(item)
     ? localize(['chat.toolInspectImages', 'chat.toolInspectedImages', 'image', 'chat.toolInspectingImages'])
     : item.connection_id==='tormie-note-edits' && item.tool==='tormie_edit_note'
       ? [t('notes.review'),t('notes.drafted'),'edit']
     : notes ? localize(noteTools[item.tool])
     : item.tool === 'gmail_send_message' ? localize(['chat.toolReviewEmail', 'chat.toolSentEmail', 'file', 'chat.toolSendingEmail'])
+    : externalKeys ? [t(externalKeys[0], {service:serviceName}), t(externalKeys[1], {service:serviceName}), null, t(externalKeys[2], {service:serviceName})]
     : [externalAction(item.tool), null, complete ? 'check' : 'link'];
   const actionTitle = /^[a-z]/.test(action) ? action.charAt(0).toUpperCase() + action.slice(1) : action;
   const title = complete && !past && item.service ? t('chat.usedService', { service: item.service })

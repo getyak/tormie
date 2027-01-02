@@ -1035,7 +1035,7 @@
   & :is(.desktop-capture-submit,.inline-edit-actions) { flex: none; white-space: nowrap; }
 }
 :root :is(#app,#application).common-desktop-root .capture-tools {
-  --note-tool-size: 32px;
+  --note-tool-size: 44px;
   --note-tool-divider: 12px;
   display: flex;
   flex: 1 1 0;
@@ -1091,7 +1091,10 @@
   & .capture-overflow-tools:empty, & .capture-caption-tools:empty { display: none; }
 }
 @media (pointer: coarse) {
-  :root :is(#app,#application).common-desktop-root .capture-tools { --note-tool-size: 40px; }
+  :root :is(#app,#application).common-desktop-root .capture-tools { --note-tool-size: 44px; }
+}
+@media (max-height: 420px) and (pointer: fine) {
+  :root :is(#app,#application).common-desktop-root .capture-tools { --note-tool-size: 32px; }
 }
 
 /* The same disclosure is used in the dock, inline edits and the Mac shortcut.

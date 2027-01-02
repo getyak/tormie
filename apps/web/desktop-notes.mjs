@@ -14,7 +14,7 @@ import {icon} from './desktop-icons.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
-import {noteFilterTerms,searchSnippet,searchResultTitle} from './note-filter-terms.mjs';
+import {noteFilterTerms,searchSnippet,searchResultTitle,searchHitExcerpt} from './note-filter-terms.mjs';
 import {isInternalSourceTag} from './record-tags.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
@@ -993,7 +993,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const hitIndex=appliedQuery?searchHits.get(hitKey)||0:0;
   const snippet=appliedQuery?searchSnippet(searchableText,appliedQuery,{hitIndex}):null;
   const hasSearchMedia=!!appliedQuery&&(note.assets||[]).some(asset=>/^(?:audio|video|image)\//i.test(asset.mime_type||''));
-  const searchCompact=!editing&&!!snippet&&(snippet.truncated||hasSearchMedia);
+  const searchCompact=!editing&&!!snippet;
   const expanded=searchCompact&&expandedSearch.has(note.id+'|'+appliedQuery);
   const collapsed=searchCompact&&!expanded;
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):collapsed?'':readingMediaMarkup(preview);
@@ -1004,23 +1004,25 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const searchTitle=collapsed?searchResultTitle(searchableText):'';
-  const titleHit=!!(collapsed&&snippet&&searchTitle&&snippet.hitStart<=searchTitle.replace(/…$/,'').length);
-  const titleMarkup=searchTitle?`<strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,titleHit?snippet.currentOffset:-1)}</strong>`:'';
-  const titleLength=searchTitle.replace(/…$/,'').length;
-  const continuation=titleHit?searchableText.replace(/\s+/g,' ').trim().slice(titleLength,titleLength+36).trim():'';
+  const excerpt=collapsed?searchHitExcerpt(searchableText,snippet.hitStart):null;
+  const searchTitle=collapsed?(excerpt?.title||searchResultTitle(searchableText)):'';
+  const hitBadge=collapsed&&snippet.count>1?`<span class="search-hit-badge" aria-label="${esc(t('notes.searchHits',{count:snippet.count}))}" title="${esc(t('notes.searchHits',{count:snippet.count}))}">${esc(t('notes.hitCountShort',{count:snippet.count}))}</span>`:'';
+  const titleMarkup=searchTitle?`<div class="search-result-headline"><strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,excerpt?excerpt.hitOffset:-1)}</strong>${hitBadge}</div>`:'';
+  const continuation=excerpt?.continuation||'';
   const continuationMarkup=continuation?`<p class="search-snippet-more">…${esc(continuation)}</p>`:'';
-  const bodyMarkup=collapsed?`${titleMarkup}${titleHit?continuationMarkup:`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const fallbackSnippet=collapsed&&snippet&&!excerpt?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:'';
+  const bodyMarkup=collapsed?`${titleMarkup}${continuationMarkup}${fallbackSnippet}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
   const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
   const hitNav=searchCompact&&snippet.truncated&&snippet.count>1?`<span class="search-hit-nav"><button type="button" class="text-button" data-search-hit="prev" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.previousHit'))}" title="${esc(t('notes.previousHit'))}">‹</button><button type="button" class="text-button" data-search-hit="next" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.nextHit'))}" title="${esc(t('notes.nextHit'))}">›</button></span>`:'';
-  const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(hitLabel+mediaHint)}</span><span class="search-result-actions">${hitNav}<button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button></span></div>`:'';
+  const canExpand=searchCompact&&(snippet.truncated||hasSearchMedia||excerpt?.full===false);
+  const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(hitLabel+mediaHint)}</span><span class="search-result-actions">${hitNav}${canExpand?`<button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button>`:''}</span></div>`:'';
   // A folded snippet no longer shows inline tags at the end of a long note.
   // Keep the note's own personal tags reachable without expanding the original.
   const resultTags=collapsed?[...new Set((note.tags||[]).filter(tag=>typeof tag==='string'&&tag.startsWith('#')&&!isInternalSourceTag(tag)))].map(tag=>`<button type="button" class="record-tag" data-action="record-tag" data-record-tag="${esc(tag)}" data-tag-record="${id}">${esc(tag)}</button>`).join(''):'';
   const searchTagRow=resultTags?`<div class="search-result-tags">${resultTags}</div>`:'';
-  const details=editing?'':`${searchControls}${searchTagRow}${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
+  const details=editing?'':`${searchControls}${searchTagRow}${hasDraft&&!appliedQuery?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${appliedQuery?'':followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
