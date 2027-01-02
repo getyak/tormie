@@ -500,6 +500,10 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchResultCount
   case notesSearchResultOne
   case notesSearchResultMore
+  case notesRefineLabel
+  case notesRefineAll
+  case notesRefineAudio
+  case notesRefineImage
   case notesOriginalRecording
   case notesHitPosition
   case notesPreviousHit
@@ -737,6 +741,7 @@ enum InterfaceMessage: CaseIterable {
   case chatApprovalNeeded
   case iosMenu
   case iosNoteDraft
+  case desktopDraftKept
   case iosNoteReview
   case iosNoteEdit
   case iosNoteDiscard
@@ -6760,6 +6765,10 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
     case .notesSearchResultMore: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
+    case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
+    case .notesRefineAll: return ["All","全部","全部","すべて"]
+    case .notesRefineAudio: return ["With audio","有录音","有錄音","録音あり"]
+    case .notesRefineImage: return ["With photo","有图片","有圖片","写真あり"]
     case .notesOriginalRecording: return ["Original recording","原始录音","原始錄音","元の録音"]
     case .notesHitPosition: return ["Match {index} of {count}","第 {index}/{count} 处","第 {index}/{count} 處","{count} 件中 {index} 件目"]
     case .notesPreviousHit: return ["Previous match","上一处","上一處","前の一致"]
@@ -6997,6 +7006,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatApprovalNeeded: return ["Approval needed","需要批准","需要核准","承認が必要"]
     case .iosMenu: return ["Menu","菜单","選單","メニュー"]
     case .iosNoteDraft: return ["Note draft","笔记草稿","筆記草稿","ノートの下書き"]
+    case .desktopDraftKept: return ["Draft kept · not written yet","草稿还在 · 尚未写入","草稿還在 · 尚未寫入","下書きは保持中・まだ未保存"]
     case .iosNoteReview: return ["Review new note","查看并编辑笔记","查看並編輯筆記","新しいノートを確認"]
     case .iosNoteEdit: return ["Tap to edit","轻点编辑","點一下編輯","タップして編集"]
     case .iosNoteDiscard: return ["Discard draft","放弃草稿","捨棄草稿","下書きを破棄"]

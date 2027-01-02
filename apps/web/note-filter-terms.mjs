@@ -13,7 +13,7 @@ export function segmentNoteQuery(value) {
 }
 
 const SNIPPET_BEFORE=15,SNIPPET_AFTER=35;
-export function searchResultTitle(text,limit=26){
+export function searchResultTitle(text,limit=20){
   const raw=String(text||'');
   const first=raw.split(/\r?\n/).map(line=>line.replace(/^[#>*+\-\s]+/,'').trim()).find(Boolean)||raw.replace(/\s+/g,' ').trim();
   const plain=first.replace(/\[([^\]]+)\]\([^)]*\)/gu,'$1').replace(/[*_`~]/g,'');

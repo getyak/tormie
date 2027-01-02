@@ -259,6 +259,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   <div class="desktop-filter-bar">
    <div class="desktop-search-context" hidden>
     <strong role="status"></strong>
+    <div class="search-refine" role="group" aria-label="${esc(t('notes.refineLabel'))}">
+     <button type="button" data-search-media="" aria-pressed="true">${esc(t('notes.refineAll'))}</button>
+     <button type="button" data-search-media="audio" aria-pressed="false">${esc(t('notes.refineAudio'))}</button>
+     <button type="button" data-search-media="image" aria-pressed="false">${esc(t('notes.refineImage'))}</button>
+    </div>
     <div class="notes-result-keys" aria-hidden="true" hidden>
      <kbd><span class="result-selected">↑</span>↓</kbd><span data-interface="mention.navigate"></span>
      <kbd class="result-selected">↵</kbd><span class="result-selected" data-interface="settings.open"></span>
@@ -403,6 +408,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  };
  const guide=root.querySelector('[data-mac-notes-guide]');
  let searchQuery='',searchComposing=false,reportedSearchActive=false;
+ const mediaSearchTerm=kind=>{
+  const lang=(globalThis.document?.documentElement?.lang||'en').toLowerCase();
+  const zhHans=lang==='zh-cn'||lang.startsWith('zh-hans')||lang.startsWith('zh-cn');
+  return kind==='audio'?(zhHans?'录音':'recording'):(zhHans?'图片':'image');
+ };
  const expandedSearch=new Set();
  const searchHits=new Map();
  const localDate=(date,days=0)=>{
@@ -457,6 +467,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    label=partial?t('notes.searchResultMore',{query:value,count:count.toLocaleString()}):t(count===1?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()});
   }
   searchContext.hidden=!value;
+  const suffix=/(?:^|\s)(录音|图片|recording|image)$/i.exec(value)?.[1]?.toLowerCase()||'';
+  const refineKind=/^(录音|recording)$/.test(suffix)?'audio':/^(图片|image)$/.test(suffix)?'image':'';
+  searchContext.querySelectorAll('[data-search-media]').forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.searchMedia||'')===refineKind)));
   const agentSearch=host.capabilities?.()?.agent_note_search===true;
   if(ask.dataset.agent!==String(agentSearch)){
    ask.dataset.agent=String(agentSearch);
@@ -993,7 +1006,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const searchTitle=collapsed?searchResultTitle(searchableText):'';
   const titleHit=!!(collapsed&&snippet&&searchTitle&&snippet.hitStart<=searchTitle.replace(/…$/,'').length);
   const titleMarkup=searchTitle?`<strong class="search-result-title">${snippetHTML(searchTitle,appliedQuery,titleHit?snippet.currentOffset:-1)}</strong>`:'';
-  const bodyMarkup=collapsed?`${titleMarkup}${titleHit?'':`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
+  const titleLength=searchTitle.replace(/…$/,'').length;
+  const continuation=titleHit?searchableText.replace(/\s+/g,' ').trim().slice(titleLength,titleLength+36).trim():'';
+  const continuationMarkup=continuation?`<p class="search-snippet-more">…${esc(continuation)}</p>`:'';
+  const bodyMarkup=collapsed?`${titleMarkup}${titleHit?continuationMarkup:`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
   const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
@@ -1485,6 +1501,18 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(searchQuery!==feed.summary().query)void openFilters();
   },180);
  }
+ searchContext.addEventListener('click',event=>{
+  const button=event.target.closest('[data-search-media]');
+  if(!button||!current())return;
+  const kind=button.dataset.searchMedia||'';
+  const value=search.value.trim();
+  const base=value.replace(/\s+(?:录音|图片|recording|image)$/i,'').trim();
+  const next=kind?[base,mediaSearchTerm(kind)].filter(Boolean).join(' '):base;
+  if(next===value)return;
+  search.value=next;searchClear.hidden=!next;search.focus({preventScroll:true});
+  commitSearchInput();clearTimeout(searchTimer);
+  if(searchQuery!==feed.summary().query)void openFilters();
+ });
  search.oninput=event=>{if(!searchComposing&&!event.isComposing)commitSearchInput();};
  search.addEventListener('compositionstart',()=>{searchComposing=true;clearTimeout(searchTimer);});
  search.addEventListener('compositionend',()=>{searchComposing=false;commitSearchInput();});

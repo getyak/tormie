@@ -589,7 +589,7 @@ test('Notes keyboard results reveal a deep match and return through the query to
  assert.ok(await editor.evaluate(n=>n===document.activeElement));
  assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
  await page.locator('.mac-composer-close').click();
- await page.locator('[data-capture-rest-state]').getByText('Note draft',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest-state]').getByText('Draft kept · not written yet',{exact:true}).waitFor();
  await page.locator('[data-capture-rest]').click();
  assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Keep this unfinished thought.');
  assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);

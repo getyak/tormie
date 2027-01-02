@@ -251,10 +251,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   restButton.setAttribute('aria-label',hasDraft?shellT('desktop.resumeDraft'):shellT('nav.capture'));
   restButton.toggleAttribute('data-has-draft',hasDraft);
   const preview=text.split('\n',1)[0]||(attachmentCount?(attachmentCount===1?shellT('desktop.oneAttachment'):shellT('desktop.nAttachment',{count:attachmentCount})):hasLocation?shellT('desktop.locationDraft'):'');
-  const status=pending?shellT('desktop.pendingSave'):shellT('ios.noteDraft');
+  const status=pending?shellT('desktop.pendingSave'):shellT('desktop.draftKept');
   restState.hidden=!hasDraft||!preview;
   restState.textContent=restState.hidden?'':status;
-  restLabel.textContent=preview||(hasDraft?status:writeHint);
+  restLabel.textContent=hasDraft&&preview?'「'+preview+'」':(preview||(hasDraft?status:writeHint));
  }
  function setComposerOpen(open){
   if(!open)showRestDraft();
