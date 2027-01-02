@@ -264,9 +264,13 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   if(!formatPanel?.matches(':popover-open'))return;
   const margin=8,toggle=formatToggle.getBoundingClientRect(),box=formatPanel.getBoundingClientRect();
   const left=Math.max(margin,Math.min(toggle.left,innerWidth-margin-box.width));
-  let top=toggle.top-box.height-6;
-  if(top<margin)top=Math.min(innerHeight-margin-box.height,toggle.bottom+6);
-  formatPanel.style.left=left+'px';formatPanel.style.top=Math.max(margin,top)+'px';
+  // Narrow screens place the palette below the toolbar so the text being
+  // edited stays visible; wider windows keep it above the controls.
+  const below=innerWidth<=480;
+  let top=below?toggle.bottom+6:toggle.top-box.height-6;
+  if(below&&top+box.height>innerHeight-margin)top=toggle.top-box.height-6;
+  if(!below&&top<margin)top=toggle.bottom+6;
+  formatPanel.style.left=left+'px';formatPanel.style.top=Math.max(margin,Math.min(top,innerHeight-margin-box.height))+'px';
  }
  function syncTools(){
   if(!more.isConnected)return;

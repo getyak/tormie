@@ -501,7 +501,9 @@ enum InterfaceMessage: CaseIterable {
   case notesSearchResultCount
   case notesSearchResultOne
   case notesSearchResultMore
+  case notesSearchResultProgress
   case notesSearchShownMore
+  case notesSearchShownMoreTotal
   case notesLoadMore
   case notesSearchResultMoreFull
   case notesRefineLabel
@@ -738,6 +740,8 @@ enum InterfaceMessage: CaseIterable {
   case chatToolCancelled
   case chatToolDeclined
   case chatToolUncertain
+  case chatRetryTool
+  case chatRetryToolDraftKept
   case chatToolCheckAccount
   case chatToolCheckedAccount
   case chatToolCheckingAccount
@@ -6791,10 +6795,12 @@ enum InterfaceMessage: CaseIterable {
     case .notesSearchHitOne: return ["1 match","命中 1 处","命中 1 處","1 件一致"]
     case .notesSearchResultCount: return ["{count} results for “{query}”","搜索“{query}” · {count} 条笔记","搜尋「{query}」 · {count} 則筆記","「{query}」の検索結果 {count} 件"]
     case .notesSearchResultOne: return ["1 result for “{query}”","搜索“{query}” · 1 条笔记","搜尋「{query}」 · 1 則筆記","「{query}」の検索結果 1 件"]
-    case .notesSearchResultMore: return ["“{query}” · {count} shown, more below","“{query}” · 已显示 {count} 条，后面还有","「{query}」 · 已顯示 {count} 條，後面還有","「{query}」 · {count} 件表示済み、続きあり"]
-    case .notesSearchShownMore: return ["{count} shown, more below","已显示 {count} 条，后面还有","已顯示 {count} 條，後面還有","{count} 件表示済み、続きあり"]
+    case .notesSearchResultMore: return ["“{query}” · {count} shown","“{query}” · 已显示 {count} 条","「{query}」 · 已顯示 {count} 條","「{query}」 · {count} 件表示済み"]
+    case .notesSearchResultProgress: return ["“{query}” · {loaded} of {total} shown","“{query}” · 已显示 {loaded} / {total} 条","「{query}」 · 已顯示 {loaded} / {total} 條","「{query}」 · {loaded} / {total} 件表示済み"]
+    case .notesSearchShownMore: return ["{count} shown","已显示 {count} 条","已顯示 {count} 條","{count} 件表示済み"]
+    case .notesSearchShownMoreTotal: return ["{loaded} of {total} shown","已显示 {loaded} / {total} 条","已顯示 {loaded} / {total} 條","{loaded} / {total} 件表示済み"]
     case .notesLoadMore: return ["Load more","继续加载","繼續載入","さらに読み込む"]
-    case .notesSearchResultMoreFull: return ["Search “{query}” · {count} loaded, more available","搜索“{query}” · 已载入 {count} 条，还有更多","搜尋「{query}」 · 已載入 {count} 則，還有更多","「{query}」の検索結果 · {count} 件読み込み済み、続きあり"]
+    case .notesSearchResultMoreFull: return ["Search “{query}” · {count} of {total} shown","搜索“{query}” · 已显示 {count} / {total} 条","搜尋「{query}」 · 已顯示 {count} / {total} 條","「{query}」の検索結果 · {count} / {total} 件表示済み"]
     case .notesRefineLabel: return ["Refine search","缩小搜索范围","縮小搜尋範圍","検索を絞り込む"]
     case .notesRefineAll: return ["All","全部","全部","すべて"]
     case .notesRefineAudio: return ["With audio","有录音","有錄音","録音あり"]
@@ -7029,6 +7035,8 @@ enum InterfaceMessage: CaseIterable {
     case .chatToolCancelled: return ["Cancelled","已取消","已取消","キャンセルしました"]
     case .chatToolDeclined: return ["Declined","已拒绝","已拒絕","拒否しました"]
     case .chatToolUncertain: return ["Not confirmed · not retried","未确认 · 未自动重试","未確認 · 未自動重試","未確認 · 自動再試行なし"]
+    case .chatRetryTool: return ["Try again","再查一次","再查一次","もう一度確認"]
+    case .chatRetryToolDraftKept: return ["Send or clear the current draft first, then try again.","请先发送或清空当前草稿，再重试。","請先傳送或清空目前草稿，再重試。","先に現在の下書きを送信または消去してから再試行してください。"]
     case .chatToolCheckAccount: return ["Check {service} account","查询 {service} 账号信息","查詢 {service} 帳號資訊","{service} のアカウント情報を確認"]
     case .chatToolCheckedAccount: return ["Checked {service} account","已查询 {service} 账号信息","已查詢 {service} 帳號資訊","{service} のアカウント情報を確認しました"]
     case .chatToolCheckingAccount: return ["Checking {service} account","正在查询 {service} 账号信息","正在查詢 {service} 帳號資訊","{service} のアカウント情報を確認中"]

@@ -238,12 +238,12 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
   return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
     traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
     '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
-    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+esc((item.error ? '' : say('chat.failToolUncertain')+' ') + say('chattool.checkService'))+'</p>' : '');
+    (state === 'uncertain' ? '<p class="chat-outcome-warning">'+esc((item.error ? '' : say('chat.failToolUncertain')+' ') + say('chattool.checkService'))+' <button type="button" class="text-button" data-retry-uncertain>'+esc(say('chat.retryTool'))+'</button></p>' : '');
 }
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, onRetryUncertain, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const t = translate || translator('en');
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
@@ -522,6 +522,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       if (focusedSummary) card.querySelector(focusedSummary)?.focus({preventScroll:true});
       bindDecisions(card,id);
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||say('chattool.sourceFailed'));render();}}});
+      card.querySelectorAll('[data-retry-uncertain]').forEach(button=>button.onclick=()=>{if(disposed||!isCurrent())return;onRetryUncertain?.(run,item);});
     }
     for (const [id, card] of cards) if (!ids.has(id)) {
       reviews.get(id)?.dispose();

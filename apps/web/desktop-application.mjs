@@ -155,7 +155,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
   browse:date=>navigate('calendar-page',{date}).catch(report),
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
- const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onSearchActive:active=>{if(active&&notesPane.hasAttribute('data-composer-open')&&window.matchMedia('(pointer: coarse)').matches)void closeComposer({discardRecording:false}).catch(report);},onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
+ let collapsedForSearch=false;
+ const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onSearchActive:active=>{
+  if(active&&notesPane.hasAttribute('data-composer-open')){collapsedForSearch=true;void closeComposer({discardRecording:false}).catch(report);}
+  else if(!active&&collapsedForSearch){collapsedForSearch=false;if(!notesPane.hasAttribute('data-composer-open')&&current()&&!notesPane.hidden)openComposer();}
+ },onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
   await open('conversation',{card:source,explore,transcriptReview,onDiscussionRead:()=>notes.markWritingUnread(source.record_id,false)});
  },onAskAI:query=>open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
@@ -291,7 +295,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   openComposer();
  }
  {
-  restButton.addEventListener('click',()=>void focusCapture().catch(report),eventOptions);
+  restButton.addEventListener('click',()=>{collapsedForSearch=false;void focusCapture().catch(report);},eventOptions);
   // Keep the next note one thought away: typing on the focused compact
   // writer opens it and keeps every character typed while it expands.
   let typed='',openingTyped=false,captureReady=false;

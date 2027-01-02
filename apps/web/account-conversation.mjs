@@ -2671,6 +2671,15 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey,...(approved?{permission:permission||'once'}:{}),...(confirmation?{noteText:confirmation.text}:{})};const key=composer.toolDecisions[intentID].key;
         await saveDraft();if(!valid())throw problem('conversation_identity',translateUI('chat.toolDecisionNotRetained'));return key;
       },
+      onRetryUncertain:run=>runAction(async()=>{
+        if(!valid())return;
+        if(hasDraftWords(composer)){ui.input?.focus();throw new Error(translateUI('chat.retryToolDraftKept'));}
+        const prompt=messages.find(message=>message.role==='user'&&message.id===run.trigger_message_id);
+        const text=prompt?textOf(prompt).trim():'';
+        if(!text)return;
+        composer.text=text;ui.input.value=text;resizeInput();updateSendAvailability();await saveDraft();
+        await send(false);
+      })(),
       onOriginal:async (source,opener)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener);},
       onRun:async run=>{
         if(!valid())return;

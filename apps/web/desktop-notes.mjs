@@ -463,12 +463,15 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
   else if(searching)label=t('notes.searching');
   else if(error&&!pages)label=t('notes.unavailable');
   else if(value&&pages&&!error&&!cached&&loaded){
-   const exact=!searchStage&&Number.isSafeInteger(total)&&total>loaded;
-   const count=hasMore&&exact?total:loaded;
-   const partial=hasMore&&!exact;
-   label=partial?t('notes.searchResultMore',{query:value,count:count.toLocaleString()}):t(count===1?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()});
-   if(refineMedia)label+=' · '+t(refineMedia==='audio'?'notes.refineAudio':'notes.refineImage');
-   heading.title=partial?t('notes.searchResultMoreFull',{query:value,count:count.toLocaleString()}):'';
+   const knownTotal=Number.isSafeInteger(total)&&total>=loaded?total:null;
+   if(hasMore){
+    label=knownTotal&&knownTotal>loaded?t('notes.searchResultProgress',{query:value,loaded:loaded.toLocaleString(),total:knownTotal.toLocaleString()}):t('notes.searchResultMore',{query:value,count:loaded.toLocaleString()});
+    heading.title=knownTotal&&knownTotal>loaded?t('notes.searchResultMoreFull',{query:value,loaded:loaded.toLocaleString(),total:knownTotal.toLocaleString()}):'';
+   }else{
+    const count=knownTotal??loaded;
+    label=t(count===1?'notes.searchResultOne':'notes.searchResultCount',{query:value,count:count.toLocaleString()});
+    heading.title='';
+   }
   }
   searchContext.hidden=!value;
   searchContext.querySelectorAll('[data-search-media]').forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.searchMedia||'')===refineMedia)));
@@ -1017,15 +1020,15 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
     if(hitInTitle){
       if(excerpt.continuation)continuationMarkup=`<p class="search-snippet-more">…${esc(excerpt.continuation)}</p>`;
     }else{
-      continuationMarkup=`<p class="search-snippet-more">${excerpt.start>0&&!excerpt.title.startsWith('…')?'…':''}${snippetHTML(excerpt.title,appliedQuery,excerpt.hitOffset)}${excerpt.continuation?' '+esc(excerpt.continuation):''}</p>`;
+      continuationMarkup=`<p class="search-snippet-more">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`;
     }
   }
   const fallbackSnippet=collapsed&&snippet&&!excerpt?`<p class="search-snippet-text">${snippetHTML(snippet.text,appliedQuery,snippet.currentOffset)}</p>`:'';
   const bodyMarkup=collapsed?`${titleMarkup}${continuationMarkup}${fallbackSnippet}`:(!link||editing)?desktopMarkdown(searchableText,{id:note.id,tags:note.tags||[],noteLinks:!derivedRecordBody(preview)}):desktopNoteLink(link);
   const writing=editing?'':`${bodyMarkup}${caption}${collapsed?'':voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const mediaHint=hasSearchMedia?' · '+t('notes.originalRecording'):'';
-  const hitLabel=!searchCompact?'':snippet.count>1?(snippet.truncated?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHits',{count:snippet.count})):t('notes.searchHitOne');
-  const hitNav=searchCompact&&snippet.truncated&&snippet.count>1?`<span class="search-hit-nav"><button type="button" class="text-button" data-search-hit="prev" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.previousHit'))}" title="${esc(t('notes.previousHit'))}">‹</button><button type="button" class="text-button" data-search-hit="next" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.nextHit'))}" title="${esc(t('notes.nextHit'))}">›</button></span>`:'';
+  const hitLabel=!searchCompact?'':snippet.count>1?t('notes.hitPosition',{index:snippet.index+1,count:snippet.count}):t('notes.searchHitOne');
+  const hitNav=searchCompact&&snippet.count>1?`<span class="search-hit-nav"><button type="button" class="text-button" data-search-hit="prev" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.previousHit'))}" title="${esc(t('notes.previousHit'))}">‹</button><button type="button" class="text-button" data-search-hit="next" data-record-id="${id}" data-hit-total="${snippet.count}" aria-label="${esc(t('notes.nextHit'))}" title="${esc(t('notes.nextHit'))}">›</button></span>`:'';
   const canExpand=searchCompact&&(snippet.truncated||hasSearchMedia||excerpt?.full===false||(excerpt?.start||0)>0||searchTitle.endsWith('…'));
   const searchControls=searchCompact?`<div class="search-result-meta"><span>${esc(hitLabel+mediaHint)}</span><span class="search-result-actions">${hitNav}${canExpand?`<button type="button" class="text-button" data-search-expand="${id}" aria-expanded="${String(expanded)}">${esc(t(expanded?'notes.collapseOriginal':'notes.expandOriginal'))}</button>`:''}</span></div>`:'';
   // A folded snippet no longer shows inline tags at the end of a long note.
@@ -1333,8 +1336,9 @@ continuation.addEventListener('click',event=>{const more=event.target.closest('[
    continuation._moreMarkup='';
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
   }else if(state.query&&state.pages&&state.hasMore&&!state.loading){
-   const count=(state.loadedCount??state.records?.length??0).toLocaleString();
-   const markup=`<span>${esc(t('notes.searchShownMore',{count}))}</span> <button type="button" class="text-button" data-search-more>${esc(t('notes.loadMore'))}</button>`;
+   const loaded=state.loadedCount??state.records?.length??0;
+   const total=Number.isSafeInteger(state.total)&&state.total>=loaded?state.total:null;
+   const markup=`<span>${esc(total?t('notes.searchShownMoreTotal',{loaded:loaded.toLocaleString(),total:total.toLocaleString()}):t('notes.searchShownMore',{count:loaded.toLocaleString()}))}</span> <button type="button" class="text-button" data-search-more>${esc(t('notes.loadMore'))}</button>`;
    if(continuation._moreMarkup!==markup){continuation._moreMarkup=markup;continuation.innerHTML=markup;}
   }else{
    continuation._moreMarkup='';
