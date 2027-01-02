@@ -1969,6 +1969,6 @@
 
 @media (max-width:480px) {
   :root :is(#app,#application).common-desktop-root .capture-format-panel { width:auto; }
-  :root :is(#app,#application).common-desktop-root .capture-format-panel .capture-format-tools[hidden] { display:grid !important; grid-template-columns:repeat(4,44px); gap:4px; }
+  :root :is(#app,#application).common-desktop-root .capture-tools .capture-format-panel .capture-format-tools { display:grid; grid-template-columns:repeat(4,var(--note-tool-size)); gap:4px; }
 }
 :root :is(#app,#application).common-desktop-root .desktop-filter-bar { position:sticky; top:0; z-index:6; background:var(--mac-paper,#fff); padding:4px 0; }

@@ -43,7 +43,7 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
  await page.locator('.inline-edit-footer').waitFor();
  // A wider fallback font on Linux used to push Files into the overflow menu.
  await page.addStyleTag({content:'@media (width: 321px) { .inline-edit-actions button { font: 15px monospace !important; } }'});
- for(const width of [1280,712,375,320,321,390,820,1280]){
+ for(const width of [1280,712,375,320,321,360,390,414,820,1280]){
   await page.setViewportSize({width,height:800});
   await page.waitForFunction(()=>document.querySelector('.shell').getAnimations().every(a=>a.playState!=='running'));
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -51,8 +51,11 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
    const rect=footer.getBoundingClientRect();
    const controls=[...footer.querySelectorAll('button,summary')].filter(button=>button.getClientRects().length&&!button.closest('[inert]'));
    const save=controls.find(button=>button.matches('[data-capture-save],[data-inline-save]')).getBoundingClientRect();
+   // A tool can stay inside the footer yet cover the count or Save.
+   const tools=footer.querySelector('.capture-tools'),end=tools.getBoundingClientRect().right;
    const invalid=controls.filter(button=>{
     const b=button.getBoundingClientRect();
+    if(tools.contains(button)&&b.right>end+1)return true;
     return b.width<32||b.left<rect.left-1||b.right>rect.right+1||Math.abs(b.y+b.height/2-save.y-save.height/2)>1;
    });
    return {invalid:invalid.map(b=>b.getAttribute('aria-label')),labels:controls.map(b=>b.getAttribute('aria-label'))};
@@ -81,6 +84,37 @@ test('Notes toolbars keep full-size actions and Save on one row as the writing c
  }
  assert.equal((await draft.innerText()).trim(),'Synthetic draft');
  assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
+
+test('Formatting follows available toolbar space and returns keyboard focus to its visible anchor',async t=>{
+ const {page}=await current(t,{width:1200,height:720});
+ const tools=page.locator('#captureForm .capture-tools');
+ const toggle=tools.getByRole('button',{name:'Formatting',exact:true});
+ const more=tools.getByLabel('More tools',{exact:true});
+ // A short writing column in a wide window has room for only three tools.
+ await tools.evaluate(el=>{el.style.maxWidth='140px';});
+ await more.click();
+ await toggle.click();
+ const palette=tools.locator('.capture-format-panel');
+ await palette.waitFor();
+ assert.equal(await more.getAttribute('aria-label'),'More tools');
+ await page.setViewportSize({width:320,height:630});
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const commands=palette.locator('button:visible');
+ const firstRow=await commands.evaluateAll(buttons=>buttons.filter(b=>b.getBoundingClientRect().top===buttons[0].getBoundingClientRect().top).length);
+ assert.equal(firstRow,4);
+ const missed=await commands.evaluateAll(items=>items.filter(button=>{
+  const r=button.getBoundingClientRect();
+  return r.left<0||r.right>innerWidth||r.top<0||r.bottom>innerHeight||
+   !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+ }).map(b=>b.getAttribute('aria-label')));
+ assert.deepEqual(missed,[]);
+ await page.keyboard.press('Escape');
+ assert.ok(await more.evaluate(b=>b===document.activeElement));
+ await tools.evaluate(el=>{el.style.maxWidth='';});
+ await page.setViewportSize({width:1200,height:720});
+ await toggle.waitFor();
+ assert.ok(await toggle.evaluate(b=>b===b.closest('.capture-tools').firstElementChild));
 });
 
 for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390,height:320}]){

@@ -5,12 +5,12 @@ import {noteFormattingTools} from './writing-editor.mjs';
 
 // The flex item already excludes Save, the count and (during edits) Cancel.
 // Move the original buttons so their selection, permissions and handlers survive.
-function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools}){
+function fitNoteTools({tools,formatToggle,mediaTools,more,summary,panel,captionTools,positionTools,positionFormatPanel}){
  const overflow=document.createElement('div');
  overflow.className='capture-overflow-tools';
  panel.prepend(overflow);
  const place=tools.querySelector('.capture-location-tool');
- let formats=[],media=[];
+ let media=[];
  function layout(){
   const width=tools.getBoundingClientRect().width;
   if(!width||mediaTools.querySelector('[data-active]'))return;
@@ -18,15 +18,10 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   const size=parseFloat(style.getPropertyValue('--note-tool-size'));
   if(!size)return;
   const gap=parseFloat(style.columnGap);
-  const separator=parseFloat(style.getPropertyValue('--note-tool-divider'));
-  const visibleFormats=formatting.hidden?[]:formats.filter(button=>!button.hidden);
+  // Only the Aa button takes a slot. Its palette owns the format commands.
   const [files,mic,...extra]=media;
-  const priority=(!formatting.hidden&&visibleFormats.length?[...visibleFormats,mic,files,...extra,place]:[mic,files,...visibleFormats,...extra,place]).filter(Boolean);
-  const capacity=space=>Math.floor((space+gap)/(size+gap));
-  // Files, microphone and More fit together without the formatting divider.
-  const slots=mic&&visibleFormats.length
-   ?Math.max(capacity(width-separator),Math.min(3,capacity(width)))
-   :capacity(width);
+  const priority=[mic,files,formatToggle,...extra,place].filter(Boolean);
+  const slots=Math.floor((width+gap)/(size+gap));
   const hasOptions=captionTools.childElementCount>0;
   const folded=slots<priority.length+Number(hasOptions);
   const visible=new Set(priority.slice(0,folded?Math.max(1,slots-1):priority.length));
@@ -34,7 +29,6 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
   const inMenu=panel.contains(active);
   const hidden=[];
   function distribute(group,items){
-   if(group===formatting&&formatting.hidden)return;
    for(const [index,item] of items.entries()){
     if(!item.hidden&&!visible.has(item))hidden.push(item);
     else if(item.parentNode!==group){
@@ -43,7 +37,8 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
     }
    }
   }
-  distribute(formatting,formats);
+  if(!visible.has(formatToggle))hidden.push(formatToggle);
+  else if(formatToggle.parentNode!==tools)tools.prepend(formatToggle);
   distribute(mediaTools,media);
   if(place)distribute(tools,[place]);
   hidden.forEach((button,index)=>{
@@ -60,14 +55,6 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
    summary.setAttribute('aria-label',summary.title);
    summary.innerHTML=folded?icon('more',18):icon('down',14);
   }
-  const formatToggle=tools.querySelector('.capture-format-toggle');
-  if(formatToggle){
-   if(window.innerWidth<=350){
-    if(formatToggle.parentNode!==overflow)overflow.append(formatToggle);
-   }else if(formatToggle.parentNode===overflow){
-    tools.insertBefore(formatToggle,more);
-   }
-  }
   if(!folded&&!hasOptions){
    more.open=false;
    if(active===summary)priority.at(-1)?.focus({preventScroll:true});
@@ -79,18 +66,17 @@ function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionToo
    (inMenu?active:summary).focus({preventScroll:true});
   }
   if(more.open)positionTools();
+  positionFormatPanel();
   // Ignore the moves above. Media renders replace their buttons as a group.
   changes.takeRecords();
  }
  const changes=new MutationObserver(records=>{
-  if(records.some(r=>r.type==='childList'&&r.target===formatting))formats=[...formatting.children];
   if(records.some(r=>r.type==='childList'&&r.target===mediaTools)){
    for(const node of media)if(node.parentNode===overflow)node.remove();
    media=[...mediaTools.children];
   }
   layout();
  });
- changes.observe(formatting,{childList:true,attributes:true,attributeFilter:['hidden']});
  changes.observe(mediaTools,{childList:true});
  changes.observe(captionTools,{childList:true});
  changes.observe(tools,{subtree:true,attributes:true,attributeFilter:['hidden']});
@@ -126,6 +112,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  formatting.dataset.interfaceLabel='capture.formattingLabel';
  formatting.setAttribute('aria-label',activeTranslator()('capture.formattingLabel'));
  const formatToggle=document.createElement('button');
+ const formatAnchor=()=>formatToggle.parentNode===tools?formatToggle:summary;
  formatToggle.type='button';
  formatToggle.className='icon-button capture-format-toggle';
  formatToggle.dataset.interfaceLabel='capture.formattingLabel';
@@ -138,7 +125,6 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  if(!compactMac){
   // Keep the first frame quiet: plain writing, voice and save are visible;
   // formatting opens on request from the Aa control in a compact popover.
-  formatting.hidden=true;
   formatPanel=document.createElement('div');
   formatPanel.className='capture-format-panel';
   formatPanel.popover='manual';
@@ -157,7 +143,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
    if(event.newState==='closed'){
     formatToggle.setAttribute('aria-expanded','false');
     formatToggle.classList.remove('is-active');
-    if(formatting.contains(document.activeElement))formatToggle.focus({preventScroll:true});
+    if(formatting.contains(document.activeElement))formatAnchor().focus({preventScroll:true});
    }
   });
   document.addEventListener('pointerdown',event=>{
@@ -165,7 +151,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   },{capture:true,signal:moreEvents.signal});
   document.addEventListener('keydown',event=>{
    if(!formatPanel.matches(':popover-open')||event.defaultPrevented||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
-   event.preventDefault();event.stopPropagation();closeFormatPanel();formatToggle.focus({preventScroll:true});
+   event.preventDefault();event.stopPropagation();closeFormatPanel();formatAnchor().focus({preventScroll:true});
   },{capture:true,signal:moreEvents.signal});
   window.addEventListener('resize',()=>positionFormatPanel(),{signal:moreEvents.signal});
   document.addEventListener('scroll',event=>{if(!formatPanel.contains(event.target))positionFormatPanel();},{capture:true,signal:moreEvents.signal});
@@ -262,10 +248,8 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  }
  function positionFormatPanel(){
   if(!formatPanel?.matches(':popover-open'))return;
-  const margin=8,toggle=formatToggle.getBoundingClientRect(),box=formatPanel.getBoundingClientRect();
+  const margin=8,toggle=formatAnchor().getBoundingClientRect(),box=formatPanel.getBoundingClientRect();
   const left=Math.max(margin,Math.min(toggle.left,innerWidth-margin-box.width));
-  // Narrow screens place the palette below the toolbar so the text being
-  // edited stays visible; wider windows keep it above the controls.
   // Prefer below the toolbar so the palette never covers the text being edited.
   let top=toggle.bottom+6;
   if(top+box.height>innerHeight-margin)top=toggle.top-box.height-6;
@@ -313,7 +297,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
    openExternal:host.openExternal,canChange:canChangePlace,onChange:onPlaceChange});
  }
 
- const stopLayout=!compactMac&&fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools});
+ const stopLayout=!compactMac&&fitNoteTools({tools,formatToggle,mediaTools,more,summary,panel,captionTools,positionTools,positionFormatPanel});
  return {formatting,placePicker,mediaTools,secondaryMedia,captionTools,
   onSecondaryRecording:()=>{more.open=false;},
   dispose(){if(stopLayout)stopLayout();placePicker?.dispose();moreEvents.abort();moreObserver?.disconnect();}

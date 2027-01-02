@@ -71,7 +71,8 @@ test('Mac Notes keeps distinct draft, float and close targets when the writing c
   assert.deepEqual(split.problems, []);
   assert.ok(split.stacked);
   await star.focus();
-  await page.keyboard.press('Tab');
+  // On macOS, plain Tab may skip buttons when full keyboard access is off.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   assert.ok(await panel.locator('.mac-composer-float').evaluate(el => el === document.activeElement));
   assert.equal(await editor.innerText(), draft);
   await panel.locator('.mac-composer-float').click();
